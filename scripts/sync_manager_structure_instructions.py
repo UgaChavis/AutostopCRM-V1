@@ -116,16 +116,36 @@ def unchanged_scope_digest(
     ).hexdigest()
 
 
-def _patch_requests(graph: dict, template: dict) -> tuple[list, list]:
+def _patch_requests(
+    graph: dict, template: dict, baseline_graph: dict | None = None
+) -> tuple[list, list]:
     previews, changes = [], []
     version = graph["version"]
+    missing = object()
     for field, singular in (("elements", "element"), ("relations", "relation")):
         original = {item["id"]: item for item in graph[field]}
+        baseline = (
+            {item["id"]: item for item in baseline_graph[field]}
+            if baseline_graph is not None
+            else {}
+        )
         for item in template[field]:
-            changed = {k: v for k, v in item.items() if original[item["id"]].get(k) != v}
+            ident = item["id"]
+            current = original[ident]
+            changed = {
+                key: value for key, value in item.items() if current.get(key, missing) != value
+            }
             if not changed:
                 continue
-            fields = {"operation": f"upsert_{singular}", singular: {"id": item["id"], **changed}}
+            if baseline_graph is not None:
+                before = baseline.get(ident)
+                if before is None:
+                    raise ValueError(f"Target {ident} is missing from the baseline graph")
+                guarded = (*changed, "from", "to") if field == "relations" else changed
+                for key in guarded:
+                    if current.get(key, missing) != before.get(key, missing):
+                        raise ValueError(f"Target {ident}.{key} changed since the baseline graph")
+            fields = {"operation": f"upsert_{singular}", singular: {"id": ident, **changed}}
             previews.append(
                 {
                     **fields,
@@ -150,9 +170,15 @@ def prepare(
     previous_blueprint: dict | None = None,
     text_updates: dict | None = None,
     instruction_scope: set[str] | None = None,
+    baseline_graph: dict | None = None,
 ) -> dict:
     """Copy only technical graph fields; owner receipts/status records stay private."""
     _validate(graph)
+    if baseline_graph is not None:
+        _validate(baseline_graph)
+        baseline_version = baseline_graph.get("version")
+        if type(baseline_version) is not int or not 0 <= baseline_version <= graph["version"]:
+            raise ValueError("Baseline graph must have an original saved version")
     node_ids = {node["id"] for node in graph["elements"]}
     if set(instructions) != node_ids:
         raise ValueError("Canonical instructions must cover the exact node set")
@@ -176,7 +202,7 @@ def prepare(
                 item["instruction"] = instructions[item["id"]]
             template[field].append(item)
     _validate(template)
-    previews, changes = _patch_requests(graph, template)
+    previews, changes = _patch_requests(graph, template, baseline_graph)
     # The legacy read-only map has a distinct schema and a few safe UI affordances.
     blueprint = copy.deepcopy(template)
     blueprint["schema_version"] = BLUEPRINT_SCHEMA
@@ -195,6 +221,8 @@ def prepare(
     }
     if instruction_scope is not None:
         patch["instruction_scope"] = sorted(instruction_scope)
+    if baseline_graph is not None:
+        patch["baseline_version"] = baseline_version
     return {"template": template, "blueprint": blueprint, "patch": patch}
 
 
@@ -241,6 +269,11 @@ def retained_graph_shape(graph: dict) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--graph", type=Path, required=True, help="Fresh full technical graph JSON")
+    parser.add_argument(
+        "--baseline-graph",
+        type=Path,
+        help="Original technical graph before the first release patch",
+    )
     parser.add_argument("--manager-root", type=Path, required=True)
     parser.add_argument("--bundle", type=Path, help="Validate an already exported immutable bundle")
     parser.add_argument(
@@ -266,6 +299,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.patch_output and args.patch_output.resolve().is_relative_to(ROOT):
         parser.error("Prepared patch must stay outside the repository")
     graph = json.loads(args.graph.read_text(encoding="utf-8"))
+    baseline = (
+        json.loads(args.baseline_graph.read_text(encoding="utf-8")) if args.baseline_graph else None
+    )
     children = {n["id"] for n in graph["elements"] if n.get("parent") == "E1"}
     if not retained_graph_shape(graph):
         parser.error("Expected retained core, E2–E14 children and optional M2→K1 website module")
@@ -276,7 +312,17 @@ def main(argv: list[str] | None = None) -> int:
         json.loads(args.text_updates.read_text(encoding="utf-8")) if args.text_updates else None
     )
     instruction_scope = set(args.instruction_scope) if args.instruction_scope is not None else None
-    result = prepare(graph, instructions, previous, updates, instruction_scope=instruction_scope)
+    try:
+        result = prepare(
+            graph,
+            instructions,
+            previous,
+            updates,
+            instruction_scope=instruction_scope,
+            baseline_graph=baseline,
+        )
+    except ValueError as error:
+        parser.error(str(error))
     if args.check:
         for field, path in (("template", args.template), ("blueprint", args.blueprint)):
             if json.loads(path.read_text(encoding="utf-8")) != result[field]:

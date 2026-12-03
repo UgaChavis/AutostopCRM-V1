@@ -240,6 +240,31 @@ Before a later authorized application, read the complete live graph again and
 regenerate the patch against its current version. The existing L30/L36 conflict
 is retained; instruction refresh is not a layout repair.
 
+### Applying the ARMTEK refresh
+
+Save a full owner graph privately before the joint release. Wait for `opened`
+and the workflow to finish before calling `/api/manager_structure/apply`.
+Maintenance mode blocks the preview and write through both HTTP and the gateway.
+The live change uses scoped owner API writes. The portable template and bundled
+read-only map are source artifacts for a CRM build.
+
+Read the full current graph and discover the current owner API schema. Prepare
+the patch with `--graph` pointing to the fresh read, `--baseline-graph` pointing
+to the original graph saved before the release, the exact `--manager-root` and
+`--bundle`, the ARMTEK text descriptor and scopes `A4`, `A5`, `E9`, `F1`, `F2`,
+`F4`. Write each preparation to a new private `--patch-output` path. Fields that
+already equal the target need no write. A changed value on a pending field or a
+reconnected target edge stops preparation and identifies the field. Keep the
+original baseline across conflicts and resume attempts.
+
+Preview and apply one pending operation at the same fresh graph version with
+distinct keys, then independently read it back and record the receipt. With
+an unknown outcome, reconcile using the original key and body before preparing
+again. On CAS conflict, read the current graph and regenerate against the same
+baseline. If preparation reports an overlapping owner edit, retain it until
+the owner resolves the exact field. When finished, verify the live Manager
+catalog pin, F1 caption, F2/F4 instructions and the L19 route from F1 to F2.
+
 ### Coordinated documentation publication
 
 Commit and publish the Manager documentation first. From that clean producer,

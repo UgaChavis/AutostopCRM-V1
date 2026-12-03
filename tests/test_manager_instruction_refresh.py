@@ -346,6 +346,55 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
         self.assertEqual(result["patch"]["apply_requests"], [])
         self.assertEqual(result["template"], documents["template"])
         self.assertEqual(result["blueprint"], documents["blueprint"])
+        self.assertEqual(instructions["A5"], A5_POINTER)
+        for ident in ("E9", "F1", "F2", "F4"):
+            with self.subTest(module=ident):
+                self.assertIn("ARMTEK", instructions[ident])
+
+    def test_resume_checks_original_values_after_partial_apply(self):
+        instructions = {"E1": "Canonical one", "E2": "Canonical two"}
+        initial = prepare(self.before, instructions, baseline_graph=self.before)["patch"]
+        session = self.request()["_operator_session"]
+        self.service.apply({**initial["apply_requests"][0], "_operator_session": session})
+        self.service.apply(
+            self.request(expected_version=8, element={"id": "E2", "title": "New title"})
+        )
+
+        current = json.loads(self.file.read_text(encoding="utf-8"))
+        resumed = prepare(current, instructions, baseline_graph=self.before)
+        self.assertEqual(resumed["template"]["elements"][1]["title"], "New title")
+        self.assertEqual(resumed["patch"]["baseline_version"], 7)
+        (pending,) = resumed["patch"]["apply_requests"]
+        self.assertEqual(pending["expected_version"], 9)
+        self.assertEqual(pending["element"], {"id": "E2", "instruction": "Canonical two"})
+
+        self.service.apply(
+            self.request(
+                expected_version=9,
+                idempotency_key="instruction-owner-edit",
+                element={"id": "E2", "instruction": "Owner instruction"},
+            )
+        )
+        with self.assertRaises(ServiceError) as caught:
+            self.service.apply({**pending, "_operator_session": session})
+        self.assertEqual(caught.exception.status_code, 409)
+        current = json.loads(self.file.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(ValueError, r"E2\.instruction changed since the baseline"):
+            prepare(current, instructions, baseline_graph=self.before)
+        self.assertEqual(current["elements"][1]["instruction"], "Owner instruction")
+
+    def test_resume_rejects_reconnected_relation_with_pending_text(self):
+        current = copy.deepcopy(self.before)
+        current["relations"][0].update(
+            {"from": "E2", "to": "E1", "path": "M500 150 C420 80 280 80 220 150"}
+        )
+        with self.assertRaisesRegex(ValueError, r"L1\.from changed since the baseline"):
+            prepare(
+                current,
+                {node["id"]: node["instruction"] for node in self.before["elements"]},
+                text_updates={"relations": {"L1": {"protocol": "Supply terms"}}},
+                baseline_graph=self.before,
+            )
 
     def test_canonical_docs_bundle_parity_and_stable_a5_pointer(self):
         modules = self.root / "docs/agent/modules"
