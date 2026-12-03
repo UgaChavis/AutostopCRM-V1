@@ -3,6 +3,7 @@
 # The fixture selects this checkout before importing application modules.
 # ruff: noqa: I001
 import json
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
@@ -90,7 +91,8 @@ class ArchiveEventScopeTests(CardServiceCase):
             },
         }
 
-    def test_full_response_and_visibility_for_both_roles(self):
+    @patch("minimal_kanban.models.utc_now", return_value=datetime(2026, 1, 3, tzinfo=UTC))
+    def test_full_response_and_visibility_for_both_roles(self, _clock):
         bundle = self.make_bundle()
         for permissions in ([], ["employees_cashboxes_access"]):
             for compact in (False, True):
