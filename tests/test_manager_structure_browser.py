@@ -869,6 +869,26 @@ class ManagerStructureBrowserTests(unittest.TestCase):
         self.assertEqual(response.status, 200)
         self.page.reload()
         self.page.locator('.edge[data-id="L29"]').wait_for()
+        e9 = next(item for item in reference["elements"] if item["id"] == "E9")
+        catalog = self.context.request.get(
+            self.runtime.base_url + "/api/manager_structure/tool_catalog",
+            headers={"X-Operator-Session": self.admin},
+        ).json()["data"]
+        canonical_e9 = next(item for item in catalog["modules"] if item["element_id"] == "E9")
+        self.assertEqual(canonical_e9["instruction_text"], e9["instruction"])
+        self.page.locator('.node[data-id="E9"]').press("Enter")
+        self.page.locator("#toolDialogInstruction").get_by_text(
+            "Для точной проценки ARMTEK", exact=False
+        ).wait_for()
+        self.page.keyboard.press("Escape")
+        self.page.locator('.node[data-id="F1"]').press("Enter")
+        guide = self.page.locator('#toolDialogInstruction a[href$="/references/armtek.md"]')
+        self.assertEqual(
+            guide.get_attribute("href"),
+            f"https://github.com/UgaChavis/AutostopManager/blob/{catalog['source_revision']}/docs/agent/references/armtek.md",
+        )
+        self.assertIn("ARMTEK", self.page.locator('.node[data-id="F1"]').text_content())
+        self.page.keyboard.press("Escape")
         self.assertGreater(self.page.locator(".bridge[d*='Q']").count(), 0)
         self.assertFalse(self.page.locator(".bridge[d*='NaN']").count())
         self.assertTrue(

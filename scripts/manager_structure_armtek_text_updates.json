@@ -17,5 +17,11 @@
       "description": "Manager запрашивает данные у Store. Сервер Store обращается к ARMTEK за закупочными ценами, остатками и сроками поставки.",
       "protocol": "Manager ↔ Store по HTTPS/JSON · ARMTEK через Store"
     }
+  },
+  "relation_endpoints": {
+    "L19": {
+      "from": "F1",
+      "to": "F2"
+    }
   }
 }

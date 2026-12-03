@@ -325,8 +325,8 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "unknown modules: UNKNOWN"):
             prepare(graph, instructions, instruction_scope={"UNKNOWN"})
-        with self.assertRaisesRegex(ValueError, "exact node set"):
-            prepare(graph, {"E1": "Partial"}, instruction_scope=scope)
+        with self.assertRaisesRegex(ValueError, "requested modules"):
+            prepare(graph, {"E2": "Outside scope"}, instruction_scope=scope)
 
     def test_armtek_text_updates_match_the_portable_template_and_reference(self):
         root = Path(__file__).resolve().parents[1]
@@ -395,6 +395,142 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
                 text_updates={"relations": {"L1": {"protocol": "Supply terms"}}},
                 baseline_graph=self.before,
             )
+
+    def test_resume_rejects_owner_restoring_value_after_confirmed_write(self):
+        instructions = {"E1": "Canonical one", "E2": "Canonical two"}
+        initial = prepare(self.before, instructions, baseline_graph=self.before)["patch"]
+        request = initial["apply_requests"][0]
+        session = self.request()["_operator_session"]
+        receipt = self.service.apply({**request, "_operator_session": session})
+        readback = json.loads(self.file.read_text(encoding="utf-8"))
+        self.assertEqual(readback["elements"][0]["instruction"], "Canonical one")
+        applied = [
+            {"request": request, "receipt": receipt, "readback_version": readback["version"]}
+        ]
+        resumed = prepare(
+            readback, instructions, baseline_graph=self.before, applied_receipts=applied
+        )
+        (pending,) = resumed["patch"]["apply_requests"]
+        self.assertEqual(pending["element"]["id"], "E2")
+
+        self.service.apply(
+            self.request(
+                expected_version=readback["version"],
+                idempotency_key="owner-restores-original-instruction",
+                element={"id": "E1", "instruction": self.before["elements"][0]["instruction"]},
+            )
+        )
+        replay = self.service.apply({**request, "_operator_session": session})
+        self.assertTrue(replay["deduplicated"])
+        current = json.loads(self.file.read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(
+            ValueError, r"E1\.instruction changed after its confirmed write"
+        ):
+            prepare(current, instructions, baseline_graph=self.before, applied_receipts=applied)
+        self.assertEqual(
+            current["elements"][0]["instruction"], self.before["elements"][0]["instruction"]
+        )
+
+        fake = copy.deepcopy(applied)
+        fake[0]["receipt"]["version"] = current["version"]
+        with self.assertRaisesRegex(ValueError, "Invalid applied receipt #1 request or version"):
+            prepare(current, instructions, baseline_graph=self.before, applied_receipts=fake)
+        fake = copy.deepcopy(applied)
+        fake[0]["request"]["element"]["title"] = "Outside refresh"
+        with self.assertRaisesRegex(ValueError, r"Invalid applied receipt #1 field E1\.title"):
+            prepare(readback, instructions, baseline_graph=self.before, applied_receipts=fake)
+
+    def test_armtek_relation_requires_correct_endpoints_even_with_no_change(self):
+        root = Path(__file__).resolve().parents[1]
+        updates = json.loads(
+            (root / "scripts/manager_structure_armtek_text_updates.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        graph = json.loads((root / "templates/manager_structure.json").read_text(encoding="utf-8"))
+        graph["version"] = 7
+        l19 = next(item for item in graph["relations"] if item["id"] == "L19")
+        l19["route_mode"] = "auto"
+        wrong_graph = copy.deepcopy(graph)
+        wrong_l19 = next(item for item in wrong_graph["relations"] if item["id"] == "L19")
+        wrong_l19["from"] = "D1"
+        for current, baseline in (
+            (wrong_graph, wrong_graph),
+            (wrong_graph, graph),
+            (graph, wrong_graph),
+        ):
+            with self.subTest(
+                current_is_wrong=current is wrong_graph, baseline_is_wrong=baseline is wrong_graph
+            ):
+                with self.assertRaisesRegex(ValueError, "L19 must connect F1 → F2"):
+                    prepare(
+                        current,
+                        {},
+                        text_updates=updates,
+                        instruction_scope=set(),
+                        baseline_graph=baseline,
+                        applied_receipts=[],
+                    )
+
+    def test_scoped_cli_preserves_custom_module_and_relation_and_requires_receipts(self):
+        graph = copy.deepcopy(self.before)
+        graph["elements"].append(
+            {
+                **graph["elements"][1],
+                "id": "X1",
+                "x": 700,
+                "parent": None,
+                "instruction": "Owner module",
+            }
+        )
+        graph["relations"].append(
+            {
+                **graph["relations"][0],
+                "id": "L80",
+                "from": "E2",
+                "to": "X1",
+                "path": "M620 150 H700",
+                "label_x": 660,
+                "description": "Owner relation",
+            }
+        )
+        graph["version"] += 1
+        self.file.write_text(json.dumps(graph), encoding="utf-8")
+        baseline = self.root / "baseline.json"
+        baseline.write_text(json.dumps(self.before), encoding="utf-8")
+        modules = self.root / "docs/agent/modules"
+        modules.mkdir(parents=True)
+        (modules / "E1.md").write_text("New instruction", encoding="utf-8")
+        receipts = self.root / "receipts.json"
+        receipts.write_text("[]", encoding="utf-8")
+        output = self.root / "patch.json"
+        base_args = ["--graph", str(self.file), "--manager-root", str(self.root)]
+        args = [
+            *base_args,
+            "--instruction-scope",
+            "E1",
+            "--baseline-graph",
+            str(baseline),
+            "--patch-output",
+            str(output),
+        ]
+        with patch("sys.stderr", io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            sync_main(args)
+        self.assertIn("must be used together", stderr.getvalue())
+        self.assertFalse(output.exists())
+        stored = self.file.read_bytes()
+        with patch("sys.stdout", io.StringIO()):
+            self.assertEqual(sync_main([*args, "--applied-receipts", str(receipts)]), 0)
+        plan = json.loads(output.read_text(encoding="utf-8"))
+        (change,) = plan["apply_requests"]
+        self.assertEqual(change["element"], {"id": "E1", "instruction": "New instruction"})
+        self.assertEqual(
+            plan["unchanged_scope_digest"], unchanged_scope_digest(graph, instruction_scope={"E1"})
+        )
+        self.assertEqual(self.file.read_bytes(), stored)
+        with patch("sys.stderr", io.StringIO()) as stderr, self.assertRaises(SystemExit):
+            sync_main(base_args)
+        self.assertIn("Expected retained core", stderr.getvalue())
 
     def test_canonical_docs_bundle_parity_and_stable_a5_pointer(self):
         modules = self.root / "docs/agent/modules"
@@ -525,7 +661,8 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
                     "E3",
                 ]
             )
-        canonical.assert_called_once_with(graph, self.root, None)
+        self.assertEqual(canonical.call_count, 1)
+        self.assertEqual(canonical.call_args.kwargs["instruction_scope"], {"E2", "E3"})
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(output.getvalue())["changed_ids"], ["E2", "E3"])
         self.assertEqual(self.file.read_bytes(), stored)

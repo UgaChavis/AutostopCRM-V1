@@ -227,8 +227,10 @@ to require exact module-text parity with the already exported immutable bundle.
 `--check` performs read-only artifact comparison; `--check-saved` checks stored
 instruction drift and returns changed IDs with a nonzero exit status. Repeat
 `--instruction-scope ID` for a targeted instruction refresh. The helper validates
-the entire canonical source and optional bundle, preserves saved instructions
-outside the scope, and includes them in the unchanged-scope digest.
+the selected canonical instructions and optional bundle. The scoped patch allows
+custom modules and relations, preserves their text and geometry, and includes
+them in the unchanged-scope digest. Full template export and comparison still
+verify the retained graph shape.
 For the ARMTEK presentation, use
 `--text-updates scripts/manager_structure_armtek_text_updates.json`.
 The live constructor reads the saved graph and mounted Manager catalog. The
@@ -250,20 +252,32 @@ read-only map are source artifacts for a CRM build.
 
 Read the full current graph and discover the current owner API schema. Prepare
 the patch with `--graph` pointing to the fresh read, `--baseline-graph` pointing
-to the original graph saved before the release, the exact `--manager-root` and
-`--bundle`, the ARMTEK text descriptor and scopes `A4`, `A5`, `E9`, `F1`, `F2`,
-`F4`. Write each preparation to a new private `--patch-output` path. Fields that
-already equal the target need no write. A changed value on a pending field or a
-reconnected target edge stops preparation and identifies the field. Keep the
-original baseline across conflicts and resume attempts.
+to the original graph saved before the release, and `--applied-receipts` pointing
+to a private JSON list initialized once with `[]`. Pass the exact
+`--manager-root` and `--bundle`, the ARMTEK text descriptor and scopes `A4`,
+`A5`, `E9`, `F1`, `F2`, `F4`. Use a new private `--patch-output` path each
+time. Fields that already equal the target need no write. The descriptor
+requires L19 to connect F1 to F2 in both snapshots, even when its text already
+matches. A changed value on a pending field stops preparation and identifies
+the field.
 
 Preview and apply one pending operation at the same fresh graph version with
-distinct keys, then independently read it back and record the receipt. With
-an unknown outcome, reconcile using the original key and body before preparing
-again. On CAS conflict, read the current graph and regenerate against the same
-baseline. If preparation reports an overlapping owner edit, retain it until
-the owner resolves the exact field. When finished, verify the live Manager
-catalog pin, F1 caption, F2/F4 instructions and the L19 route from F1 to F2.
+distinct keys. Keep the original apply body before dispatch. Read the graph again
+and verify each applied field, then append an entry to the same private list
+before preparing the next operation. Each entry contains the exact apply body
+under `request`, the successful CRM result (the response's `data`) under
+`receipt`, and the independently read graph's integer `version` under
+`readback_version`. Keep the baseline and receipt list together across
+conflicts and restarts. A field changed after its confirmed write stops
+preparation even if its current value matches the original baseline.
+
+With an unknown outcome, reconcile using the original key and body before
+preparing again. An accepted receipt followed by a different field value is an
+overlapping edit, even on the first readback. On CAS conflict, read the current
+graph and regenerate with the same baseline and receipt list. Retain an
+overlapping owner edit until the owner resolves the exact field. When finished,
+verify the live Manager catalog pin, F1 caption, F2/F4 instructions and the L19
+route from F1 to F2.
 
 ### Coordinated documentation publication
 
