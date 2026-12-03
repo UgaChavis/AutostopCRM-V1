@@ -19,7 +19,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-24.04
             scenario: linux-profile
             python_version: "3.12.15"
             timeout_minutes: 45
