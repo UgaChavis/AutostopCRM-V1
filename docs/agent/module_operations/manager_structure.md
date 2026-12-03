@@ -225,7 +225,14 @@ canonical pointer if its full catalog exceeds the instruction limit. Portable
 artifacts exclude owner receipts and commissioning records. Pass `--bundle`
 to require exact module-text parity with the already exported immutable bundle.
 `--check` performs read-only artifact comparison; `--check-saved` checks stored
-instruction drift and returns changed IDs with a nonzero exit status.
+instruction drift and returns changed IDs with a nonzero exit status. Repeat
+`--instruction-scope ID` for a targeted instruction refresh. The helper validates
+the entire canonical source and optional bundle, preserves saved instructions
+outside the scope, and includes them in the unchanged-scope digest.
+For the ARMTEK presentation, use
+`--text-updates scripts/manager_structure_armtek_text_updates.json`.
+The live constructor reads the saved graph and mounted Manager catalog. The
+separate read-only infrastructure map ships with the CRM image.
 `--refresh-templates` writes
 only the selected repository template and blueprint. `--patch-output` prepares
 private preview/write bodies outside the repository and never invokes an API.

@@ -90,7 +90,11 @@ def _validated_text_updates(graph: dict, updates: dict | None) -> dict:
     return updates
 
 
-def unchanged_scope_digest(graph: dict, text_updates: dict | None = None) -> str:
+def unchanged_scope_digest(
+    graph: dict,
+    text_updates: dict | None = None,
+    instruction_scope: set[str] | None = None,
+) -> str:
     updates = _validated_text_updates(graph, text_updates)
     preserved = {"canvas": graph["canvas"], "tool_statuses": graph.get("tool_statuses", {})}
     for field in ("elements", "relations"):
@@ -99,7 +103,11 @@ def unchanged_scope_digest(graph: dict, text_updates: dict | None = None) -> str
                 key: value
                 for key, value in item.items()
                 if key not in updates[field].get(item["id"], {})
-                and not (field == "elements" and key == "instruction")
+                and not (
+                    field == "elements"
+                    and key == "instruction"
+                    and (instruction_scope is None or item["id"] in instruction_scope)
+                )
             }
             for item in graph[field]
         ]
@@ -141,11 +149,18 @@ def prepare(
     instructions: dict,
     previous_blueprint: dict | None = None,
     text_updates: dict | None = None,
+    instruction_scope: set[str] | None = None,
 ) -> dict:
     """Copy only technical graph fields; owner receipts/status records stay private."""
     _validate(graph)
-    if set(instructions) != {node["id"] for node in graph["elements"]}:
+    node_ids = {node["id"] for node in graph["elements"]}
+    if set(instructions) != node_ids:
         raise ValueError("Canonical instructions must cover the exact node set")
+    scoped_ids = node_ids if instruction_scope is None else instruction_scope
+    if unknown_ids := scoped_ids - node_ids:
+        raise ValueError(
+            f"Instruction scope contains unknown modules: {', '.join(sorted(unknown_ids))}"
+        )
     updates = _validated_text_updates(graph, text_updates)
     template = {
         "schema_version": SCHEMA,
@@ -157,7 +172,7 @@ def prepare(
         for source in graph[field]:
             item = {key: copy.deepcopy(value) for key, value in source.items() if key in allowed}
             item.update(updates[field].get(item["id"], {}))
-            if field == "elements":
+            if field == "elements" and item["id"] in scoped_ids:
                 item["instruction"] = instructions[item["id"]]
             template[field].append(item)
     _validate(template)
@@ -170,18 +185,17 @@ def prepare(
         for field in ("links", "control_surface"):
             if field in old_nodes.get(node["id"], {}):
                 node[field] = copy.deepcopy(old_nodes[node["id"]][field])
-    return {
-        "template": template,
-        "blueprint": blueprint,
-        "patch": {
-            "prepared_from_version": graph["version"],
-            "requires_fresh_full_read_before_apply": True,
-            "unchanged_scope_digest": unchanged_scope_digest(graph, updates),
-            "text_updates": updates,
-            "preview_requests": previews,
-            "apply_requests": changes,
-        },
+    patch = {
+        "prepared_from_version": graph["version"],
+        "requires_fresh_full_read_before_apply": True,
+        "unchanged_scope_digest": unchanged_scope_digest(graph, updates, instruction_scope),
+        "text_updates": updates,
+        "preview_requests": previews,
+        "apply_requests": changes,
     }
+    if instruction_scope is not None:
+        patch["instruction_scope"] = sorted(instruction_scope)
+    return {"template": template, "blueprint": blueprint, "patch": patch}
 
 
 def retained_graph_shape(graph: dict) -> bool:
@@ -232,6 +246,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--text-updates", type=Path, help="Optional node/relation text updates JSON"
     )
+    parser.add_argument(
+        "--instruction-scope",
+        action="append",
+        metavar="ID",
+        help="Refresh only this module's instruction; repeat for additional modules",
+    )
     parser.add_argument("--template", type=Path, default=DEFAULT_TEMPLATE)
     parser.add_argument("--blueprint", type=Path, default=REFERENCE)
     parser.add_argument("--refresh-templates", action="store_true")
@@ -255,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
     updates = (
         json.loads(args.text_updates.read_text(encoding="utf-8")) if args.text_updates else None
     )
-    result = prepare(graph, instructions, previous, updates)
+    instruction_scope = set(args.instruction_scope) if args.instruction_scope is not None else None
+    result = prepare(graph, instructions, previous, updates, instruction_scope=instruction_scope)
     if args.check:
         for field, path in (("template", args.template), ("blueprint", args.blueprint)):
             if json.loads(path.read_text(encoding="utf-8")) != result[field]:

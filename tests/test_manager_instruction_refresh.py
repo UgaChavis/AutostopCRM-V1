@@ -293,6 +293,60 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exact node set"):
             prepare(self.before, {"E1": "partial"})
 
+    def test_instruction_scope_preserves_outside_text_and_covers_it_in_digest(self):
+        graph = copy.deepcopy(self.before)
+        del graph["elements"][1]["instruction"]
+        instructions = {"E1": "Canonical one", "E2": "Canonical two"}
+        updates = {"elements": {"E2": {"lines": ["Visible summary"]}}}
+        scope = {"E1"}
+
+        result = prepare(graph, instructions, text_updates=updates, instruction_scope=scope)
+
+        self.assertEqual(result["patch"]["instruction_scope"], ["E1"])
+        changes = [request["element"] for request in result["patch"]["apply_requests"]]
+        self.assertEqual(
+            changes,
+            [
+                {"id": "E1", "instruction": "Canonical one"},
+                {"id": "E2", "lines": ["Visible summary"]},
+            ],
+        )
+        self.assertNotIn("instruction", result["template"]["elements"][1])
+        expected_digest = result["patch"]["unchanged_scope_digest"]
+        self.assertEqual(
+            unchanged_scope_digest(
+                {**graph, **result["template"]}, updates, instruction_scope=scope
+            ),
+            expected_digest,
+        )
+        graph["elements"][1]["instruction"] = "Out-of-scope edit"
+        self.assertNotEqual(
+            unchanged_scope_digest(graph, updates, instruction_scope=scope), expected_digest
+        )
+        with self.assertRaisesRegex(ValueError, "unknown modules: UNKNOWN"):
+            prepare(graph, instructions, instruction_scope={"UNKNOWN"})
+        with self.assertRaisesRegex(ValueError, "exact node set"):
+            prepare(graph, {"E1": "Partial"}, instruction_scope=scope)
+
+    def test_armtek_text_updates_match_the_portable_template_and_reference(self):
+        root = Path(__file__).resolve().parents[1]
+        paths = {
+            "template": root / "templates/manager_structure.json",
+            "blueprint": root
+            / "src/minimal_kanban/web_app_assets/source/manager_infrastructure.json",
+            "updates": root / "scripts/manager_structure_armtek_text_updates.json",
+        }
+        documents = {
+            key: json.loads(path.read_text(encoding="utf-8")) for key, path in paths.items()
+        }
+        graph = {**documents["template"], "version": 0}
+        instructions = {node["id"]: node["instruction"] for node in graph["elements"]}
+        result = prepare(graph, instructions, documents["blueprint"], documents["updates"])
+
+        self.assertEqual(result["patch"]["apply_requests"], [])
+        self.assertEqual(result["template"], documents["template"])
+        self.assertEqual(result["blueprint"], documents["blueprint"])
+
     def test_canonical_docs_bundle_parity_and_stable_a5_pointer(self):
         modules = self.root / "docs/agent/modules"
         modules.mkdir(parents=True)
@@ -398,6 +452,35 @@ class ManagerInstructionRefreshTests(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue())["changed_ids"], ["E2"])
         self.assertFalse(json.loads(output.getvalue())["saved_matches"])
         self.assertEqual(self.file.read_bytes(), stored)
+
+        instructions["E3"] = "Scoped canonical instruction"
+        instructions["E4"] = "Out-of-scope canonical instruction"
+        output = io.StringIO()
+        with (
+            patch(
+                "sync_manager_structure_instructions.canonical_instructions",
+                return_value=instructions,
+            ) as canonical,
+            patch("sys.stdout", output),
+        ):
+            code = sync_main(
+                [
+                    "--graph",
+                    str(self.file),
+                    "--manager-root",
+                    str(self.root),
+                    "--check-saved",
+                    "--instruction-scope",
+                    "E2",
+                    "--instruction-scope",
+                    "E3",
+                ]
+            )
+        canonical.assert_called_once_with(graph, self.root, None)
+        self.assertEqual(code, 1)
+        self.assertEqual(json.loads(output.getvalue())["changed_ids"], ["E2", "E3"])
+        self.assertEqual(self.file.read_bytes(), stored)
+
         modules = self.root / "docs/agent/modules"
         modules.mkdir(parents=True)
         bundle = fixture_bundle()
