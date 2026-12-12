@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 from math import isfinite
 from pathlib import Path
 from uuid import uuid4
@@ -78,3 +80,28 @@ def copy_file_limited(source_path: Path, target_path: Path, *, max_bytes: int, l
     finally:
         temp_path.unlink(missing_ok=True)
     return bytes_copied
+
+
+def sync_directory(path: Path) -> None:
+    if os.name == "nt":
+        return
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_synced_temp_file(temp_file: Path, payload: bytes, metadata_source: Path | None) -> None:
+    preserve = metadata_source is not None and os.name == "posix"
+    fd = os.open(temp_file, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600 if preserve else 0o666)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(payload)
+        stream.flush()
+        if preserve:
+            original = metadata_source.stat()
+            created = os.fstat(fd)
+            if (created.st_uid, created.st_gid) != (original.st_uid, original.st_gid):
+                os.fchown(fd, original.st_uid, original.st_gid)
+            os.fchmod(fd, stat.S_IMODE(original.st_mode))
+        os.fsync(fd)

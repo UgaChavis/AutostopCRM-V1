@@ -28,7 +28,12 @@ class ColumnDeleteIntegrityTests(CardServiceCase):
                 "column": column_id,
             }
         )["card"]["id"]
-        self.service.archive_card({"card_id": card_id})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+            }
+        )
 
         with self.assertRaises(ServiceError) as raised:
             self.service.delete_column({"column_id": column_id})

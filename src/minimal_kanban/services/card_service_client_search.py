@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Any
 
 from ..models import Card, ClientProfile, normalize_text
+from ..performance import measure_timing
 
 _PHONE_PATTERN = re.compile(
     r"(?:\+7|8)\s*(?:\(\s*\d{3}\s*\)|\d{3})\s*[\- ]?\s*\d{3}\s*[\- ]?\s*\d{2}\s*[\- ]?\s*\d{2}"
@@ -302,6 +303,7 @@ class CardServiceClientSearchMixin:
             return ""
         return raw
 
+    @measure_timing("client_search_rank")
     def _rank_client_matches(
         self,
         clients: list[ClientProfile],

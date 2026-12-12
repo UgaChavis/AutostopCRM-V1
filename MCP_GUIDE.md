@@ -58,6 +58,28 @@ are returned under `dry_run.projected_totals` and `projected_tax_context`.
 Missing/outdated acceptance returns `completion_act_recalculation_required`
 (HTTP 409); the saved snapshot remains the current draft until acceptance.
 
+CRM inventory mutations (save, replenish, write-off and return) and shared
+file uploads/deletions have no preview. The two named workflows reject
+`mode="dry_run"` or mode flags in their payload with `preview_not_supported`
+before starting a run or calling a writer. Omitted mode still applies for legacy
+clients. Read the exact target first and use top-level `mode="apply"` only for
+an authorized change. Never retry a rejected preview as a write. Store, board,
+finance, dashboard and completion act operations retain their own contracts.
+
+For named workflows send the mode as a top-level argument. Unrecognized
+`mode`, `apply_mode` or `dry_run` fields can never request a preview by
+implication. The MCP server rejects undeclared mode flags before dispatch.
+In particular, omit mode flags from finance and Store changes. The virtual
+finance audit fix has its own boolean `dry_run` field. To preview a future fix
+use workflow `mode="dry_run"` with the exact future payload, including native
+`dry_run=false`. The preview signs the payload without calling the fix.
+An explicit workflow apply cannot override a native request for preview. Manager board operations accept matching mode
+aliases in their supported payloads. Use only `mode` for content-only cleanup.
+Check the exact tool schema before sending raw requests.
+
+Full replacements through `replace_repair_order_works` and
+`replace_repair_order_materials` require the exact current `expected_updated_at`.
+
 The public 24-tool surface contains these stable names:
 
 - Context and discovery: `agent_bootstrap`, `agent_search`,
@@ -283,3 +305,19 @@ Gateway probe is `scripts/check_agent_gateway_v2.py --exhaustive`; use it for a
 release or compatible surface change, not as a prerequisite for every query.
 Deployment remains an explicit owner decision under the
 [operations runbook](docs/OPERATIONS_RUNBOOK.md).
+
+### Fewer calls with exact targets
+
+Omit the key for ordinary CRM inventory and finance reads or
+`list_ready_unpaid_cards` in dry-run mode when no resumable run is needed.
+The response has a null run ID. Sending a key keeps the durable ledger.
+Prefer an existing exact context if it covers the request.
+
+Use typed `create_card` with a verified client ID, client revision and
+optional vehicle ID to create and link in one operation. The gateway carries
+the creation key to the service. Check the exact persisted IDs and resolve
+uncertain outcomes through the original run. Archiving requires the card
+revision. For a new payment use `record_repair_order_payment`, one amount
+in rubles or integer minor units, the exact card and cashbox versions, and
+the existing finance preview and apply safeguards. Never retry a payment,
+stock movement or return while its verification remains uncertain.

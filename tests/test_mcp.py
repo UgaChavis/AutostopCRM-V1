@@ -364,6 +364,13 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
         api_request.assert_not_called()
         render_pdf.assert_not_called()
 
+    def _card_version(self, card_id: str) -> str:
+        return self.service.get_card({"card_id": card_id})["card"]["updated_at"]
+
+    def _assert_success(self, result) -> None:
+        self.assertFalse(result.isError)
+        self.assertTrue(result.structuredContent["ok"])
+
     async def test_mcp_tools_reach_backend(self) -> None:
         async with create_test_mcp_http_client(
             headers={"Authorization": f"Bearer {MCP_TEST_TOKEN}"}
@@ -375,8 +382,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 self.assertEqual(len(EXPECTED_MCP_TOOLS), 98)
 
                 ping = await session.call_tool("ping_connector", {})
-                self.assertFalse(ping.isError)
-                self.assertTrue(ping.structuredContent["ok"])
+                self._assert_success(ping)
                 self.assertTrue(
                     ping.structuredContent["data"]["connector_name"].startswith(
                         "autostopcrm-this-board-only-"
@@ -402,8 +408,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 bootstrap = await session.call_tool(
                     "bootstrap_context", {"include_archived": True, "event_limit": 20}
                 )
-                self.assertFalse(bootstrap.isError)
-                self.assertTrue(bootstrap.structuredContent["ok"])
+                self._assert_success(bootstrap)
                 self.assertEqual(
                     bootstrap.structuredContent["data"]["identity"]["board_scope"],
                     "single_local_board_instance",
@@ -453,8 +458,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 )
 
                 identity = await session.call_tool("get_connector_identity", {})
-                self.assertFalse(identity.isError)
-                self.assertTrue(identity.structuredContent["ok"])
+                self._assert_success(identity)
                 self.assertIn("resource_url", identity.structuredContent["data"]["identity"])
                 self.assertIn("connector_name", identity.structuredContent["data"]["identity"])
                 self.assertTrue(
@@ -481,8 +485,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 self.assertEqual(identity.structuredContent["meta"]["response_mode"], "identity")
 
                 board_context = await session.call_tool("get_board_context", {})
-                self.assertFalse(board_context.isError)
-                self.assertTrue(board_context.structuredContent["ok"])
+                self._assert_success(board_context)
                 self.assertEqual(
                     board_context.structuredContent["data"]["context"]["board_name"],
                     "Current AutoStop CRM Board",
@@ -496,8 +499,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 )
 
                 review = await session.call_tool("review_board", {})
-                self.assertFalse(review.isError)
-                self.assertTrue(review.structuredContent["ok"])
+                self._assert_success(review)
                 self.assertIn("summary", review.structuredContent["data"])
                 self.assertIn("by_column", review.structuredContent["data"])
                 self.assertIn("alerts", review.structuredContent["data"])
@@ -516,8 +518,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 created_cashbox = await session.call_tool(
                     "create_cashbox", {"name": "Наличный", "actor_name": "ОПЕРАТОР"}
                 )
-                self.assertFalse(created_cashbox.isError)
-                self.assertTrue(created_cashbox.structuredContent["ok"])
+                self._assert_success(created_cashbox)
                 cashbox = created_cashbox.structuredContent["data"]["cashbox"]
 
                 created_cash_transaction = await session.call_tool(
@@ -530,8 +531,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "ОПЕРАТОР",
                     },
                 )
-                self.assertFalse(created_cash_transaction.isError)
-                self.assertTrue(created_cash_transaction.structuredContent["ok"])
+                self._assert_success(created_cash_transaction)
                 self.assertEqual(
                     created_cash_transaction.structuredContent["data"]["transaction"][
                         "amount_minor"
@@ -540,8 +540,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 )
 
                 cashboxes = await session.call_tool("list_cashboxes", {"limit": 20})
-                self.assertFalse(cashboxes.isError)
-                self.assertTrue(cashboxes.structuredContent["ok"])
+                self._assert_success(cashboxes)
                 self.assertTrue(
                     any(
                         item["id"] == cashbox["id"]
@@ -555,8 +554,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 cash_journal = await session.call_tool(
                     "get_cash_journal", {"months": 3, "limit": 100}
                 )
-                self.assertFalse(cash_journal.isError)
-                self.assertTrue(cash_journal.structuredContent["ok"])
+                self._assert_success(cash_journal)
                 self.assertEqual(
                     cash_journal.structuredContent["data"]["meta"]["schema_version"],
                     "cash_journal.v2",
@@ -567,8 +565,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 cashbox_details = await session.call_tool(
                     "get_cashbox", {"cashbox_id": cashbox["short_id"], "transaction_limit": 20}
                 )
-                self.assertFalse(cashbox_details.isError)
-                self.assertTrue(cashbox_details.structuredContent["ok"])
+                self._assert_success(cashbox_details)
                 self.assertEqual(
                     cashbox_details.structuredContent["data"]["cashbox"]["statistics"][
                         "transactions_total"
@@ -579,8 +576,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 disposable_cashbox = await session.call_tool(
                     "create_cashbox", {"name": "Удаляемая", "actor_name": "ОПЕРАТОР"}
                 )
-                self.assertFalse(disposable_cashbox.isError)
-                self.assertTrue(disposable_cashbox.structuredContent["ok"])
+                self._assert_success(disposable_cashbox)
                 disposable_cashbox_id = disposable_cashbox.structuredContent["data"]["cashbox"][
                     "id"
                 ]
@@ -588,8 +584,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                     "delete_cashbox",
                     {"cashbox_id": disposable_cashbox_id, "actor_name": "ОПЕРАТОР"},
                 )
-                self.assertFalse(deleted_cashbox.isError)
-                self.assertTrue(deleted_cashbox.structuredContent["ok"])
+                self._assert_success(deleted_cashbox)
                 self.assertEqual(
                     deleted_cashbox.structuredContent["data"]["cashbox"]["id"],
                     disposable_cashbox_id,
@@ -597,8 +592,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 self.assertTrue(deleted_cashbox.structuredContent["data"]["meta"]["deleted"])
 
                 runtime_status = await session.call_tool("get_runtime_status", {})
-                self.assertFalse(runtime_status.isError)
-                self.assertTrue(runtime_status.structuredContent["ok"])
+                self._assert_success(runtime_status)
                 self.assertEqual(
                     runtime_status.structuredContent["data"]["runtime_status"][
                         "connector_identity"
@@ -632,8 +626,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 created_column = await session.call_tool(
                     "create_column", {"name": "ChatGPT", "actor_name": "РћРџР•Р РђРўРћР "}
                 )
-                self.assertFalse(created_column.isError)
-                self.assertTrue(created_column.structuredContent["ok"])
+                self._assert_success(created_column)
                 column_id = created_column.structuredContent["data"]["column"]["id"]
 
                 renamed_column = await session.call_tool(
@@ -644,8 +637,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "РћРџР•Р РђРўРћР ",
                     },
                 )
-                self.assertFalse(renamed_column.isError)
-                self.assertTrue(renamed_column.structuredContent["ok"])
+                self._assert_success(renamed_column)
                 self.assertEqual(
                     renamed_column.structuredContent["data"]["column"]["id"], column_id
                 )
@@ -657,8 +649,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                     "delete_column",
                     {"column_id": column_id, "actor_name": "РћРџР•Р РђРўРћР "},
                 )
-                self.assertFalse(deleted_column.isError)
-                self.assertTrue(deleted_column.structuredContent["ok"])
+                self._assert_success(deleted_column)
                 self.assertEqual(
                     deleted_column.structuredContent["data"]["deleted_column"]["id"], column_id
                 )
@@ -666,8 +657,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 created_column = await session.call_tool(
                     "create_column", {"label": "ChatGPT", "actor_name": "РћРџР•Р РђРўРћР "}
                 )
-                self.assertFalse(created_column.isError)
-                self.assertTrue(created_column.structuredContent["ok"])
+                self._assert_success(created_column)
                 column_id = created_column.structuredContent["data"]["column"]["id"]
 
                 created_card = await session.call_tool(
@@ -717,8 +707,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "РћРџР•Р РђРўРћР ",
                     },
                 )
-                self.assertFalse(created_without_deadline.isError)
-                self.assertTrue(created_without_deadline.structuredContent["ok"])
+                self._assert_success(created_without_deadline)
                 self.assertEqual(
                     created_without_deadline.structuredContent["data"]["card"]["timer_state"],
                     "inactive",
@@ -737,8 +726,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "РћРџР•Р РђРўРћР ",
                     },
                 )
-                self.assertFalse(created_with_zero_deadline.isError)
-                self.assertTrue(created_with_zero_deadline.structuredContent["ok"])
+                self._assert_success(created_with_zero_deadline)
                 self.assertGreater(
                     created_with_zero_deadline.structuredContent["data"]["card"][
                         "remaining_seconds"
@@ -770,8 +758,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "ОПЕРАТОР",
                     },
                 )
-                self.assertFalse(updated_sticky.isError)
-                self.assertTrue(updated_sticky.structuredContent["ok"])
+                self._assert_success(updated_sticky)
                 self.assertEqual(
                     updated_sticky.structuredContent["data"]["sticky"]["text"],
                     "Call client after diagnostic approval",
@@ -781,8 +768,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                     "move_sticky",
                     {"sticky_id": sticky_id, "x": 260, "y": 180, "actor_name": "ОПЕРАТОР"},
                 )
-                self.assertFalse(moved_sticky.isError)
-                self.assertTrue(moved_sticky.structuredContent["ok"])
+                self._assert_success(moved_sticky)
                 self.assertEqual(moved_sticky.structuredContent["data"]["sticky"]["x"], 260)
                 self.assertEqual(moved_sticky.structuredContent["data"]["sticky"]["y"], 180)
 
@@ -821,21 +807,20 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 created_cashbox = await session.call_tool(
                     "create_cashbox", {"name": "Безналичный", "actor_name": "ОПЕРАТОР"}
                 )
-                self.assertFalse(created_cashbox.isError)
-                self.assertTrue(created_cashbox.structuredContent["ok"])
+                self._assert_success(created_cashbox)
                 repair_order_cashbox = created_cashbox.structuredContent["data"]["cashbox"]
                 created_cash_cashbox = await session.call_tool(
                     "create_cashbox",
                     {"name": "Наличный доплата", "actor_name": "ОПЕРАТОР"},
                 )
-                self.assertFalse(created_cash_cashbox.isError)
-                self.assertTrue(created_cash_cashbox.structuredContent["ok"])
+                self._assert_success(created_cash_cashbox)
                 repair_order_cash_cashbox = created_cash_cashbox.structuredContent["data"][
                     "cashbox"
                 ]
                 repair_order = await session.call_tool(
                     "update_repair_order",
                     {
+                        "expected_updated_at": self._card_version(card_id),
                         "card_id": card_id,
                         "repair_order": {
                             "client": "Иван Иванов",
@@ -911,6 +896,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 works = await session.call_tool(
                     "replace_repair_order_works",
                     {
+                        "expected_updated_at": self._card_version(card_id),
                         "card_id": card_id,
                         "rows": [
                             {"name": "Диагностика", "quantity": "1", "price": "2000", "total": ""},
@@ -927,6 +913,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 materials = await session.call_tool(
                     "replace_repair_order_materials",
                     {
+                        "expected_updated_at": self._card_version(card_id),
                         "card_id": card_id,
                         "rows": [
                             {
@@ -1102,6 +1089,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 fully_paid = await session.call_tool(
                     "update_repair_order",
                     {
+                        "expected_updated_at": self._card_version(card_id),
                         "card_id": card_id,
                         "actor_name": "ОПЕРАТОР",
                         "repair_order": {
@@ -1400,8 +1388,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                         "actor_name": "ОПЕРАТОР",
                     },
                 )
-                self.assertFalse(deadline_updated.isError)
-                self.assertTrue(deadline_updated.structuredContent["ok"])
+                self._assert_success(deadline_updated)
                 self.assertGreater(
                     deadline_updated.structuredContent["data"]["card"]["remaining_seconds"], 0
                 )
@@ -1507,7 +1494,12 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 )
 
                 archived = await session.call_tool(
-                    "archive_card", {"card_id": card_id, "actor_name": "РћРџР•Р РђРўРћР "}
+                    "archive_card",
+                    {
+                        "expected_updated_at": self._card_version(card_id),
+                        "card_id": card_id,
+                        "actor_name": "РћРџР•Р РђРўРћР ",
+                    },
                 )
                 self.assertTrue(archived.structuredContent["ok"])
                 self.assertTrue(archived.structuredContent["data"]["card"]["archived"])
@@ -1793,7 +1785,9 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 self.assertFalse(consistency.isError)
                 self.assertTrue(consistency.structuredContent["ok"])
 
-                client_links = await session.call_tool("audit_client_links", {"limit": 5})
+                client_links = await session.call_tool(
+                    "audit_client_links", {"limit": 5, "offset": 1}
+                )
                 self.assertFalse(client_links.isError)
                 self.assertTrue(client_links.structuredContent["ok"])
 
@@ -1955,6 +1949,7 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
         card_id = self.service.create_card({"title": "SYNTHETIC MCP ORDER"})["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self._card_version(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "SYNTHETIC MCP CLIENT",
@@ -2748,7 +2743,7 @@ class McpServerRuntimeTests(unittest.TestCase):
             client.move_card(
                 card_id="card-1", column="done", before_card_id="card-2", actor_name="ОПЕРАТОР"
             )
-            client.archive_card(card_id="card-1", actor_name="ОПЕРАТОР")
+            client.archive_card(card_id="card-1", expected_updated_at="v1", actor_name="ОПЕРАТОР")
             client.set_repair_order_status(card_id="card-1", status="closed", actor_name="ОПЕРАТОР")
             client.mark_card_ready(card_id="card-1", actor_name="ОПЕРАТОР")
             client.set_card_board_summary(
@@ -2776,7 +2771,12 @@ class McpServerRuntimeTests(unittest.TestCase):
                 ),
                 unittest.mock.call(
                     "/api/archive_card",
-                    {"card_id": "card-1", "source": "mcp", "actor_name": "ОПЕРАТОР"},
+                    {
+                        "card_id": "card-1",
+                        "expected_updated_at": "v1",
+                        "source": "mcp",
+                        "actor_name": "ОПЕРАТОР",
+                    },
                 ),
                 unittest.mock.call(
                     "/api/set_repair_order_status",

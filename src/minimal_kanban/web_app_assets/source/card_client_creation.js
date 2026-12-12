@@ -103,13 +103,13 @@
         || (error?.status === 409 && error.code === 'state_write_conflict');
     }
 
-    async function linkActiveCardToClient(clientId, { clientVehicleId = '', createVehicleFromCard = false, context = null } = {}) {
+    async function linkActiveCardToClient(clientId, { clientVersion, clientVehicleId = '', createVehicleFromCard = false, context = null } = {}) {
       if (!context?.isCurrent() || !context.cardId || !clientId) return null;
       try {
         const version = context.expectedUpdatedAt;
         if (!version || version !== version.trim() || version.length > 80) throw Object.assign(new Error('НЕТ ВЕРСИИ КАРТОЧКИ.'), { localValidation: true, linkNotStarted: true });
         const body = {
-          card_id: context.cardId, expected_card_updated_at: version,
+          card_id: context.cardId, expected_card_updated_at: version, expected_client_updated_at: clientVersion,
           client_id: clientId, client_vehicle_id: clientVehicleId || '',
           create_vehicle_from_card: Boolean(createVehicleFromCard),
           sync_vehicle_fields: true, sync_fields: true, overwrite_card_fields: false,
@@ -239,7 +239,7 @@
           checkpoint.createVehicle = shouldCreateVehicle;
           checkpoint.linkRejected = false;
           try {
-            const linked = await linkActiveCardToClient(checkpoint.clientId, { createVehicleFromCard: shouldCreateVehicle, context });
+            const linked = await linkActiveCardToClient(checkpoint.clientId, { clientVersion: checkpoint.client?.updated_at, createVehicleFromCard: shouldCreateVehicle, context });
             if (!context.isCurrent()) return null;
             checkpoint.vehicleId = linked?.card?.client_vehicle_id || '';
             checkpoint.linked = true;
@@ -254,11 +254,12 @@
           }
         } else if (!context.cardId && shouldCreateVehicle && !checkpoint.vehicleId) {
           try {
-            const upserted = await cardPersistWrite('/api/upsert_client_vehicle', { client_id: checkpoint.clientId, vehicle: vehiclePayloadFromProfile(sourceProfile), sync_linked_cards: true });
+            const upserted = await cardPersistWrite('/api/upsert_client_vehicle', { client_id: checkpoint.clientId, expected_client_updated_at: checkpoint.client?.updated_at, vehicle: vehiclePayloadFromProfile(sourceProfile), sync_linked_cards: true });
             if (!context.isCurrent()) return null;
             const vehicleId = upserted?.vehicle?.id;
             if (upserted?.client?.id !== checkpoint.clientId || typeof vehicleId !== 'string' || !vehicleId || vehicleId !== vehicleId.trim()) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ КЛИЕНТА И АВТОМОБИЛЬ.');
             checkpoint.vehicleId = vehicleId;
+            checkpoint.client = upserted.client;
           } catch (error) {
             if (!context.isCurrent()) return null;
             if (cardPersistErrorIsDefinite(error)) throw new Error('КЛИЕНТ СОЗДАН, НО АВТО НЕ ДОБАВЛЕНО. ' + error.message);
@@ -270,6 +271,7 @@
         if (checkpoint.effect && !finishCardClientCreate(checkpoint.effect)) throw new Error('НЕ УДАЛОСЬ СНЯТЬ ЗАЩИТУ СОЗДАНИЯ КЛИЕНТА. ПОВТОР ОСТАНОВЛЕН.');
         checkpoint.effect = null;
         state.pendingCardClientId = checkpoint.clientId;
+        state.pendingCardClientVersion = checkpoint.client?.updated_at || '';
         state.pendingCardClientVehicleId = checkpoint.vehicleId;
         state.pendingCreateClientVehicleFromCard = false;
         hideClientSuggestions();

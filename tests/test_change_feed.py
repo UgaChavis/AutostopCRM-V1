@@ -359,7 +359,13 @@ class ChangeFeedStorageContractTests(ChangeFeedTestCase):
             {"title": "Feed lifecycle", "vehicle": "Test", "actor_name": "OWNER"}
         )
         card_id = created["card"]["id"]
-        service.archive_card({"card_id": card_id, "actor_name": "OWNER"})
+        service.archive_card(
+            {
+                "expected_updated_at": service.get_card({"card_id": card_id})["card"]["updated_at"],
+                "card_id": card_id,
+                "actor_name": "OWNER",
+            }
+        )
         service.restore_card({"card_id": card_id, "actor_name": "OWNER"})
 
         page = self.feed.read({"consumer_id": "owner"})
@@ -558,6 +564,32 @@ class ChangeFeedDeliveryContractTests(ChangeFeedTestCase):
         self.assertEqual(window, digest["raw_event_count"])
         self.assertEqual(window, digest["through_sequence"])
         self.assertEqual(window + 1, self.feed.bootstrap({"consumer_id": "later"})["high_water"])
+
+    def test_feed_stats_only_measure_verified_backup_and_preserve_replay(self):
+        from scripts.agent_release_backup import change_feed_stats
+
+        self.append_event("stats-1")
+        page = self.feed.read({"consumer_id": "private-owner"})
+        path = self.base_dir / "backup.sqlite3"
+        with closing(sqlite3.connect(self.store.change_feed_store.path)) as db:
+            with closing(sqlite3.connect(path)) as backup:
+                db.backup(backup)
+            before = path.read_bytes()
+            old = change_feed_stats(path)
+            self.assertEqual(old["max_unacked_events"], 1)
+            self.assertIsNone(old["oldest_ack_age_seconds"])
+            self.assertEqual(old["consumers_without_ack_time"], 1)
+            self.assertNotIn("private-owner", str(old))
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(self.feed.read({"consumer_id": "private-owner"}), page)
+            self.feed.ack({"consumer_id": "private-owner", "ack": page["ack"]})
+            with closing(sqlite3.connect(path)) as backup:
+                db.backup(backup)
+        new = change_feed_stats(path)
+        self.assertEqual(new["max_unacked_events"], 0)
+        self.assertGreaterEqual(new["oldest_ack_age_seconds"], 0)
+        self.assertEqual(new["page_size"] * new["page_count"], path.stat().st_size)
+        self.assertGreater(new["used_bytes"], 0)
 
     def test_bootstrap_does_not_open_or_ack_owner_delivery(self) -> None:
         self.append_event("event-1")

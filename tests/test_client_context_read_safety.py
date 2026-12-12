@@ -44,6 +44,7 @@ class ClientContextReadSafetyTests(CardServiceCase):
             self.card_ids.append(card["id"])
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card["id"]),
                     "card_id": card["id"],
                     "repair_order": {
                         "client": "SYNTHETIC_CLIENT",

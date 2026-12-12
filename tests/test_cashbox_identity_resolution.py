@@ -194,7 +194,15 @@ class CashboxIdentityResolutionTests(CardServiceCase):
             with self.subTest(operation=operation.__name__):
                 self.assert_rejected_without_save(
                     "cash_transaction_ambiguous",
-                    lambda: operation({"card_id": card_id, "repair_order": {"payments": []}}),
+                    lambda: operation(
+                        {
+                            "card_id": card_id,
+                            "expected_updated_at": self.service.get_card({"card_id": card_id})[
+                                "card"
+                            ]["updated_at"],
+                            "repair_order": {"payments": []},
+                        }
+                    ),
                 )
                 ids = {item.id for item in self.store.read_bundle()["cash_transactions"]}
                 self.assertEqual(ids, {FIRST_ID, SECOND_ID})
@@ -225,6 +233,7 @@ class CashboxIdentityResolutionTests(CardServiceCase):
                 card_id = self.service.create_card({"title": f"Synthetic {prefix}"})["card"]["id"]
                 initial = self.service.update_repair_order(
                     {
+                        "expected_updated_at": self.card_revision(card_id),
                         "card_id": card_id,
                         "repair_order": {
                             "payments": [
@@ -239,7 +248,13 @@ class CashboxIdentityResolutionTests(CardServiceCase):
                     }
                 )
                 payment = {**initial["repair_order"]["payments"][0], "amount": "2"}
-                result = operation({"card_id": card_id, "repair_order": {"payments": [payment]}})
+                result = operation(
+                    {
+                        "card_id": card_id,
+                        "expected_updated_at": initial["card"]["updated_at"],
+                        "repair_order": {"payments": [payment]},
+                    }
+                )
                 order = result.get("repair_order") or result["card"]["repair_order"]
                 resolved = order["payments"][0]["cash_transaction_id"]
                 self.assertNotIn(resolved, (exact_id, other_id))

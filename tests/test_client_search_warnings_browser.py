@@ -17,6 +17,9 @@ class ClientSearchWarningsBrowserTests(UiBrowserTestCase):
         ]["id"]
         service.update_card(
             {
+                "expected_updated_at": service.get_card({"card_id": self.card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": self.card_id,
                 "repair_order": {
                     "client": name,

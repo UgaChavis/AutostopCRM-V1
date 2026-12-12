@@ -31,7 +31,7 @@ from minimal_kanban.storage.cashbox_receipts import (  # noqa: E402
     validate_cashbox_receipt_row,
 )
 from minimal_kanban.storage.json_store import JSON_STORE_STATE_MAX_BYTES, JsonStore  # noqa: E402
-from minimal_kanban.storage.limited_io import read_text_limited  # noqa: E402
+from minimal_kanban.storage.limited_io import read_text_limited, sync_directory  # noqa: E402
 
 
 def _legacy_positions(state: dict) -> dict:
@@ -273,7 +273,7 @@ def _migrate_registration(
     if _private_positions(state_file) != rows:
         raise ValueError("Private cashbox positions failed readback.")
     if state_change:
-        store._write_state(state, preserve_posix_metadata=True)
+        store._write_state(state, preserve_posix_metadata=True, require_directory_sync=True)
     if store._read_state(preserve_corrupted=False) != state:
         raise ValueError("Migrated state failed readback.")
     CashboxReceiptStore._sync_directory(path.parent)
@@ -353,13 +353,12 @@ def _migration_store(state_file: Path, apply: bool):
     store = JsonStore(state_file)
     try:
         yield store
-        if os.name == "posix":
-            # Retry this barrier even if a previous replace already made the state match.
-            descriptor = os.open(state_file.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
+        if store.change_feed_store.has_pending_state_write():
+            # Retry the barrier before publishing a previous interrupted replace,
+            # even when the positions already match and no new write was needed.
+            store.reconcile_change_feed()
+        else:
+            sync_directory(state_file.parent)
     finally:
         store.close()
 
@@ -416,7 +415,9 @@ def migrate(state_file: Path, *, to_legacy: bool = False, apply: bool = False) -
                 if store is not None:
                     if changes:
                         state.setdefault("settings", {})[LEGACY_KEY] = merged
-                        store._write_state(state, preserve_posix_metadata=True)
+                        store._write_state(
+                            state, preserve_posix_metadata=True, require_directory_sync=True
+                        )
                     if _legacy_positions(store._read_state(preserve_corrupted=False)) != merged:
                         raise ValueError("Legacy receipt readback did not match.")
                 return result
@@ -447,7 +448,9 @@ def migrate(state_file: Path, *, to_legacy: bool = False, apply: bool = False) -
                 )
             if LEGACY_KEY in current.get("settings", {}):
                 del current["settings"][LEGACY_KEY]
-                store._write_state(current, preserve_posix_metadata=True)
+                store._write_state(
+                    current, preserve_posix_metadata=True, require_directory_sync=True
+                )
             if LEGACY_KEY in store._read_state(preserve_corrupted=False).get("settings", {}):
                 raise ValueError("Legacy receipt cleanup failed readback.")
         return result

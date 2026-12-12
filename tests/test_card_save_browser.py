@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from tests.browser_ui_support import UiBrowserTestCase
 
 
@@ -93,34 +91,51 @@ class CardSaveBrowserTests(UiBrowserTestCase):
             1,
         )
 
-    def test_lost_link_reply_keeps_draft_and_does_not_repeat_create_or_link(self) -> None:
+    def test_lost_linked_create_reply_checks_receipt_and_reads_exact_card(self) -> None:
         self.load_board()
         self.page.locator("[data-create-in]").first.click()
         self.page.locator("#cardTitle").fill("Lost link confirmed")
-        self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name:'Smoke Клиент'})",
-            self.runtime.client_id,
-        )
+        client = self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"]
+        self.page.evaluate("client => applyClientSuggestionToVehicleProfile(client)", client)
+        requests = []
+        saved = []
 
         def lose_reply(route):
-            self.assertEqual(route.fetch().status, 200)
-            route.abort("failed")
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                response = route.fetch()
+                self.assertEqual(response.status, 200)
+                saved.append(response.json()["data"]["card"]["id"])
+                route.abort("failed")
+            else:
+                route.continue_()
 
-        self.page.route("**/api/link_card_to_client", lose_reply)
+        self.page.route("**/api/create_card", lose_reply)
         self.page.locator("#saveCardButton").click()
         self.finish_save()
         self.assert_card_open()
         self.assertEqual(self.page.locator("#cardTitle").input_value(), "Lost link confirmed")
+        self.page.locator("#cardTitle").fill("Edited after lost response")
         self.page.locator("#saveCardButton").click()
         self.finish_save()
-        self.assertEqual(self.writes.count("create_card"), 1)
-        self.assertEqual(self.writes.count("link_card_to_client"), 1)
-        card = next(
-            card
-            for card in self.runtime.service.get_cards()["cards"]
-            if card["title"] == "Lost link confirmed"
+        self.assert_card_open()
+        self.assertEqual(len(requests), 1)
+        self.page.locator("#cardTitle").fill("Lost link confirmed")
+        with self.page.expect_request("**/api/get_card?card_id=" + saved[0]):
+            self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assertFalse(self.page.locator("#cardModal").is_visible())
+        self.assertTrue(requests[0]["idempotency_key"])
+        self.assertEqual(requests[1], requests[0] | {"receipt_only": True})
+        self.assertEqual(self.writes.count("link_card_to_client"), 0)
+        self.assertEqual(self.stored_card(saved[0])["client_id"], self.runtime.client_id)
+        self.assertEqual(
+            sum(
+                card["title"] == "Lost link confirmed"
+                for card in self.runtime.service.get_cards()["cards"]
+            ),
+            1,
         )
-        self.assertEqual(self.stored_card(card["id"])["client_id"], self.runtime.client_id)
 
     def test_stalled_module_load_restores_controls_and_cannot_write_on_late_load(self) -> None:
         self.context.add_init_script(
@@ -175,61 +190,78 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.stored_card(card_id)["title"], "Save lock after")
         self.assertFalse(self.page.locator("#cardTitle").is_disabled())
 
-    def test_partial_create_keeps_id_draft_and_retries_only_client_link(self) -> None:
+    def test_single_create_includes_observed_client_and_selected_vehicle(self) -> None:
+        service = self.runtime.service
+        client = service.create_client({"display_name": "Synthetic buyer"})["client"]
+        vehicle = service.upsert_client_vehicle(
+            {
+                "client_id": client["id"],
+                "vehicle": {"vehicle": "Synthetic sedan", "license_plate": "A123AA"},
+            }
+        )["vehicle"]
+        client = service.get_client({"client_id": client["id"]})["client"]
         self.load_board()
         self.page.locator("[data-create-in]").first.click()
-        self.page.locator("#cardTitle").fill("Partial create one ID")
+        self.page.locator("#cardTitle").fill("One write with selected vehicle")
         self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name:'Smoke Клиент'})",
-            self.runtime.client_id,
+            "client => applyClientSuggestionToVehicleProfile(client,client.vehicles[0])", client
         )
-
-        def fail_link(route):
-            route.fulfill(
-                status=422,
-                content_type="application/json",
-                body=json.dumps(
-                    {
-                        "ok": False,
-                        "error": {"code": "validation_error", "message": "Test link failed"},
-                    }
-                ),
-            )
-
-        self.page.route("**/api/link_card_to_client", fail_link)
-        self.page.locator("#saveCardButton").click()
+        with self.page.expect_response("**/api/create_card") as created:
+            self.page.locator("#saveCardButton").click()
         self.finish_save()
-        self.assert_card_open()
-        saved_id = self.page.evaluate("state.editingId")
-        self.assertTrue(saved_id, "Confirmed create ID was forgotten when client link failed")
-        self.assertEqual(self.page.locator("#cardTitle").input_value(), "Partial create one ID")
-        self.assertFalse(self.page.locator("#saveCardButton").is_disabled())
-        self.assertFalse(self.stored_card(saved_id).get("client_id"))
-        self.page.unroute("**/api/link_card_to_client", fail_link)
-        self.page.locator("#cardTitle").fill("Changed after partial create")
-        self.page.locator("#saveCardButton").click()
-        self.finish_save()
-        self.assert_card_open()
-        self.assertEqual(
-            self.page.locator("#cardTitle").input_value(), "Changed after partial create"
-        )
-        self.assertEqual(self.writes.count("update_card"), 0)
-        self.assertEqual(self.writes.count("link_card_to_client"), 1)
-        self.page.locator("#cardTitle").fill("Partial create one ID")
-        self.page.evaluate("state.pendingCardClientVehicleId = 'SYNTHETIC OTHER VEHICLE'")
-        self.page.locator("#saveCardButton").click()
-        self.finish_save()
-        self.assert_card_open()
-        self.assertEqual(self.writes.count("update_card"), 0)
-        self.assertEqual(self.writes.count("link_card_to_client"), 1)
-        self.page.evaluate("state.pendingCardClientVehicleId = ''")
-        self.page.locator("#saveCardButton").click()
-        self.finish_save()
-        self.assert_card_closed()
+        self.assertEqual(created.value.status, 200)
+        body = created.value.request.post_data_json
+        self.assertEqual(body["expected_client_updated_at"], client["updated_at"])
+        self.assertEqual(body["client_id"], client["id"])
+        self.assertEqual(body["client_vehicle_id"], vehicle["id"])
+        self.assertFalse(body["create_vehicle_from_card"])
+        card = self.stored_card(created.value.json()["data"]["card"]["id"])
+        self.assertEqual(card["client_id"], client["id"])
+        self.assertEqual(card["client_vehicle_id"], vehicle["id"])
+        self.assertFalse(self.page.locator("#cardModal").is_visible())
         self.assertEqual(self.writes.count("create_card"), 1)
         self.assertEqual(self.writes.count("update_card"), 0)
-        self.assertEqual(self.writes.count("link_card_to_client"), 2)
-        self.assertEqual(self.stored_card(saved_id)["client_id"], self.runtime.client_id)
+        self.assertEqual(self.writes.count("link_card_to_client"), 0)
+
+    def test_new_vehicle_wrong_readback_id_rechecks_without_another_vehicle(self):
+        service = self.runtime.service
+        client = service.create_client({"display_name": "SYNTHETIC RECEIPT"})["client"]
+        self.load_board()
+        self.page.locator("[data-create-in]").first.click()
+        self.page.locator("#cardTitle").fill("Synthetic new vehicle")
+        self.page.locator('[data-vehicle-field-input="display_name"]').fill("Honda Civic")
+        self.page.evaluate(
+            "c => applyClientSuggestionToVehicleProfile(c,null,{createNewVehicle:true})", client
+        )
+        seen = []
+
+        def wrong_card(route):
+            reply = route.fetch().json()
+            seen.append(reply["data"]["card"]["id"])
+            reply["data"]["card"]["id"] = "other-card"
+            route.fulfill(json=reply)
+
+        self.page.route("**/api/get_card?card_id=*", wrong_card, times=1)
+        with self.page.expect_response("**/api/create_card") as original:
+            self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_open()
+        self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertEqual(original.value.status, 200)
+        card = original.value.json()["data"]["card"]
+        self.assertTrue(card["client_vehicle_id"])
+        self.assertEqual(seen, [card["id"]])
+        with self.page.expect_request("**/api/create_card") as check:
+            self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(
+            check.value.post_data_json,
+            original.value.request.post_data_json | {"receipt_only": True},
+        )
+        vehicles = service.get_client({"client_id": client["id"]})["client"]["vehicles"]
+        self.assertEqual([v["id"] for v in vehicles], [card["client_vehicle_id"]])
+        self.assertNotIn("link_card_to_client", self.writes)
 
     def test_native_version_conflict_preserves_draft_and_restores_controls(self) -> None:
         card_id = self.create_card("Conflict before")

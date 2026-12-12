@@ -93,7 +93,11 @@ class RawCashTransactionIdentityTests(CardServiceCase):
                 {"cashbox_id": self.cashbox, "amount_minor": 100, "note": "Synthetic"}
             ),
             lambda: self.service.update_card(
-                {"card_id": self.card, "repair_order": {"payments": []}}
+                {
+                    "expected_updated_at": self.card_revision(self.card),
+                    "card_id": self.card,
+                    "repair_order": {"payments": []},
+                }
             ),
         ):
             with self.subTest(action=action), self.assertRaises(StateFileCorruptedError):

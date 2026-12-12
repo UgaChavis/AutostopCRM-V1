@@ -32,6 +32,9 @@ class CardServiceCase(unittest.TestCase):
         self.store = JsonStore(state_file=self.state_file, logger=self.logger)
         self.service = CardService(self.store, self.logger)
 
+    def card_revision(self, card_id: str) -> str:
+        return self.service.get_card({"card_id": card_id})["card"]["updated_at"]
+
     def _build_service(self) -> CardService:
         return CardService(
             self.store,

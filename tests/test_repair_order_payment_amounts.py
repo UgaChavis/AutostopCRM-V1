@@ -40,6 +40,7 @@ class RepairOrderPaymentAmountTests(CardServiceCase):
                             getattr(self.service, method)(
                                 {
                                     "card_id": self.card_id,
+                                    "expected_updated_at": self.card_revision(self.card_id),
                                     "repair_order": {
                                         "payments": [
                                             {
@@ -67,6 +68,7 @@ class RepairOrderPaymentAmountTests(CardServiceCase):
             with self.subTest(amount=amount):
                 result = self.service.update_repair_order(
                     {
+                        "expected_updated_at": self.card_revision(self.card_id),
                         "card_id": self.card_id,
                         "repair_order": {
                             "payments": [
@@ -84,6 +86,7 @@ class RepairOrderPaymentAmountTests(CardServiceCase):
         self.assertEqual(transactions[0].amount_minor, MONEY_MINOR_ABS_MAX)
         result = self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(self.card_id),
                 "card_id": self.card_id,
                 "repair_order": {"payments": [], "prepayment": "1.005", "payment_method": "cash"},
             }
@@ -94,6 +97,7 @@ class RepairOrderPaymentAmountTests(CardServiceCase):
     def test_historical_inexact_payment_is_preserved_and_cancellation_is_rejected(self):
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(self.card_id),
                 "card_id": self.card_id,
                 "repair_order": {
                     "payments": [{"id": "p", "amount": "1", "cashbox_id": self.boxes[0]["id"]}]

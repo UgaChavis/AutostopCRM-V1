@@ -10,6 +10,9 @@ class PrintingMoneyBrowserTests(UiBrowserTestCase):
         card_id = self.create_card(name)
         self.runtime.service.update_repair_order(
             {
+                "expected_updated_at": self.runtime.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "tax_label": "НДС 5%",

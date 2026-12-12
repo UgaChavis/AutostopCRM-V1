@@ -699,6 +699,104 @@ compatibility endpoint that always returns
 `repair_order_number_immutable`; no supported maintenance correction tool
 exists.
 
+### Operator receipts and change feed
+
+Back up CRM state, the full change feed with its committed WAL, audit archives,
+attachments and other protected data together. New personal read receipts use
+a separate table in the same change-feed database. The table contains a
+viewer hash, card identity, notification time and sequence. Existing JSON
+receipts remain readable. An older binary ignores new receipts, so previously
+read notifications can reappear on downgrade. Restore matching state and feed
+together only after stopping writers under the approved recovery procedure.
+An unpaired older JSON file can refer to another generation. Never discard
+newer commercial records to repair a notification.
+
+Use a verified offline release backup to measure feed history.
+
+```bash
+python scripts/agent_release_backup.py verify --backup-dir BACKUP_DIRECTORY --feed-stats
+```
+
+Compare used bytes, free pages and sequence growth between successive backups
+of the same instance. The report measures SQLite pages in the backup. It
+excludes runtime WAL overhead. The oldest ACK age is relative to verification
+time. Older consumers without recorded ACK time are counted separately until
+their next advancing acknowledgement. Preserve replay history. Neither file
+size nor the oldest recorded ACK proves that a sequence can be removed.
+
+Refresh open browser sessions after the upgrade and update workstation builds
+before writing. Archiving and full row replacements require the card version.
+Client links require the card and client versions. On conflict reload both
+affected records and review intent before saving. After a warning about a
+committed file and pending change feed, verify the actual result and let feed
+reconciliation finish. Never replay a payment to clear a warning.
+
+### Creating a card with a selected client
+
+The desktop card editor sends the selected client and vehicle with the
+original client version in one create request. It verifies the returned card
+by ID before closing or allowing dependent actions such as an inventory issue.
+On a client version conflict, refresh the selection and review the draft.
+
+If the response is lost, keep the same draft open. Pressing Save again with
+unchanged inputs checks the original receipt using `receipt_only` and reads
+the card by ID. A missing receipt or a conflicting card leaves the draft open.
+Do not repeat the business operation. The receipt key belongs to the open
+editor. After closing or reloading, verify the previous outcome before starting
+a fresh draft. A matching title alone cannot identify the saved card.
+
+### Offline shipment review
+
+Use `python scripts/audit_store_shipments.py projection.json` on an authorized,
+de-identified local projection from one consistent cut. The script reads only
+the specified file. Supply four JSON arrays using these existing fields.
+
+| Array | Projection |
+| --- | --- |
+| `cards` | CRM card `id`, `repair_order.number` as a string and `repair_order.materials[]` with `id`, `quantity`, `inventory_item_id`, `inventory_movement_id`. Keep explicit empty strings. |
+| `orders` | Store SalesOrderOut `id`, `status`, `items[]` with `id`, `qty`, `partId`, `source`. Supply current orders only or include `archivedAt` for archived records. |
+| `operations` | WarehouseOperationOut `id`, `kind`, `status`, `orderId`, `items[]` with `partId`, `qty`, and only the reference lines of the internal `comment`. |
+| `movements` | StockMovementOut `id`, `operationId`, `movementType`, `partId`, `qty`. Include every FIFO split. |
+
+Remove all other fields. Apply the same one-to-one pseudonyms to identifiers
+and references, preserving numeric order numbers and equality within this
+projection. Never use customer names, phone numbers, comments from the buyer
+or payment status as evidence of a shared issue.
+
+Store can copy customer text from the sale to the shipment draft. Treat
+all markers as unverified until an authorized employee checks the completed
+physical issue, the order and the repair material. Where editing is allowed,
+the employee may record a line in the internal shipment comment after issue.
+Keep existing lines intact.
+
+```text
+[repair-store CARD_ID RO_NUMBER MATERIAL_ROW_ID SALES_ORDER_ITEM_ID MOVEMENT_ID[,MOVEMENT_ID...]]
+```
+
+For example, one material issued from two batches could carry
+`[repair-store c1 1001 r1 i1 m1,m2]`. The shipment's `orderId` selects the
+sale. The marker identifies Store as the stock owner. A linked CRM movement
+on that row requires manual review for a possible duplicate. Never issue
+stock again, change document status or edit line items to add a reference.
+If the document is locked or the existing comment has insufficient space,
+leave it for review. A confirmed separate purchase can carry
+`[standalone-store]` by itself. No marker is mandatory for a sale.
+
+To classify an issue, the trusted operator preparing the offline projection
+must add a separate top-level `staffReviews` map keyed by shipment ID.
+For example, `{"s1":{"movementIds":["m1","m2"],"markers":["[repair-store c1 1001 r1 i1 m1,m2]"]}}`
+binds a manual check to the exact FIFO movements and ordered marker lines.
+Construct it independently after physical issue. Never generate it from the
+order or shipment comment, or accept a customer-supplied map. Missing or
+stale confirmation sends both standalone and repair markers to manual review.
+
+The report counts local reservations separately. It checks completed Store
+shipments against the exact order line, movement totals and CRM material.
+The `review` list contains one-based positions in the original operations or
+movements array. Check unclassified, partial, ambiguous and missing links by
+hand. A missing reference alone does not establish an error. An exact link
+does not establish physical identity, unit equivalence or payment.
+
 ## Production Authentication
 
 Production MCP uses owner-approved OAuth 2.1 authorization code flow with PKCE

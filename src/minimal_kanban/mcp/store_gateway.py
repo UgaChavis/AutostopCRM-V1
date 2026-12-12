@@ -361,6 +361,14 @@ def validate_store_workflow_request(
 ) -> dict[str, Any]:
     if operation not in STORE_MANAGEMENT_OPERATIONS:
         return {"passed": False, "warning": "store_operation_not_allowed"}
+    changes = payload.get("planned_changes")
+    if any(
+        field in item
+        for item in (payload, changes)
+        if isinstance(item, Mapping)
+        for field in ("mode", "dry_run", "apply_mode")
+    ):
+        return {"passed": False, "warning": "store_mode_invalid"}
     native_guard = store_management_requires_native_guard(operation)
     if native_guard and mode not in {"dry_run", "apply"}:
         return {"passed": False, "warning": "store_mode_required_explicit_dry_run_or_apply"}
@@ -462,9 +470,13 @@ def validate_store_quote_conductor_request(
             }
         effective_mode = "apply"
         effective_key = _normalized_text(idempotency_key)
+    if (
+        "dry_run" in payload
+        or "apply_mode" in payload
+        or (nested_mode and nested_mode != effective_mode)
+    ):
+        return {"passed": False, "warning": "store_quote_conductor_mode_conflict"}
     if not is_low_risk:
-        if nested_mode and nested_mode != effective_mode:
-            return {"passed": False, "warning": "store_quote_conductor_mode_conflict"}
         if nested_key and nested_key != effective_key:
             return {"passed": False, "warning": "store_quote_conductor_idempotency_key_conflict"}
 
@@ -509,8 +521,9 @@ def validate_store_quote_conductor_request(
     if operation == "draft":
         if (
             not isinstance(entries, list)
-            or not 1 <= len(entries) <= 50
+            or len(entries) > 50
             or not all(isinstance(item, Mapping) for item in entries)
+            or (entries and not any(item.get("type") == "position" for item in entries))
         ):
             return {"passed": False, "warning": "store_quote_conductor_entries_invalid"}
     elif entries is not None:
@@ -523,11 +536,25 @@ def validate_store_quote_conductor_request(
         or not all(isinstance(item, Mapping) for item in coverage)
     ):
         return {"passed": False, "warning": "store_quote_conductor_coverage_invalid"}
+    if (
+        operation == "draft"
+        and entries == []
+        and not all(
+            item.get("state") == "DECLINED"
+            and item.get("requestItemId")
+            and isinstance(item.get("clientReason"), str)
+            and item["clientReason"].strip()
+            for item in coverage
+        )
+    ):
+        return {"passed": False, "warning": "store_quote_conductor_entries_invalid"}
     if operation != "draft" and coverage is not None:
         return {"passed": False, "warning": "store_quote_conductor_coverage_not_allowed"}
     customer_response = payload.get("customer_response")
     if operation == "publish" and (
-        not isinstance(customer_response, str) or not 1 <= len(customer_response.strip()) <= 2_000
+        not isinstance(customer_response, str)
+        or not customer_response.strip()
+        or len(customer_response) > 500
     ):
         return {"passed": False, "warning": "store_quote_conductor_customer_response_invalid"}
     if operation != "publish" and customer_response not in (None, ""):
@@ -647,6 +674,7 @@ def store_quote_conductor_safe_projection(result: Mapping[str, Any]) -> dict[str
 
     safe: dict[str, Any] = {}
     safe_hash_fields = {
+        "revision_sha256",
         "consent_context_hash",
         "entries_hash",
         "evidence_hash",

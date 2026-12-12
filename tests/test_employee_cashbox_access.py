@@ -153,6 +153,9 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
         status, updated = self.api.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.api.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "works": [
@@ -866,6 +869,9 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
         status, restricted_update = self.api.request(
             "/api/replace_repair_order_works",
             {
+                "expected_updated_at": self.api.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "rows": [
                     malicious_row,
@@ -905,7 +911,13 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
         allowed_row = {**stored_rows[0], "work_salary_note": "ALLOWED-PRIVATE-CHANGE"}
         status, allowed_update = self.api.request(
             "/api/replace_repair_order_works",
-            {"card_id": card_id, "rows": [allowed_row, stored_rows[1]]},
+            {
+                "expected_updated_at": self.api.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "rows": [allowed_row, stored_rows[1]],
+            },
             headers=self.allowed_headers,
         )
         self.assertEqual(status, 200)
@@ -929,7 +941,13 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
                     submitted_row["id"] = row_id
                 status, _updated = self.api.request(
                     "/api/replace_repair_order_works",
-                    {"card_id": card_id, "rows": [submitted_row]},
+                    {
+                        "expected_updated_at": self.api.service.get_card({"card_id": card_id})[
+                            "card"
+                        ]["updated_at"],
+                        "card_id": card_id,
+                        "rows": [submitted_row],
+                    },
                     headers=self.restricted_headers,
                 )
                 self.assertEqual(status, 200)
@@ -957,7 +975,13 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
             )
         status, denied = self.api.request(
             "/api/replace_repair_order_works",
-            {"card_id": card_id, "rows": ambiguous_rows},
+            {
+                "expected_updated_at": self.api.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "rows": ambiguous_rows,
+            },
             headers=self.restricted_headers,
         )
         self.assertEqual(status, 400)

@@ -170,7 +170,12 @@ class CardServiceTimingTests(CardServiceCase):
             set(updated["meta"]["changed_fields"]), {"vehicle", "title", "description", "deadline"}
         )
 
-        archived = self.service.archive_card({"card_id": card_id})
+        archived = self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+            }
+        )
         self.assertTrue(archived["card"]["archived"])
 
     def test_card_timer_is_inactive_by_default_and_start_stop_are_explicit(self) -> None:

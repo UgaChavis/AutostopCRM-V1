@@ -22,6 +22,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -73,6 +74,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
 
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -101,6 +103,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -123,6 +126,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -151,6 +155,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -185,6 +190,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(first_id),
                 "card_id": first_id,
                 "repair_order": {
                     "client": "Иван",
@@ -197,6 +203,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(second_id),
                 "card_id": second_id,
                 "repair_order": {
                     "client": "Петр",
@@ -248,6 +255,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(first["card"]["id"]),
                 "card_id": first["card"]["id"],
                 "repair_order": {
                     "client": "A",
@@ -257,6 +265,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(second["card"]["id"]),
                 "card_id": second["card"]["id"],
                 "repair_order": {
                     "client": "B",
@@ -288,6 +297,7 @@ class RepairOrderTextLimitTests(CardServiceCase):
             )
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(created["card"]["id"]),
                     "card_id": created["card"]["id"],
                     "repair_order": {
                         "client": f"Client {index}",

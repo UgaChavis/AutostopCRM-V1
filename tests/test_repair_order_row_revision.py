@@ -53,10 +53,45 @@ class RepairOrderRowRevisionTests(CardServiceCase):
                     }
                 )
                 self.assertEqual(accepted["repair_order"][field][0]["name"], "Current")
-                legacy = operation(
-                    {
-                        "card_id": card["id"],
-                        "rows": [{"name": "Legacy", "quantity": "1", "price": "400"}],
-                    }
-                )
-                self.assertEqual(legacy["repair_order"][field][0]["name"], "Legacy")
+                before = self.state_file.read_bytes()
+                with self.assertRaises(ServiceError) as missing:
+                    operation(
+                        {
+                            "card_id": card["id"],
+                            "rows": [{"name": "Legacy", "quantity": "1", "price": "400"}],
+                        }
+                    )
+                self.assertEqual(missing.exception.code, "card_update_conflict")
+                self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_revisions_required_before_link_archive_and_row_writes(self):
+        card = self.service.create_card({"title": "Synthetic revision"})["card"]
+        client = self.service.create_client({"display_name": "Synthetic"})["client"]
+        base = {"card_id": card["id"]}
+        link = base | {"client_id": client["id"]}
+        before = self.state_file.read_bytes()
+        for operation, payload, code in (
+            (
+                "link_card_to_client",
+                link | {"expected_client_updated_at": client["updated_at"]},
+                "card_update_conflict",
+            ),
+            (
+                "link_card_to_client",
+                link | {"expected_card_updated_at": card["updated_at"]},
+                "client_update_conflict",
+            ),
+            ("archive_card", base, "card_update_conflict"),
+            ("archive_card", base | {"expected_updated_at": "stale"}, "card_update_conflict"),
+            (
+                "update_repair_order",
+                base | {"repair_order": {"payment_history": []}},
+                "card_update_conflict",
+            ),
+            ("update_card", base | {"repair_order": {"works": []}}, "card_update_conflict"),
+        ):
+            with self.subTest(operation=operation), self.assertRaises(ServiceError) as error:
+                getattr(self.service, operation)(payload)
+            self.assertEqual(error.exception.code, code)
+            self.assertEqual(error.exception.status_code, 409)
+            self.assertEqual(self.state_file.read_bytes(), before)

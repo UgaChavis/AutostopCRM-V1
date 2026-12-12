@@ -273,7 +273,11 @@ class AgentToolExecutor:
                 "Mark a vehicle card as ready: move it to 'Готовые автомобили', add the ready tag, and move the repair order to the ready list. Use this when the operator says the car is ready.",
                 {"card_id": "required string"},
             ),
-            AgentToolDefinition("archive_card", "Archive a card.", {"card_id": "required string"}),
+            AgentToolDefinition(
+                "archive_card",
+                "Archive a card.",
+                {"card_id": "required string", "expected_updated_at": "required string"},
+            ),
             AgentToolDefinition(
                 "restore_card",
                 "Restore an archived card.",
@@ -306,17 +310,29 @@ class AgentToolExecutor:
             AgentToolDefinition(
                 "update_repair_order",
                 "Update repair order object for a card.",
-                {"card_id": "required string", "repair_order": "required object"},
+                {
+                    "card_id": "required string",
+                    "repair_order": "required object",
+                    "expected_updated_at": "required for replacing works, materials or payments",
+                },
             ),
             AgentToolDefinition(
                 "replace_repair_order_works",
                 "Replace repair order works rows.",
-                {"card_id": "required string", "rows": "required array"},
+                {
+                    "card_id": "required string",
+                    "rows": "required array",
+                    "expected_updated_at": "required string",
+                },
             ),
             AgentToolDefinition(
                 "replace_repair_order_materials",
                 "Replace repair order material rows.",
-                {"card_id": "required string", "rows": "required array"},
+                {
+                    "card_id": "required string",
+                    "rows": "required array",
+                    "expected_updated_at": "required string",
+                },
             ),
             AgentToolDefinition(
                 "set_repair_order_status",
@@ -610,7 +626,9 @@ class AgentToolExecutor:
 
     def _archive_card(self, args: dict[str, Any]) -> dict[str, Any]:
         return self._board_api.archive_card(
-            card_id=self._required_text(args, "card_id"), actor_name=self._actor_name
+            expected_updated_at=self._required_text(args, "expected_updated_at"),
+            card_id=self._required_text(args, "card_id"),
+            actor_name=self._actor_name,
         )
 
     def _restore_card(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -642,6 +660,7 @@ class AgentToolExecutor:
 
     def _update_repair_order(self, args: dict[str, Any]) -> dict[str, Any]:
         return self._board_api.update_repair_order(
+            expected_updated_at=self._maybe_text(args.get("expected_updated_at")),
             card_id=self._required_text(args, "card_id"),
             repair_order=self._required_dict(args, "repair_order"),
             actor_name=self._actor_name,
@@ -649,6 +668,7 @@ class AgentToolExecutor:
 
     def _replace_repair_order_works(self, args: dict[str, Any]) -> dict[str, Any]:
         return self._board_api.replace_repair_order_works(
+            expected_updated_at=self._required_text(args, "expected_updated_at"),
             card_id=self._required_text(args, "card_id"),
             rows=self._required_list(args, "rows"),
             actor_name=self._actor_name,
@@ -656,6 +676,7 @@ class AgentToolExecutor:
 
     def _replace_repair_order_materials(self, args: dict[str, Any]) -> dict[str, Any]:
         return self._board_api.replace_repair_order_materials(
+            expected_updated_at=self._required_text(args, "expected_updated_at"),
             card_id=self._required_text(args, "card_id"),
             rows=self._required_list(args, "rows"),
             actor_name=self._actor_name,

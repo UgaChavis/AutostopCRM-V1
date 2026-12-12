@@ -131,6 +131,9 @@ class SaveIsolationTests(unittest.TestCase):
         card_id = self.create("Original order")
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Synthetic client",
@@ -211,6 +214,12 @@ class SaveIsolationTests(unittest.TestCase):
         payload = {
             "card_id": card_id,
             "client_id": client_id,
+            "expected_card_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                "updated_at"
+            ],
+            "expected_client_updated_at": self.service.get_client({"client_id": client_id})[
+                "client"
+            ]["updated_at"],
             "sync_fields": True,
             "overwrite_card_fields": True,
         }
@@ -507,6 +516,62 @@ class SaveIsolationTests(unittest.TestCase):
                 }
             )
         self.assertEqual(self.audit_files(), archives)
+
+    def test_archive_and_state_file_must_sync_before_publish(self):
+        import os
+        import stat
+
+        card_id = self.create_order()
+        before = (self.root / "state.json").read_bytes()
+        archives = self.audit_files()
+        sync = os.fsync
+        for fail_at in (1, 2):
+            files = []
+
+            def fail_one_sync(fd):
+                if stat.S_ISREG(os.fstat(fd).st_mode):
+                    files.append(fd)
+                    if len(files) == fail_at:
+                        raise OSError("fsync failed")
+                sync(fd)
+
+            with (
+                self.subTest(fail_at=fail_at),
+                patch("os.fsync", side_effect=fail_one_sync),
+                self.assertRaisesRegex(OSError, "fsync failed"),
+            ):
+                self.service.update_card(
+                    {"card_id": card_id, "description": "Synthetic details " * 900}
+                )
+            self.assertEqual((self.root / "state.json").read_bytes(), before)
+            self.assertEqual(self.audit_files(), archives)
+            self.assertFalse(self.store.change_feed_store.has_pending_state_write())
+
+    def test_directory_sync_failure_after_replace_keeps_committed_audit_and_recovers_once(self):
+        card_id = self.create_order()
+        archives = self.audit_files()
+        feed = self.store.change_feed_store
+        before = feed.raw_events_for_test()
+        with patch(
+            "minimal_kanban.storage.json_store.sync_directory", side_effect=OSError("deferred")
+        ):
+            result = self.service.update_card(
+                {"card_id": card_id, "description": "Synthetic details " * 900}
+            )
+        self.assertTrue(result["meta"]["changed"])
+        self.assertNotEqual(self.audit_files(), archives)
+        self.assertTrue(feed.has_pending_state_write())
+        self.assertEqual(feed.raw_events_for_test(), before)
+        self.store.reconcile_change_feed()
+        self.assertFalse(feed.has_pending_state_write())
+        published = feed.raw_events_for_test()
+        self.assertGreater(len(published), len(before))
+        self.store.reconcile_change_feed()
+        self.assertEqual(feed.raw_events_for_test(), published)
+        self.assertEqual(
+            self.service.get_card({"card_id": card_id})["card"]["updated_at"],
+            result["card"]["updated_at"],
+        )
 
     def test_failed_state_write_restores_archive_and_preserves_order_derivatives(self):
         card_id = self.create_order()

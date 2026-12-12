@@ -21,6 +21,7 @@ class CardServiceSearchTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -162,7 +163,12 @@ class CardServiceSearchTests(CardServiceCase):
                 "deadline": {"hours": 4},
             }
         )
-        self.service.archive_card({"card_id": archived["card"]["id"]})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(archived["card"]["id"]),
+                "card_id": archived["card"]["id"],
+            }
+        )
 
         found = self.service.search_cards(
             {

@@ -34,6 +34,7 @@ class InventoryOrderIntegrityTests(CardServiceCase):
     def _fill_materials(self, count: int) -> None:
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(self.card_id),
                 "card_id": self.card_id,
                 "repair_order": {
                     "materials": [
@@ -194,9 +195,32 @@ class InventoryOrderIntegrityTests(CardServiceCase):
                     self.service.return_inventory_movement, payload, code="validation_error"
                 )
 
+    def test_legacy_orphan_is_reported_without_automatic_return_or_unrelated_edit_block(self):
+        receipt = self._write_off()
+        movement_id = receipt["movement"]["id"]
+        bundle = self.store.read_bundle()
+        bundle["cards"][0].repair_order.materials.clear()
+        self.store.write_bundle(**bundle)
+        before = self.state_file.read_bytes()
+        audit = self.service.audit_repair_order_consistency()
+        self.assertEqual(audit["summary"]["inventory_material_row_missing"], 1)
+        self.assertEqual(self.state_file.read_bytes(), before)
+        self._assert_rejected_without_write(
+            self.service.return_inventory_movement,
+            {"movement_id": movement_id},
+            code="inventory_material_movement_mismatch",
+        )
+        updated = self.service.update_repair_order(
+            {"card_id": self.card_id, "repair_order": {"comment": "Independent edit"}}
+        )
+        self.assertEqual(updated["repair_order"]["comment"], "Independent edit")
+        self.assertEqual(
+            self.service.get_inventory_item({"item_id": self.item_id})["item"]["quantity"], "8.5"
+        )
+
     def test_inventory_row_lookup_ignores_non_dict_material_rows(self) -> None:
         row_index = self.service._inventory_row_index_by_movement(
-            [False, {"inventory_movement_id": "move-1"}], "move-1", 0
+            [False, {"inventory_movement_id": "move-1"}], "move-1"
         )
 
         self.assertEqual(row_index, 1)

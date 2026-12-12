@@ -33,6 +33,7 @@ class ClientSearchOwnerSafetyTests(CardServiceCase):
         )["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(self.card_id),
                 "card_id": self.card_id,
                 "repair_order": {
                     "client": "SYNTHETIC SHARED",

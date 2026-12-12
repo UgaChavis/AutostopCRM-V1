@@ -12,6 +12,7 @@ class ClientOrderTotalBrowserTests(UiBrowserTestCase):
         card = self.create_card("SYNTHETIC TOTAL ORDER", client_id=client)
         service.update_repair_order(
             {
+                "expected_updated_at": service.get_card({"card_id": card})["card"]["updated_at"],
                 "card_id": card,
                 "repair_order": {
                     "works": [{"name": "SYNTHETIC", "quantity": "1", "price": "100.49"}]

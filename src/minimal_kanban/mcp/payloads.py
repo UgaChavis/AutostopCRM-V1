@@ -117,6 +117,7 @@ class RepairOrderPatchPayload(BaseModel):
     prepayment: str | None = Field(default=None, max_length=40)
     advance_payment: str | None = Field(default=None, max_length=40)
     advancePayment: str | None = Field(default=None, max_length=40)
+    append_payment: RepairOrderPaymentPayload | None = None
     payments: list[RepairOrderPaymentPayload] | None = None
     payment_history: list[RepairOrderPaymentPayload] | None = None
     reason: str | None = Field(default=None, max_length=4000)

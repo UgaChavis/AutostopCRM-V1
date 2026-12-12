@@ -4,8 +4,7 @@ import hashlib
 import json
 import sys
 from collections import defaultdict
-from copy import deepcopy
-from threading import Lock
+from copy import copy, deepcopy
 
 import orjson
 
@@ -18,6 +17,7 @@ from ..models import (
     parse_datetime,
     short_entity_id,
 )
+from ..performance import MeasuredRLock, measure_timing
 from ..repair_order import RepairOrderPayment, RepairOrderRow, normalize_repair_order_payments
 from .json_store import (
     StateFileCorruptedError,
@@ -217,7 +217,7 @@ class ReadonlyContextSnapshot(dict):
         self._profile_clients = profile_clients
         # Prepared searches retain models and card relations from this snapshot.
         self.client_search_indexes = {}
-        self.client_search_lock = Lock()
+        self.client_search_lock = MeasuredRLock("client_search_lock")
 
     def normalized_events(self, store):
         if not isinstance(self._raw_events, list):
@@ -567,6 +567,46 @@ def read_posix_committed_card_snapshot(store, card_id):
         if store._committed_card_source is cached:
             store._committed_card_source = None
     return None
+
+
+@measure_timing("client_search_snapshot")
+def build_search_snapshot(store, state):
+    # Reuse only identical input to both search projections. Version fields
+    # alone are insufficient for external replacements or legacy imports.
+    fields = (state.get("clients"), state.get("cards"), state.get("columns"))
+    try:
+        digest = hashlib.sha256(
+            json.dumps(fields, separators=(",", ":"), allow_nan=False).encode("ascii")
+        ).digest()
+    except (ValueError, RecursionError):
+        digest = None
+    cached = store._search_snapshot
+    if digest and cached is not None and digest == cached[0]:
+        # Suggestions also return current event counts. Keep the old view
+        # immutable for readers still serving its generation.
+        snapshot = copy(cached[1])
+        snapshot._raw_events = state.get("events", [])
+        snapshot._events = _index(snapshot._raw_events)
+        store._search_snapshot = digest, snapshot
+        return snapshot
+    store._search_snapshot = None
+    snapshot = build_context_snapshot(
+        store,
+        state,
+        ("client_search", "client_search_cards", "clients"),
+        read_search_clients=store._read_search_client_profiles,
+    )
+    profiles = store._search_client_profiles
+    if (
+        digest
+        and profiles
+        and profiles[1] is snapshot["clients"]
+        and all(
+            row.get("id") and row.get("created_at") and row.get("updated_at") for row in fields[1]
+        )
+    ):
+        store._search_snapshot = digest, snapshot
+    return snapshot
 
 
 def build_context_snapshot(store, state, domains, *, read_search_clients=None):

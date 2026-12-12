@@ -33,22 +33,37 @@ class RepairOrderRowsTests(unittest.TestCase):
                 other_field = "materials" if field == "works" else "works"
                 service.update_repair_order(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {other_field: [{"name": "Сохранить", "price": "100"}]},
                     }
                 )
                 replace = getattr(service, f"replace_repair_order_{field}")
                 rows = [{"name": "Замена", "quantity": "2", "price": "150"}]
-                result = replace({"card_id": card_id, "rows": rows})
+                result = replace(
+                    {
+                        "card_id": card_id,
+                        "rows": rows,
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                    }
+                )
                 self.assertTrue(result["meta"]["changed"])
                 self.assertEqual(result["meta"]["rows"], 1)
                 self.assertEqual(result["repair_order"][field][0]["name"], "Замена")
                 self.assertEqual(result["repair_order"][other_field][0]["name"], "Сохранить")
                 stored = state_file.read_bytes()
                 self.assertFalse(
-                    replace({"card_id": card_id, "rows": result["repair_order"][field]})["meta"][
-                        "changed"
-                    ]
+                    replace(
+                        {
+                            "card_id": card_id,
+                            "rows": result["repair_order"][field],
+                            "expected_updated_at": result["card"]["updated_at"],
+                        }
+                    )["meta"]["changed"]
                 )
                 self.assertEqual(state_file.read_bytes(), stored)
                 with self.assertRaises(ServiceError) as raised:

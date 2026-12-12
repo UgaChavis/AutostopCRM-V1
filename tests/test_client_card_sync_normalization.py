@@ -47,6 +47,7 @@ class ClientCardSyncNormalizationTests(CardServiceCase):
                         "client_id": client["id"],
                         "overwrite_card_fields": overwrite,
                         "expected_card_updated_at": order["updated_at"],
+                        "expected_client_updated_at": client["updated_at"],
                     }
                     result = self.service.link_card_to_client(body)
                     linked = result["card"]
@@ -82,18 +83,42 @@ class ClientCardSyncNormalizationTests(CardServiceCase):
             }
         )["card"]
         result = self.service.link_card_to_client(
-            {"card_id": preserved["id"], "client_id": client["id"], "overwrite_card_fields": False}
+            {
+                "expected_card_updated_at": self.card_revision(preserved["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": preserved["id"],
+                "client_id": client["id"],
+                "overwrite_card_fields": False,
+            }
         )
         self.assertEqual(result["card"]["vehicle_profile"]["customer_name"], "EXISTING NAME")
         self.assert_receipt_matches_storage(result["card"], preserved["id"])
         overwritten = self.service.link_card_to_client(
-            {"card_id": preserved["id"], "client_id": client["id"], "overwrite_card_fields": True}
+            {
+                "expected_card_updated_at": self.card_revision(preserved["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": preserved["id"],
+                "client_id": client["id"],
+                "overwrite_card_fields": True,
+            }
         )
         self.assertEqual(overwritten["card"]["vehicle_profile"]["customer_name"], "N" * 120)
         self.assert_receipt_matches_storage(overwritten["card"], preserved["id"])
         unsynced = self.service.create_card({"title": "SYNTHETIC UNSYNCED"})["card"]
         result = self.service.link_card_to_client(
-            {"card_id": unsynced["id"], "client_id": client["id"], "sync_fields": False}
+            {
+                "expected_card_updated_at": self.card_revision(unsynced["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": unsynced["id"],
+                "client_id": client["id"],
+                "sync_fields": False,
+            }
         )
         self.assertEqual(result["card"]["vehicle_profile"]["customer_name"], "")
         self.assert_receipt_matches_storage(result["card"], unsynced["id"])

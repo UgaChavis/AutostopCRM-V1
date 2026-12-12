@@ -8,8 +8,19 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from .agent_gateway_support import _board_mode, _envelope
-from .gateway_contract import FINANCE_VIRTUAL_OPERATIONS, FINANCE_WORKFLOW_OPERATIONS
+from ..models import MONEY_MINOR_ABS_MAX
+from ..services.card_service_manager import manager_operation_mode
+from ..services.cash_amounts import cash_payment_minor
+from ..services.errors import ServiceError
+from .agent_gateway_support import _envelope
+from .gateway_contract import (
+    DOCUMENT_VIRTUAL_OPERATIONS,
+    DOCUMENT_WORKFLOW_OPERATIONS,
+    FINANCE_VIRTUAL_OPERATIONS,
+    FINANCE_WORKFLOW_OPERATIONS,
+    INVENTORY_WORKFLOW_OPERATIONS,
+    NATIVE_READ_OPERATIONS,
+)
 from .gateway_media import tool_result
 from .raw_gateway import (
     request_fingerprint,
@@ -78,6 +89,23 @@ def _payment_overpayment_flag_errors(payload: Mapping[str, Any]) -> list[str]:
     return []
 
 
+def _exact_payment_amount(payload: Mapping[str, Any]) -> bool:
+    if ("amount" in payload) == ("amount_minor" in payload):
+        return False
+    try:
+        if "amount" in payload:
+            return cash_payment_minor(str(payload["amount"])) > 0
+        minor = Decimal(str(payload["amount_minor"]))
+        return (
+            minor.is_finite()
+            and minor > 0
+            and minor == minor.to_integral_value()
+            and minor <= MONEY_MINOR_ABS_MAX
+        )
+    except (ServiceError, InvalidOperation):
+        return False
+
+
 def _logical_payment_errors(payload: Mapping[str, Any]) -> list[str]:
     errors = [f"arguments.{key}:extra_forbidden" for key in payload.keys() - LOGICAL_PAYMENT_FIELDS]
     errors.extend(
@@ -100,6 +128,8 @@ def _logical_payment_errors(payload: Mapping[str, Any]) -> list[str]:
     }:
         errors.append("arguments.payment_method:literal_error")
     errors.extend(_payment_overpayment_flag_errors(payload))
+    if not _exact_payment_amount(payload):
+        errors.append("arguments.amount:exact_minor_units_required")
     amount = payload.get("amount", payload.get("amount_minor"))
     try:
         valid_amount = (
@@ -157,6 +187,8 @@ def finance_request_error(
         return None
     if operation == "record_repair_order_payment":
         flag_errors = _payment_overpayment_flag_errors(payload)
+        if not _exact_payment_amount(payload):
+            flag_errors.append("arguments.amount:exact_minor_units_required")
         if flag_errors:
             return "finance_payload_schema_validation_failed", flag_errors
     proof = str(dry_run_proof or "").strip()
@@ -167,6 +199,21 @@ def finance_request_error(
         if proof or dry_run_key:
             return "finance_read_operation_preview_fields_not_allowed", []
         return None
+    if (
+        "mode" in payload
+        or "apply_mode" in payload
+        or (
+            "dry_run" in payload
+            and (
+                operation != "apply_finance_audit_safe_fixes"
+                or not isinstance(payload["dry_run"], bool)
+                # A financial preview signs the future write, including its native
+                # dry_run=False flag. It never invokes the underlying fix.
+                or (mode == "apply" and payload["dry_run"])
+            )
+        )
+    ):
+        return "preview_not_supported", []
     if mode is None:
         return (
             ("finance_preview_fields_require_explicit_mode", []) if proof or dry_run_key else None
@@ -307,8 +354,13 @@ def workflow_error_result(
 def board_workflow_mode_error(
     workflow_id: str, operation: str, payload: Mapping[str, Any], mode: str | None
 ) -> Any | None:
-    if workflow_id == "board" and any(
-        _board_mode(payload[field]) != mode for field in ("mode", "apply_mode") if field in payload
+    if workflow_id == "board" and (
+        manager_operation_mode({"mode": mode}, payload) is None
+        or (
+            operation == "cleanup_card"
+            and payload.get("content_only") is True
+            and "apply_mode" in payload
+        )
     ):
         return workflow_error_result(
             workflow_id,
@@ -317,6 +369,51 @@ def board_workflow_mode_error(
             next_actions=["Use one matching mode for the board workflow and its payload"],
         )
     return None
+
+
+def unsupported_raw_mode(
+    route: str | None, arguments: Mapping[str, Any], schema: Mapping[str, Any]
+) -> bool:
+    """Generic virtual schemas omit mode fields handled by their own API routes."""
+    if route in {
+        "/api/bulk_set_deadline_if_below",
+        "/api/bulk_refresh_board_summaries",
+        "/api/rollback_manager_run",
+        "/api/cleanup_card",
+        "/api/apply_ready_unpaid_followups",
+    }:
+        return manager_operation_mode(arguments) is None or (
+            route == "/api/cleanup_card"
+            and arguments.get("content_only") is True
+            and "apply_mode" in arguments
+        )
+    if route == "/api/run_manager_operation":
+        inner = arguments.get("payload")
+        nested = inner if isinstance(inner, Mapping) else {}
+        return (
+            "apply_mode" in arguments
+            or manager_operation_mode(arguments, nested) is None
+            or (
+                arguments.get("operation") == "cleanup_card"
+                and nested.get("content_only") is True
+                and "apply_mode" in nested
+            )
+        )
+    explicit = schema.get("properties", {})
+    for key in ("mode", "apply_mode", "dry_run"):
+        if key not in arguments:
+            continue
+        if key == "dry_run" and not isinstance(arguments[key], bool):
+            return True
+        if key in explicit:
+            continue
+        if key == "dry_run" and route in {
+            "/api/finance_audit/apply_safe_fixes",
+            "/api/update_board_settings",
+        }:
+            continue
+        return True
+    return False
 
 
 def workflow_request_error(
@@ -332,6 +429,28 @@ def workflow_request_error(
             "operation_not_allowed_for_workflow",
             status="failed",
             summary={"workflow_id": workflow_id, "operation": operation},
+        )
+    if operation in DOCUMENT_VIRTUAL_OPERATIONS and (
+        "mode" in payload
+        or "apply_mode" in payload
+        or ("dry_run" in payload and payload["dry_run"] is not (mode == "dry_run"))
+    ):
+        return workflow_error_result(workflow_id, "preview_not_supported")
+    if (
+        (operation in INVENTORY_WORKFLOW_OPERATIONS or operation in DOCUMENT_WORKFLOW_OPERATIONS)
+        and operation not in DOCUMENT_VIRTUAL_OPERATIONS
+        and operation not in NATIVE_READ_OPERATIONS
+        and (mode == "dry_run" or any(key in payload for key in ("mode", "apply_mode", "dry_run")))
+    ):
+        # These handlers always mutate. Never record a preview or forward mode flags
+        # that an underlying schema may silently discard.
+        return workflow_error_result(
+            workflow_id,
+            "preview_not_supported",
+            summary={"workflow_id": workflow_id, "operation": operation},
+            next_actions=[
+                "Read the exact target. Only request top-level apply for an authorized write."
+            ],
         )
     return board_workflow_mode_error(workflow_id, operation, payload, mode)
 

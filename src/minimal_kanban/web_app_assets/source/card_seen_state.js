@@ -35,7 +35,9 @@
         deferCardSeen(normalizedCardId, { force });
         return;
       }
-      const currentCard = snapshotCardById(normalizedCardId) || (state.activeCard?.id === normalizedCardId ? state.activeCard : null);
+      const opened = state.activeCard?.id === normalizedCardId ? state.activeCard
+        : state.mobileCard?.id === normalizedCardId ? state.mobileCard : null;
+      const currentCard = (force && opened) || snapshotCardById(normalizedCardId) || opened;
       if (!force && currentCard && !currentCard.is_unread && !currentCard.has_unseen_update) return;
       if (state.unreadSeenInFlight.has(normalizedCardId)) return;
       if (force && hasConfirmedCardSeenReceipt(normalizedCardId)) return;
@@ -43,7 +45,7 @@
       const suppression = state.cardSeenSuppressions.get(normalizedCardId);
       state.unreadSeenInFlight.add(normalizedCardId);
       try {
-        const data = await cardPersistWrite('/api/mark_card_seen', { card_id: normalizedCardId, actor_name: state.actor, source: 'ui' });
+        const data = await cardPersistWrite('/api/mark_card_seen', { card_id: normalizedCardId, expected_updated_at: currentCard?.updated_at, actor_name: state.actor, source: 'ui' });
         if (isCurrent() && data?.card && applyCardSeenMarkers(data.card)) {
           state.cardSeenSuppressions.delete(normalizedCardId);
           recordCardSeenSuppression(normalizedCardId, data.card.updated_at, { confirmed: true });

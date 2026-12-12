@@ -1362,6 +1362,9 @@ async def _exercise_completion_act_editor(page: Any, runtime: TempRuntime) -> bo
     )
     runtime.service.update_repair_order(
         {
+            "expected_updated_at": runtime.service.get_card({"card_id": runtime.card_id})["card"][
+                "updated_at"
+            ],
             "card_id": runtime.card_id,
             "repair_order": {"works": changed_works},
             "actor_name": "SMOKE SOURCE",
@@ -1479,6 +1482,9 @@ async def _exercise_completion_act_editor(page: Any, runtime: TempRuntime) -> bo
     escape_focus_ok = True
     runtime.service.update_repair_order(
         {
+            "expected_updated_at": runtime.service.get_card({"card_id": runtime.card_id})["card"][
+                "updated_at"
+            ],
             "card_id": runtime.card_id,
             "repair_order": {"works": repair_order_before.get("works") or []},
             "actor_name": "SMOKE SOURCE RESTORE",

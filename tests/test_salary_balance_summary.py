@@ -92,6 +92,7 @@ class EmployeeSalaryBalanceSummaryTests(CardServiceCase):
         paid_at = utc_now().astimezone(business_timezone()).strftime("%d.%m.%Y %H:%M")
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [

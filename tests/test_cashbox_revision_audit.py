@@ -35,6 +35,9 @@ class CashboxRevisionAuditTests(CardServiceCase):
             card = service.create_card({"title": "Synthetic audit payment"})["card"]
             service.update_repair_order(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "repair_order": {
                         "number": "214",

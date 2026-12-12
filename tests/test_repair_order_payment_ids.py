@@ -38,6 +38,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
         if seed_payment:
             service.update_repair_order(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "repair_order": {
                         "payments": [
@@ -83,6 +86,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                     for id_ in ids
                 ]
                 payload = {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "title": "Не сохранять",
                     "description": "Отклонённое описание " * 400,
@@ -130,6 +136,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                 root = Path(directory)
                 service, store, cashbox, card = self._create_case(root)
                 payload = {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "repair_order": {
                         field: [
@@ -153,7 +162,10 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                 before = deepcopy(store.read_bundle())
                 state_bytes = (root / "state.json").read_bytes()
 
-                repeated = update(payload)
+                with self.assertRaises(ServiceError) as stale:
+                    update(payload)
+                self.assertEqual(stale.exception.code, "card_update_conflict")
+                repeated = update(payload | {"expected_updated_at": before["cards"][0].updated_at})
 
                 self.assertFalse(repeated["meta"]["changed"])
                 self.assertEqual(first, repeated["card"]["repair_order"])
@@ -177,6 +189,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
             for card in (first, second):
                 result = service.update_repair_order(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card["id"],
                         "repair_order": {
                             "payments": [
@@ -212,7 +227,13 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
         ):
             with self.subTest(method=method, field=field, case=case):
                 card = self.service.create_card({"title": "Отклонённая оплата"})["card"]
-                payload = {"card_id": card["id"], "repair_order": {field: value}}
+                payload = {
+                    "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
+                    "card_id": card["id"],
+                    "repair_order": {field: value},
+                }
                 caller_before = deepcopy(payload)
                 before = self.state_file.read_bytes()
                 with self.assertRaises(ServiceError) as rejected:
@@ -233,6 +254,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                 before = self.state_file.read_bytes()
                 result = getattr(self.service, method)(
                     {
+                        "expected_updated_at": self.service.get_card({"card_id": card["id"]})[
+                            "card"
+                        ]["updated_at"],
                         "card_id": card["id"],
                         "repair_order": {field: [{"id": "same"}, {"id": "same"}]},
                     }
@@ -282,7 +306,13 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                 files_before = self._files(root)
 
                 with self.assertRaises(ServiceError) as rejected:
-                    getattr(service, method)({"card_id": card["id"], **deepcopy(changes)})
+                    getattr(service, method)(
+                        {
+                            "card_id": card["id"],
+                            "expected_updated_at": retained["cards"][0].updated_at,
+                            **deepcopy(changes),
+                        }
+                    )
 
                 self.assertEqual("validation_error", rejected.exception.code)
                 self.assertEqual(400, rejected.exception.status_code)
@@ -320,6 +350,9 @@ class RepairOrderPaymentIdentityTests(CardServiceCase):
                         retained = self.store.read_bundle()
                         transactions = list(retained["cash_transactions"])
                         payload = {
+                            "expected_updated_at": self.service.get_card({"card_id": card["id"]})[
+                                "card"
+                            ]["updated_at"],
                             "card_id": card["id"],
                             "repair_order": {
                                 field: [

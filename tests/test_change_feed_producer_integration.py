@@ -68,6 +68,7 @@ class ChangeFeedProducerIntegrationTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "2000"}],
@@ -123,6 +124,7 @@ class ChangeFeedProducerIntegrationTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],

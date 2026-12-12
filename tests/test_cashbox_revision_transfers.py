@@ -82,6 +82,9 @@ class CashboxRevisionTransferTests(CardServiceCase):
                 card = service.create_card({"title": "Synthetic future payment"})["card"]
                 order = service.update_repair_order(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card["id"],
                         "repair_order": {
                             "payments": [

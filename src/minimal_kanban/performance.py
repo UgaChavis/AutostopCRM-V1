@@ -14,6 +14,11 @@ SERVER_TIMING_ORDER = (
     "service_lock",
     "service_lock_hold",
     "store_lock",
+    "client_search_lock",
+    "client_search_lock_hold",
+    "client_search_snapshot",
+    "client_search_rank",
+    "client_search_serialize",
     "file_lock",
     "audit_archive",
     "repair_order_text",
@@ -25,7 +30,7 @@ SERVER_TIMING_ORDER = (
     "change_feed_commit",
     "storage",
 )
-LOCK_TIMING_NAMES = ("service_lock", "store_lock", "file_lock")
+LOCK_TIMING_NAMES = ("service_lock", "store_lock", "client_search_lock", "file_lock")
 
 
 def _normalize_app_duration_ms(value: float) -> float:

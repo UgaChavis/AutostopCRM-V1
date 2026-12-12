@@ -49,6 +49,9 @@ def main() -> None:
         )["card"]
         service.update_repair_order(
             {
+                "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": fixture["card"]["repair_order"],
                 "actor_name": "Демо",

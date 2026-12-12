@@ -66,6 +66,13 @@ def canonical_instructions(graph: dict, manager_root: Path, bundle: dict | None 
             ).stdout.strip()
         if revision != bundle["source_revision"]:
             raise ValueError("Pinned bundle differs from Manager source revision")
+        for ident, text in bundle.get("project_instructions", {}).items():
+            if (
+                ident in instructions
+                and (A5_POINTER if ident == "A5" and len(text) > 30000 else text)
+                != instructions[ident]
+            ):
+                raise ValueError(f"Pinned bundle differs from canonical instruction: {ident}")
         for module in bundle["modules"]:
             ident = module["element_id"]
             if ident not in instructions or module["instruction_text"] != instructions[ident]:

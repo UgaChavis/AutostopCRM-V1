@@ -119,7 +119,15 @@ class SnapshotCacheTests(unittest.TestCase):
             if state == "active":
                 card_id = self._create_card()
             elif state == "archived":
-                self.service.archive_card({"card_id": card_id, "actor_name": "ALICE"})
+                self.service.archive_card(
+                    {
+                        "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                        "card_id": card_id,
+                        "actor_name": "ALICE",
+                    }
+                )
             for compact in (False, True):
                 for include_archive in (False, True):
                     with self.subTest(

@@ -71,21 +71,22 @@ RAW_API_ROUTES = RAW_API_READ_ROUTES | RAW_API_WRITE_ROUTES
 
 OPTIMISTIC_WRITE_NAMES = frozenset(
     {
+        "archive_card",
         "update_card",
         "update_repair_order",
         "set_repair_order_status",
         "reopen_repair_order",
         "delete_shared_file",
-        "api:/api/update_card",
-        "api:/api/update_repair_order",
-        "api:/api/set_repair_order_status",
-        "api:/api/reopen_repair_order",
-        "api:/api/replace_repair_order_works",
-        "api:/api/replace_repair_order_materials",
         "api:/api/set_card_ai_autofill",
         "api:/api/delete_gateway_attestation_payment_fixture",
     }
-) | frozenset(("replace_repair_order_works", "replace_repair_order_materials"))
+    | {"replace_repair_order_works", "replace_repair_order_materials"}
+)
+OPTIMISTIC_WRITE_NAMES |= frozenset(
+    f"api:/api/{name}"
+    for name in OPTIMISTIC_WRITE_NAMES
+    if not name.startswith("api:") and name != "delete_shared_file"
+)
 VERSIONED_WRITE_NAMES = frozenset(
     {
         "api:/api/save_completion_act_form",

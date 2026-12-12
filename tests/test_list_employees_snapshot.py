@@ -223,6 +223,9 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "SALARY-TEST",

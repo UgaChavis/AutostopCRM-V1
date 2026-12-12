@@ -53,6 +53,9 @@ class ContextLinkAndTextSafetyTests(CardServiceCase, IsolatedAsyncioTestCase):
             card = self.service.create_card(card_payload)["card"]
             self.service.update_card(
                 {
+                    "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "repair_order": {
                         "client": "SYNTHETIC_A",
@@ -265,6 +268,9 @@ class ContextLinkAndTextSafetyTests(CardServiceCase, IsolatedAsyncioTestCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {"client": "SYNTHETIC_A", "works": [{"name": "SYNTHETIC"}]},
             }

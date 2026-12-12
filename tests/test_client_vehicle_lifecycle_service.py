@@ -29,6 +29,10 @@ class ClientVehicleLifecycleTests(CardServiceCase):
         def link(client, **extra):
             return self.service.link_card_to_client(
                 {
+                    "expected_card_updated_at": self.card_revision(card["id"]),
+                    "expected_client_updated_at": self.service.get_client(
+                        {"client_id": client["id"]}
+                    )["client"]["updated_at"],
                     "card_id": card["id"],
                     "client_id": client["id"],
                     "sync_fields": False,
@@ -90,6 +94,10 @@ class ClientVehicleLifecycleTests(CardServiceCase):
 
         linked = self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(created["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
                 "card_id": created["id"],
                 "client_id": client["id"],
                 "client_vehicle_id": vehicle_id,
@@ -166,6 +174,10 @@ class ClientVehicleLifecycleTests(CardServiceCase):
 
         linked = self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(created["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
                 "card_id": created["id"],
                 "client_id": client["id"],
                 "create_vehicle_from_card": True,
@@ -215,6 +227,10 @@ class ClientVehicleLifecycleTests(CardServiceCase):
         )["card"]
         self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(card["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
                 "card_id": card["id"],
                 "client_id": client["id"],
                 "client_vehicle_id": vehicle_id,

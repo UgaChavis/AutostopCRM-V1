@@ -48,6 +48,9 @@ class PaymentReconciliationTests(CardServiceCase):
             card = service.create_card({"vehicle": "TEST", "title": "Сверка старых оплат"})["card"]
             service.update_repair_order(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "actor_name": "ALICE",
                     "source": "api",
@@ -96,6 +99,7 @@ class PaymentReconciliationTests(CardServiceCase):
 
     def _write(self, service, method, card_id, rows, **fields):
         payload = {
+            "expected_updated_at": service.get_card({"card_id": card_id})["card"]["updated_at"],
             "card_id": card_id,
             "actor_name": "BOB",
             "source": "ui",
@@ -203,6 +207,9 @@ class PaymentReconciliationTests(CardServiceCase):
                     ]
                     store.write_bundle(**bundle)
                 payload = {
+                    "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card_id,
                     "title": "Не сохранять",
                     "repair_order": {"payments": [row]},
@@ -419,7 +426,7 @@ class PaymentReconciliationTests(CardServiceCase):
                 self.assertEqual(after, retained)
                 self.assertEqual(files, self._files(root))
                 replay = deepcopy(payloads[winner])
-                replay.pop("expected_updated_at")
+                replay["expected_updated_at"] = result["card"]["updated_at"]
                 self.assertFalse(getattr(service, method)(replay)["meta"]["changed"])
                 self.assertEqual(files, self._files(root))
 
@@ -429,6 +436,9 @@ class PaymentReconciliationTests(CardServiceCase):
                 root, service, store, card_id, _, rows = case
                 row = {**rows[0], "amount": "150"}
                 payload = {
+                    "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card_id,
                     "repair_order": {
                         "payments": [row],
@@ -471,7 +481,13 @@ class PaymentReconciliationTests(CardServiceCase):
                 try:
                     row = deepcopy(rows[0])
                     row.pop("cash_transaction_id")
-                    payload = {"card_id": card_id, "repair_order": {field: [row]}}
+                    payload = {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                        "card_id": card_id,
+                        "repair_order": {field: [row]},
+                    }
                     retained = store.read_bundle()
                     before = deepcopy(retained)
                     files = self._files(root)

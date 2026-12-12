@@ -59,7 +59,13 @@ class CardFileRemovalRejectionBrowserTests(UiBrowserTestCase):
                     )
                     if kind == "archived":
                         self.runtime.service.archive_card(
-                            {"card_id": card, "actor_name": "synthetic-other"}
+                            {
+                                "expected_updated_at": self.runtime.service.get_card(
+                                    {"card_id": card}
+                                )["card"]["updated_at"],
+                                "card_id": card,
+                                "actor_name": "synthetic-other",
+                            }
                         )
                 result = route.fetch()
                 observed.append(result.status)

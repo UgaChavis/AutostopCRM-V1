@@ -161,8 +161,10 @@ class CashboxReceiptMigrationTests(CardServiceCase):
                 with self.assertRaisesRegex(OSError, "after state replace"):
                     migrate(self.state_file, to_legacy=True, apply=True)
                 self.assertIn(LEGACY_KEY, self.store._read_state()["settings"])
+                self.assertTrue(self.store.change_feed_store.has_pending_state_write())
                 retry = migrate(self.state_file, to_legacy=True, apply=True)
                 self.assertFalse(retry["change_state_file"])
+                self.assertFalse(self.store.change_feed_store.has_pending_state_write())
             self.assertEqual(len(directory_syncs), 2)
 
     def seed_scoped(self):
@@ -183,6 +185,7 @@ class CashboxReceiptMigrationTests(CardServiceCase):
         )
         result = self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card),
                 "card_id": card,
                 "actor_name": "writer",
                 "repair_order": {

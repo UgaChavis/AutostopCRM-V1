@@ -28,6 +28,9 @@ class RepairOrderDateSaveBrowserTests(UiBrowserTestCase):
             ]["id"]
             service.update_card(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card,
                     "repair_order": {
                         "opened_at": original,

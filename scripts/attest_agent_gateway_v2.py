@@ -1344,10 +1344,11 @@ async def _archive_synthetic_card(
 ) -> None:
     attempt = _attempt_number(state, spec.case_id)
     prefix = str(state["refs"]["synthetic_prefix"])
+    card = await _card_context(session, card_id=card_id, evidence=evidence)
     await _raw_invoke(
         session,
         name="archive_card",
-        arguments={"card_id": card_id},
+        arguments={"card_id": card_id, "expected_updated_at": card["updated_at"]},
         idempotency_key=(f"{prefix}-{spec.operation}-archive-a{attempt}")[:160],
         evidence=evidence,
     )

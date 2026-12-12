@@ -32,6 +32,9 @@ class RepairOrderArtifactCacheTests(unittest.TestCase):
         card_id = self.service.create_card({"title": "Synthetic order"})["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Synthetic client",

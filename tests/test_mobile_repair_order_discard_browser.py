@@ -11,7 +11,13 @@ class MobileRepairOrderDiscardBrowserTests(UiBrowserTestCase):
             self.runtime.service.get_repair_order({"card_id": card, "create_if_missing": True})
         if works:
             self.runtime.service.update_repair_order(
-                {"card_id": first, "repair_order": {"works": works}}
+                {
+                    "expected_updated_at": self.runtime.service.get_card({"card_id": first})[
+                        "card"
+                    ]["updated_at"],
+                    "card_id": first,
+                    "repair_order": {"works": works},
+                }
             )
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.load_board()

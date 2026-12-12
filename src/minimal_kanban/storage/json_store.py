@@ -5,7 +5,6 @@ import json
 import math
 import os
 import shutil
-import stat
 import sys
 import time
 from collections.abc import Callable, Iterable
@@ -60,12 +59,18 @@ from ..texts import COLUMN_LABELS_RU
 from .cashbox_receipts import (
     CASHBOX_NOTIFICATION_SEEN_SETTING_KEY,
     CashboxReceiptStore,
+    cash_transactions_digest,
     normalize_legacy_cashbox_receipts,
 )
 from .change_feed_projection import cached_crm_source_signatures
 from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
-from .limited_io import read_bytes_limited, read_text_limited
+from .limited_io import (
+    read_bytes_limited,
+    read_text_limited,
+    sync_directory,
+    write_synced_temp_file,
+)
 from .state_shape import validate_state_shape
 
 if TYPE_CHECKING:
@@ -423,6 +428,7 @@ class JsonStore:
         self._context_snapshots: dict[tuple[str, ...], tuple[StateFileSignature, Any]] = {}
         self._context_snapshot_state: dict | None = None
         self._inventory_context_source = None
+        self._search_snapshot = None
         self._search_client_profiles: _SearchClientProfiles | None = None
         self._committed_card_source = None
         self._pending_committed_payload = None
@@ -455,6 +461,17 @@ class JsonStore:
     def change_feed_store(self) -> ChangeFeedStore:
         return self._change_feed_store
 
+    def cards_for_viewer(self, cards: list[Card], viewer: str | None) -> list[Card]:
+        return self._change_feed_store.cards_for_viewer(cards, viewer)
+
+    def mark_card_seen(self, card: Card, actor: str, signature: StateFileSignature) -> bool:
+        with self._lock, self._process_lock.acquire():
+            if not signature or self._state_signature() != signature:
+                raise StateWriteConflictError("Card notification changed.")
+            return self._change_feed_store.mark_card_seen(
+                actor, card.id, card.created_at, card.seen_by_users[actor]
+            )
+
     def reconcile_change_feed(self) -> None:
         """Publish a recovered/external state change before serving owner feed reads."""
 
@@ -479,6 +496,8 @@ class JsonStore:
         if not _has_only_finite_json_values(state):
             state = _json_safe_state(state)
         fingerprint = self._state_file_fingerprint()
+        if self._change_feed_store.has_pending_state_write():
+            sync_directory(self._state_file.parent)
         self._change_feed_store.reconcile_state(
             fingerprint,
             state.get("events"),
@@ -594,19 +613,7 @@ class JsonStore:
             self._cashbox_references = version, snapshot.cashboxes
             return snapshot
 
-    @staticmethod
-    def _cash_transactions_digest(rows: list) -> bytes:
-        # Keep an exact ledger key outside the writer lock. Only a new file
-        # version reaches this path; a warm read uses the snapshot immediately.
-        try:
-            encoded = orjson.dumps(rows)
-        except TypeError:
-            encoded = None
-        if encoded is None or b"null" in encoded:
-            # orjson renders non-finite legacy numbers as null and cannot
-            # represent arbitrary integers. Preserve their distinction here.
-            encoded = json.dumps(rows, separators=(",", ":")).encode("ascii")
-        return hashlib.sha256(encoded).digest()
+    _cash_transactions_digest = staticmethod(cash_transactions_digest)
 
     def _cashbox_receipt_transactions(
         self, state: dict
@@ -648,7 +655,7 @@ class JsonStore:
 
     def _read_context_bundle_snapshot(self, *, domains):
         """Return a private snapshot for read-only service code; never mutate its models."""
-        from .readonly_context_snapshot import build_context_snapshot
+        from .readonly_context_snapshot import build_context_snapshot, build_search_snapshot
 
         domain_key = tuple(sorted(domains))
         if _SNAPSHOT_REQUIRES_FILE_LOCK:
@@ -675,9 +682,12 @@ class JsonStore:
             # version outside the store lock; publish only if it is still current.
             if state is None:
                 state = self._read_state(preserve_corrupted=False)
-            snapshot = build_context_snapshot(
-                self, state, domain_key, read_search_clients=self._read_search_client_profiles
-            )
+            if domain_key == ("client_search", "client_search_cards", "clients"):
+                snapshot = build_search_snapshot(self, state)
+            else:
+                snapshot = build_context_snapshot(
+                    self, state, domain_key, read_search_clients=self._read_search_client_profiles
+                )
             with self._lock:
                 if signature is not None and signature == self._repair_order_file_signature():
                     self._context_snapshot_signature = signature
@@ -1654,6 +1664,7 @@ class JsonStore:
         fast_serializer: bool = False,
         trusted_safe: bool = False,
         preserve_posix_metadata: bool = False,
+        require_directory_sync: bool = False,
     ) -> tuple[float, float]:
         self._pending_committed_payload = None
         existing_signature = self._state_signature()
@@ -1732,19 +1743,9 @@ class JsonStore:
         temp_file = self._state_file.with_name(f".{self._state_file.name}.{uuid4().hex}.tmp")
         write_started_at = time.perf_counter()
         try:
-            if preserve_posix_metadata and os.name == "posix":
-                original = self._state_file.stat()
-                fd = os.open(temp_file, os.O_WRONLY | os.O_EXCL | os.O_CREAT, 0o600)
-                with os.fdopen(fd, "wb") as stream:
-                    stream.write(payload)
-                    stream.flush()
-                    created = os.fstat(fd)
-                    if (created.st_uid, created.st_gid) != (original.st_uid, original.st_gid):
-                        os.fchown(fd, original.st_uid, original.st_gid)
-                    os.fchmod(fd, stat.S_IMODE(original.st_mode))
-                    os.fsync(fd)
-            else:
-                temp_file.write_bytes(payload)
+            write_synced_temp_file(
+                temp_file, payload, self._state_file if preserve_posix_metadata else None
+            )
             temp_file.replace(self._state_file)
         except Exception:
             try:
@@ -1762,8 +1763,13 @@ class JsonStore:
         # replace() is the commit point. A subsequent stat/cleanup problem must
         # not invite a duplicate payment or roll back its already referenced audit.
         try:
+            sync_directory(self._state_file.parent)
             written_signature = self._state_signature()
         except OSError as exc:
+            if require_directory_sync:
+                # Offline migration must report a failed durability barrier.
+                self._change_feed_state_signature = self._validated_state_signature = None
+                raise
             self._log_warning("Committed state verification deferred: %s", exc)
             written_signature = None
         self._change_feed_state_signature = written_signature

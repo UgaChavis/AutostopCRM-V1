@@ -18,6 +18,7 @@ class RepairOrderExecutorBrowserTests(UiBrowserTestCase):
         ]
         service.update_card(
             {
+                "expected_updated_at": service.get_card({"card_id": card})["card"]["updated_at"],
                 "card_id": card,
                 "repair_order": {
                     "works": [
@@ -103,6 +104,7 @@ class RepairOrderExecutorBrowserTests(UiBrowserTestCase):
         card = service.create_card({"title": "SYNTHETIC ORDER", "client_id": client})["card"]["id"]
         service.update_card(
             {
+                "expected_updated_at": service.get_card({"card_id": card})["card"]["updated_at"],
                 "card_id": card,
                 "repair_order": {
                     "works": [

@@ -98,6 +98,30 @@ class EditorialPreviewGatewayTests(CardServiceCase):
                     self.assertEqual(error.exception.details, {"field": "mode"})
                     self.assertEqual(before, self.store.read_bundle())
 
+    def test_ambiguous_modes_block_both_dispatch_and_direct_writes(self):
+        before = deepcopy(self.store.read_bundle())
+        for flags in ({"dry_run": True}, {"dry_run": False}, {"apply_mode": "preview"}):
+            with self.subTest(flags=flags):
+                payload = {
+                    "card_ids": [self.card["id"]],
+                    "mode": "apply",
+                    "actor_name": "DIRECTOR",
+                    **flags,
+                }
+                with self.assertRaises(ServiceError) as error:
+                    self.service.bulk_set_deadline_if_below(payload)
+                self.assertEqual(error.exception.details, {"field": "mode"})
+                with self.assertRaises(ServiceError) as error:
+                    self.service.run_manager_operation(
+                        {
+                            "mode": "apply",
+                            "operation": "bulk_set_deadline_if_below",
+                            "payload": payload,
+                        }
+                    )
+                self.assertEqual(error.exception.details, {"field": "mode"})
+                self.assertEqual(before, self.store.read_bundle())
+
     def test_direct_manager_dispatch_accepts_matching_apply_mode_aliases(self):
         before = deepcopy(self.store.read_bundle())
         for outer, alias in (("dry_run", "preview"), ("apply", "commit")):
@@ -235,6 +259,9 @@ class EditorialNamedWorkflowTests(CardServiceCase, IsolatedAsyncioTestCase):
 
     async def test_dry_run_rejects_nested_apply_before_ledger_and_backend(self):
         await self.assert_conflicting_mode_is_rejected("dry_run", "apply")
+
+    async def test_apply_rejects_nested_preview_flag_before_ledger_and_backend(self):
+        await self.assert_conflicting_mode_is_rejected("apply", True, "dry_run")
 
     async def test_apply_rejects_nested_dry_run_before_ledger_and_backend(self):
         await self.assert_conflicting_mode_is_rejected("apply", "dry_run")

@@ -8,6 +8,9 @@ class RepairOrderListZeroTotalBrowserTests(UiBrowserTestCase):
         card = self.create_card("SYNTHETIC ZERO TOTAL")
         self.runtime.service.update_repair_order(
             {
+                "expected_updated_at": self.runtime.service.get_card({"card_id": card})["card"][
+                    "updated_at"
+                ],
                 "card_id": card,
                 "repair_order": {
                     "works": [{"name": "SYNTHETIC WORK", "total": "100"}],

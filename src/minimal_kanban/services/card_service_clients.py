@@ -21,6 +21,7 @@ from ..models import (
     utc_now,
     utc_now_iso,
 )
+from ..performance import measure_timing
 from ..repair_order import (
     REPAIR_ORDER_FIELD_LIMIT,
     REPAIR_ORDER_STATUS_CLOSED,
@@ -127,6 +128,19 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         )
         return self._checked_search_clients(bundle, query, limit)
 
+    def _related_search_fields(self, clients, related):
+        fields = {
+            client.id: [
+                value
+                for card in related.get(client.id, [])
+                for value in self._client_related_vehicle_fields_for_card(
+                    card, explicit_link=card.client_id == client.id
+                )
+            ]
+            for client in clients
+        }
+        return fields, self._client_related_search_index(fields)
+
     def _checked_search_clients(self, bundle, query, limit):
         # Build once for these detached models without blocking board or writes.
         with bundle.client_search_lock:
@@ -139,17 +153,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 related, warnings = self._client_checked_search_cards(
                     bundle, clients, client_index=client_index
                 )
-                related_fields = {
-                    client.id: [
-                        value
-                        for card in related.get(client.id, [])
-                        for value in self._client_related_vehicle_fields_for_card(
-                            card, explicit_link=card.client_id == client.id
-                        )
-                    ]
-                    for client in clients
-                }
-                related_index = self._client_related_search_index(related_fields)
+                related_fields, related_index = self._related_search_fields(clients, related)
                 prepared = (
                     clients,
                     client_index,
@@ -296,17 +300,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 related = self._client_readonly_related_cards(
                     bundle, clients, bundle["cards"], client_index=client_index
                 )
-                related_fields = {
-                    client.id: [
-                        value
-                        for card in related.get(client.id, [])
-                        for value in self._client_related_vehicle_fields_for_card(
-                            card, explicit_link=card.client_id == client.id
-                        )
-                    ]
-                    for client in clients
-                }
-                related_index = self._client_related_search_index(related_fields)
+                related_fields, related_index = self._related_search_fields(clients, related)
                 prepared = (clients, client_index, related, related_fields, related_index)
                 bundle.client_search_indexes["readonly"] = prepared
         clients, client_index, related, related_fields, related_index = prepared
@@ -581,24 +575,12 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             card = self._find_card(cards, payload.get("card_id"))
             client = self._find_client(clients, payload.get("client_id"))
             actor_name, source = self._audit_identity(payload, default_source="api")
-            expected_card_updated_at = normalize_text(
-                payload.get("expected_card_updated_at"),
-                default="",
-                limit=80,
+            self._ensure_card_expected_updated_at(
+                card, payload, required=True, field="expected_card_updated_at"
             )
-            expected_client_updated_at = normalize_text(
-                payload.get("expected_client_updated_at"),
-                default="",
-                limit=80,
-            )
-            if expected_card_updated_at and card.updated_at != expected_card_updated_at:
-                self._fail(
-                    "card_update_conflict",
-                    "Карточка уже изменилась. Обновите данные и повторите действие.",
-                    status_code=409,
-                    details={"card_id": card.id},
-                )
-            if expected_client_updated_at and client.updated_at != expected_client_updated_at:
+            if not client.updated_at or client.updated_at != payload.get(
+                "expected_client_updated_at"
+            ):
                 self._fail(
                     "client_update_conflict",
                     "Клиент уже изменился. Обновите данные и повторите действие.",
@@ -1169,6 +1151,56 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 details={"client_id": requested_id},
             )
         return matches[0] if matches else None
+
+    @staticmethod
+    def _client_names(client: ClientProfile) -> set[str]:
+        return {
+            " ".join(value.split()).casefold()
+            for value in (
+                client.full_name(),
+                client.display_name,
+                client.short_name,
+                client.legal_name,
+            )
+            if value
+        }
+
+    def _client_role_issues(self, card: Card, client: ClientProfile | None) -> list[str]:
+        profile, order = card.vehicle_profile, card.repair_order
+        issues = []
+        contact = " ".join(profile.customer_name.split()).casefold()
+        payer = " ".join(order.client.split()).casefold()
+        if client is None:
+            issues.append("client_reference_missing" if card.client_id else "client_unlinked")
+        else:
+            names = self._client_names(client)
+            if contact and contact not in names:
+                issues.append("contact_name_differs")
+            if payer and payer not in names:
+                issues.append("payer_name_differs")
+            phones = self._canonical_client_phone_keys(client)
+            if phones:
+                if profile.customer_phone and phones.isdisjoint(
+                    self._phone_match_keys(profile.customer_phone)
+                ):
+                    issues.append("contact_phone_differs")
+                if order.phone and phones.isdisjoint(self._phone_match_keys(order.phone)):
+                    issues.append("order_phone_differs")
+        if payer and contact and payer != contact:
+            issues.append("payer_contact_differ")
+        if card.client_vehicle_id:
+            vehicle = (
+                next((v for v in client.vehicles if v.id == card.client_vehicle_id), None)
+                if client
+                else None
+            )
+            if vehicle is None:
+                issues.append("vehicle_reference_missing")
+            elif vehicle.vin and any(
+                vin and vin.upper() != vehicle.vin.upper() for vin in (profile.vin, order.vin)
+            ):
+                issues.append("vehicle_vin_differs")
+        return issues
 
     def _canonical_client_phone_keys(self, client: ClientProfile) -> set[str]:
         keys: set[str] = set()
@@ -1817,6 +1849,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 score += 10
         return score
 
+    @measure_timing("client_search_serialize")
     def _serialize_client(
         self,
         client: ClientProfile,
@@ -2282,16 +2315,28 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         patch.update(vehicle.source_metadata())
         return patch
 
-    def _sync_card_vehicle_fields(
-        self, card: Card, vehicle: ClientVehicle, *, overwrite: bool = True
-    ) -> bool:
-        changed = False
-        vehicle_label = (
+    def _check_requested_vehicle(self, vehicle: ClientVehicle, payload: dict, card: Card) -> None:
+        requested = self._validated_vehicle(payload.get("vehicle", ""))
+        actual = self._client_vehicle_label(vehicle)
+        if requested and actual and requested != self._validated_vehicle(actual):
+            self._fail("validation_error", "Название не соответствует выбранному автомобилю.")
+        if card.vehicle_profile.vin and card.vehicle_profile.vin.upper() != vehicle.vin.upper():
+            self._fail("validation_error", "Проверьте VIN выбранного автомобиля.")
+
+    @staticmethod
+    def _client_vehicle_label(vehicle: ClientVehicle) -> str:
+        return (
             vehicle.vehicle
             or " ".join(
                 part for part in (vehicle.brand, vehicle.model, vehicle.year) if part
             ).strip()
         )
+
+    def _sync_card_vehicle_fields(
+        self, card: Card, vehicle: ClientVehicle, *, overwrite: bool = True
+    ) -> bool:
+        changed = False
+        vehicle_label = self._client_vehicle_label(vehicle)
         if vehicle_label and (overwrite or not card.vehicle):
             next_vehicle = self._validated_vehicle(vehicle_label)
             if card.vehicle != next_vehicle:

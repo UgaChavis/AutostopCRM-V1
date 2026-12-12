@@ -24,6 +24,7 @@ class MaintenanceStateIntegrityTests(CardServiceCase):
         card = self.service.create_card({"title": "Synthetic closed order"})["card"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Synthetic work", "quantity": "1", "price": "100"}],

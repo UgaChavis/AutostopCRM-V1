@@ -214,6 +214,7 @@ class StoreQuoteConductorCasesMixin:
             "correlation_id": "quote-conductor-draft-0001",
             "entries": [
                 {
+                    "type": "position",
                     "name": "PRIVATE_PART_NAME",
                     "cost": "PRIVATE_CUSTOMER_PRICE",
                     "customer": "PRIVATE_CLIENT_REFERENCE",
@@ -222,6 +223,19 @@ class StoreQuoteConductorCasesMixin:
             "coverage": [{"request_item": "PRIVATE_SOURCE_ITEM"}],
             "evidence": {"source": "PRIVATE_SOURCE_REFERENCE"},
         }
+        comments_only = await inventory.run(
+            {
+                "operation": STORE_QUOTE_CONDUCTOR_CAPABILITY_NAME,
+                "payload": payload | {"entries": [{"type": "comment", "html": "<p>only</p>"}]},
+                "idempotency_key": "quote-conductor-draft-comment",
+                "mode": "apply",
+            },
+            convert_result=False,
+        )
+        self.assertFalse(comments_only.structuredContent["ok"])
+        self.assertIn(
+            "store_quote_conductor_entries_invalid", comments_only.structuredContent["warnings"]
+        )
         dry_run = await inventory.run(
             {
                 "operation": STORE_QUOTE_CONDUCTOR_CAPABILITY_NAME,

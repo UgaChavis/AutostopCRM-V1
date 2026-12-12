@@ -44,6 +44,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
             card_id = service.create_card({"title": "Synthetic payment routing"})["card"]["id"]
             order = service.update_repair_order(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card_id,
                     "repair_order": {
                         "payments": [
@@ -91,7 +94,15 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                     fields = {"comment": f"Unrelated text: {canonical_exists}"}
                     if echo_payment:
                         fields["payments"] = [deepcopy(payment)]
-                    result = getattr(service, method)({"card_id": card_id, "repair_order": fields})
+                    result = getattr(service, method)(
+                        {
+                            "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                                "updated_at"
+                            ],
+                            "card_id": card_id,
+                            "repair_order": fields,
+                        }
+                    )
                     self.assertTrue(result["meta"]["changed"])
                     self._assert_ledger_unchanged(case, before, payment)
 
@@ -103,6 +114,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 old_transaction = deepcopy(store.read_bundle()["cash_transactions"][0])
                 result = getattr(service, method)(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {
                             "payments": [deepcopy(payment), {"id": "new", "amount": "50"}]
@@ -124,6 +138,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 canonical = service.create_cashbox({"name": "Наличный"})["cashbox"]
                 result = getattr(service, method)(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {
                             "payments": [
@@ -150,6 +167,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 service.create_cashbox({"name": "Наличный"})
                 result = getattr(service, method)(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {"payments": [{**payment, field: value}]},
                     }
@@ -172,6 +192,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 bank = service.create_cashbox({"name": "Безналичный"})["cashbox"]
                 result = getattr(service, method)(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {
                             "payments": [
@@ -192,6 +215,9 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 second_box = service.create_cashbox({"name": "Вторая смена"})["cashbox"]
                 service.update_repair_order(
                     {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
                         "card_id": card_id,
                         "repair_order": {
                             "payments": [
@@ -210,13 +236,25 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                 ambiguous = {**payment, "id": "duplicate", "cash_transaction_id": ""}
                 with self.assertRaises(ServiceError) as caught:
                     getattr(service, method)(
-                        {"card_id": card_id, "repair_order": {"payments": [ambiguous]}}
+                        {
+                            "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                                "updated_at"
+                            ],
+                            "card_id": card_id,
+                            "repair_order": {"payments": [ambiguous]},
+                        }
                     )
                 self.assertEqual("repair_order_payment_id_ambiguous", caught.exception.code)
                 self.assertEqual(before, store.read_bundle())
                 selected = {**payment, "id": "duplicate"}
                 result = getattr(service, method)(
-                    {"card_id": card_id, "repair_order": {"payments": [selected]}}
+                    {
+                        "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                        "card_id": card_id,
+                        "repair_order": {"payments": [selected]},
+                    }
                 )
                 self.assertEqual(selected, result["card"]["repair_order"]["payments"][0])
                 transactions = store.read_bundle()["cash_transactions"]

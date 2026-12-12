@@ -482,8 +482,11 @@ def build_service_routes(
         request_payload.setdefault("create_if_missing", False)
         return service.get_repair_order(request_payload)
 
+    def create_card(payload: dict[str, Any]) -> dict[str, Any]:
+        return service.create_card(payload, require_client_revision=True)
+
     return {
-        "/api/create_card": service.create_card,
+        "/api/create_card": create_card,
         "/api/create_column": service.create_column,
         "/api/rename_column": service.rename_column,
         "/api/move_column": service.move_column,

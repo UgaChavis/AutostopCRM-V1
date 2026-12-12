@@ -91,10 +91,24 @@ class CardServiceAttachmentTests(CardServiceCase):
             self.assertTrue(first_dir.exists())
             self.assertTrue(second_dir.exists())
 
-            service.archive_card({"card_id": first["card"]["id"]})
+            service.archive_card(
+                {
+                    "expected_updated_at": service.get_card({"card_id": first["card"]["id"]})[
+                        "card"
+                    ]["updated_at"],
+                    "card_id": first["card"]["id"],
+                }
+            )
             self.assertTrue(first_dir.exists())
 
-            service.archive_card({"card_id": second["card"]["id"]})
+            service.archive_card(
+                {
+                    "expected_updated_at": service.get_card({"card_id": second["card"]["id"]})[
+                        "card"
+                    ]["updated_at"],
+                    "card_id": second["card"]["id"],
+                }
+            )
 
         self.assertFalse(first_dir.exists())
         self.assertTrue(second_dir.exists())

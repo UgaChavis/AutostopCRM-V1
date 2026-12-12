@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from typing import Any, BinaryIO
 from ..json_safety import json_safe_value as _json_safe_value
 from ..performance import measure_timing
 from .file_lock import ProcessFileLock
+from .limited_io import sync_directory
 
 AUDIT_ARCHIVE_SCHEMA_VERSION = 1
 AUDIT_ARCHIVE_DIR_NAME = "audit-archive"
@@ -89,9 +91,11 @@ class AuditArchiveStore:
                 for path, size in checkpoints.items():
                     if size is None:
                         path.unlink(missing_ok=True)
+                        sync_directory(path.parent)
                     else:
                         with path.open("r+b") as handle:
                             handle.truncate(size)
+                            os.fsync(handle.fileno())
                 raise
 
     def _archive_details_locked(
@@ -129,6 +133,10 @@ class AuditArchiveStore:
             self._archive_dir.mkdir(parents=True, exist_ok=True)
             with archive_file.open("ab") as handle:
                 handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            sync_directory(self._archive_dir)
+            sync_directory(self._archive_dir.parent)
         return AuditArchiveWrite(ref=f"{archive_file.name}#{event_id}", bytes_written=len(payload))
 
     def load_details(self, ref: str, *, event_id: str | None = None) -> dict[str, Any] | None:

@@ -33,7 +33,11 @@ class CashboxRevisionIntegrityTests(CardServiceCase):
 
     def _update_payments(self, payments):
         return self.service.update_repair_order(
-            {"card_id": self.card, "repair_order": {"payments": payments, "prepayment": ""}}
+            {
+                "expected_updated_at": self.card_revision(self.card),
+                "card_id": self.card,
+                "repair_order": {"payments": payments, "prepayment": ""},
+            }
         )
 
     def _assert_stale_write_rejected(self, revision):

@@ -42,7 +42,12 @@ class CardMoveOrderTests(CardServiceCase):
     def test_delta_orders_active_cards_without_returning_archived_cards(self) -> None:
         first, last = self._cards("inbox", 2)
         archived = self.service.create_card({"title": "Archived", "column": "inbox"})
-        self.service.archive_card({"card_id": archived["card"]["id"]})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(archived["card"]["id"]),
+                "card_id": archived["card"]["id"],
+            }
+        )
 
         result = self.service.move_card(
             {

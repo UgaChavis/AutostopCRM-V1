@@ -204,11 +204,56 @@ class AgentGatewayFinancePreviewTests(unittest.IsolatedAsyncioTestCase):
         schema = self.server._tool_manager.get_tool("agent_finance_workflow").parameters
 
         self.assertEqual(24, len(names))
-        self.assertEqual({"operation", "payload", "idempotency_key"}, set(schema["required"]))
+        self.assertEqual({"operation", "payload"}, set(schema["required"]))
+        self.assertIsNone(schema["properties"]["idempotency_key"]["default"])
         self.assertTrue(
             {"mode", "dry_run_proof", "dry_run_idempotency_key"} <= set(schema["properties"])
         )
         self.assertIsNone(schema["properties"]["mode"]["default"])
+
+    async def test_key_is_optional_only_for_read_operations(self) -> None:
+        read = await self._finance({"operation": "list_cashboxes", "payload": {}})
+        self.assertTrue(read.structuredContent["ok"])
+        for mode in ("dry_run", "apply"):
+            denied = await self._finance(
+                {"operation": "update_repair_order", "payload": self._payload(), "mode": mode}
+            )
+            self.assertFalse(denied.structuredContent["ok"])
+            self.assertIn("idempotency_key_required", denied.structuredContent["warnings"])
+        self.assertEqual(0, self.board_api.update_calls)
+        self.assertEqual(0, self.board_api.repair_order_reads)
+
+    async def test_wire_rejects_undeclared_preview_flags_before_finance(self) -> None:
+        from mcp.server.fastmcp.exceptions import ToolError
+
+        args = {
+            "operation": "update_repair_order",
+            "payload": self._payload(),
+            "idempotency_key": "wire-1",
+        }
+        for fields in ({"dry_run": True}, {"apply_mode": "dry_run"}):
+            with self.assertRaisesRegex(ToolError, "preview_not_supported"):
+                await self.server.call_tool("agent_finance_workflow", args | fields)
+        await self.server.call_tool("agent_finance_workflow", args | {"mode": "dry_run"})
+        self.assertEqual(0, self.board_api.update_calls)
+        await self.server.call_tool("agent_finance_workflow", args | {"idempotency_key": "wire-2"})
+        self.assertEqual(1, self.board_api.update_calls)
+
+    async def test_nested_finance_flags_never_reach_the_writer(self) -> None:
+        for flag in (
+            {"mode": "dry_run"},
+            {"apply_mode": "preview"},
+            {"dry_run": True},
+            {"dry_run": "false"},
+        ):
+            for mode in (None, "apply", "dry_run"):
+                with self.subTest(flag=flag, mode=mode):
+                    denied = await self._workflow(
+                        "update_repair_order", "nested-finance", self._payload() | flag, mode=mode
+                    )
+                    self.assertIn("preview_not_supported", denied.structuredContent["warnings"])
+                    self.assertEqual(0, self.board_api.update_calls)
+                    self.assertEqual(0, self.board_api.repair_order_reads)
 
     async def test_dry_run_closes_ledger_without_calling_business_executor(self) -> None:
         preview = await self._workflow(
@@ -459,6 +504,14 @@ class AgentGatewayFinancePreviewTests(unittest.IsolatedAsyncioTestCase):
             "expected_issue_ids": ["issue-a", "issue-b"],
             "issue_ids": ["issue-a"],
         }
+        for flag in (True, "false"):
+            denied = await self._workflow(
+                "apply_finance_audit_safe_fixes",
+                "conflicting-audit",
+                audit | {"dry_run": flag},
+                mode="apply",
+            )
+            self.assertIn("preview_not_supported", denied.structuredContent["warnings"])
         cases = [
             ("create_cashbox", create, "expected_cashbox_ids", ["definitely-not-current"]),
             ("reorder_cashboxes", reorder, "expected_cashbox_ids", ["wrong-a", "wrong-b"]),
