@@ -66,6 +66,20 @@ clients. Read the exact target first and use top-level `mode="apply"` only for
 an authorized change. Never retry a rejected preview as a write. Store, board,
 finance, dashboard and completion act operations retain their own contracts.
 
+For named workflows send the mode as a top-level argument. Unrecognized
+`mode`, `apply_mode` or `dry_run` fields can never request a preview by
+implication. The MCP server rejects undeclared mode flags before dispatch.
+In particular, omit mode flags from finance and Store changes. The virtual
+finance audit fix has its own boolean `dry_run` field. To preview a future fix
+use workflow `mode="dry_run"` with the exact future payload, including native
+`dry_run=false`. The preview signs the payload without calling the fix.
+An explicit workflow apply cannot override a native request for preview. Manager board operations accept matching mode
+aliases in their supported payloads. Use only `mode` for content-only cleanup.
+Check the exact tool schema before sending raw requests.
+
+Full replacements through `replace_repair_order_works` and
+`replace_repair_order_materials` require the exact current `expected_updated_at`.
+
 The public 24-tool surface contains these stable names:
 
 - Context and discovery: `agent_bootstrap`, `agent_search`,

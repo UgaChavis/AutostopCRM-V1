@@ -623,10 +623,12 @@ Closed repair orders are read-only. Use this correction sequence:
 4. `POST /api/set_repair_order_status` with `status=closed`, the latest
    `expected_updated_at`, and a new `idempotency_key`.
 
-`replace_repair_order_works` and `replace_repair_order_materials` accept the
-card's `expected_updated_at`. If supplied and stale, they return
-`card_update_conflict` / HTTP 409 without replacing any rows. Legacy requests
-without a revision remain supported; guarded raw Gateway calls require one.
+`replace_repair_order_works` and `replace_repair_order_materials` require the
+card's exact `expected_updated_at` through the API and MCP. A missing or stale
+revision returns `card_update_conflict` / HTTP 409 without replacing any rows.
+Reread the exact card and reconcile the intended changes before resubmitting.
+The same revision check applies when replacing works, materials or payments in
+`update_repair_order`.
 
 `GET /api/get_repair_order_cycles?card_id=...` returns immutable posting
 cycles. Reopening reverses payroll postings and temporarily removes the order

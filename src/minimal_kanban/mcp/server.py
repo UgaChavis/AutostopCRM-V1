@@ -15,6 +15,7 @@ from uuid import uuid4
 
 from mcp.server.auth.provider import AuthorizeError
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel
 from starlette.requests import Request
@@ -419,6 +420,21 @@ def _register_card_cleanup_tool(server, board_api, relay, with_data_meta):
         )
 
 
+class _BoardMCP(FastMCP):
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+        # FastMCP can silently drop undeclared arguments before dispatch.
+        tool = self._tool_manager.get_tool(name)
+        if tool is not None and arguments:
+            properties = tool.parameters.get("properties", {})
+            if any(
+                k in arguments and k not in properties for k in ("dry_run", "apply_mode", "mode")
+            ):
+                raise ToolError("preview_not_supported")
+            if "dry_run" in arguments and not isinstance(arguments["dry_run"], bool):
+                raise ToolError("dry_run_must_be_boolean")
+        return await super().call_tool(name, arguments)
+
+
 def create_mcp_server(
     board_api: BoardApiClient,
     logger: Logger,
@@ -529,7 +545,7 @@ def create_mcp_server(
                 client_id=gateway_policy.service_identity,
             )
 
-    server = FastMCP(
+    server = _BoardMCP(
         name=connector_name,
         instructions=(
             _external_product_text(

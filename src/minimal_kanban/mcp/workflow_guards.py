@@ -9,9 +9,10 @@ from typing import Any
 from pydantic import ValidationError
 
 from ..models import MONEY_MINOR_ABS_MAX
+from ..services.card_service_manager import manager_operation_mode
 from ..services.cash_amounts import cash_payment_minor
 from ..services.errors import ServiceError
-from .agent_gateway_support import _board_mode, _envelope
+from .agent_gateway_support import _envelope
 from .gateway_contract import (
     DOCUMENT_VIRTUAL_OPERATIONS,
     DOCUMENT_WORKFLOW_OPERATIONS,
@@ -198,6 +199,21 @@ def finance_request_error(
         if proof or dry_run_key:
             return "finance_read_operation_preview_fields_not_allowed", []
         return None
+    if (
+        "mode" in payload
+        or "apply_mode" in payload
+        or (
+            "dry_run" in payload
+            and (
+                operation != "apply_finance_audit_safe_fixes"
+                or not isinstance(payload["dry_run"], bool)
+                # A financial preview signs the future write, including its native
+                # dry_run=False flag. It never invokes the underlying fix.
+                or (mode == "apply" and payload["dry_run"])
+            )
+        )
+    ):
+        return "preview_not_supported", []
     if mode is None:
         return (
             ("finance_preview_fields_require_explicit_mode", []) if proof or dry_run_key else None
@@ -338,8 +354,13 @@ def workflow_error_result(
 def board_workflow_mode_error(
     workflow_id: str, operation: str, payload: Mapping[str, Any], mode: str | None
 ) -> Any | None:
-    if workflow_id == "board" and any(
-        _board_mode(payload[field]) != mode for field in ("mode", "apply_mode") if field in payload
+    if workflow_id == "board" and (
+        manager_operation_mode({"mode": mode}, payload) is None
+        or (
+            operation == "cleanup_card"
+            and payload.get("content_only") is True
+            and "apply_mode" in payload
+        )
     ):
         return workflow_error_result(
             workflow_id,
@@ -354,6 +375,30 @@ def unsupported_raw_mode(
     route: str | None, arguments: Mapping[str, Any], schema: Mapping[str, Any]
 ) -> bool:
     """Generic virtual schemas omit mode fields handled by their own API routes."""
+    if route in {
+        "/api/bulk_set_deadline_if_below",
+        "/api/bulk_refresh_board_summaries",
+        "/api/rollback_manager_run",
+        "/api/cleanup_card",
+        "/api/apply_ready_unpaid_followups",
+    }:
+        return manager_operation_mode(arguments) is None or (
+            route == "/api/cleanup_card"
+            and arguments.get("content_only") is True
+            and "apply_mode" in arguments
+        )
+    if route == "/api/run_manager_operation":
+        inner = arguments.get("payload")
+        nested = inner if isinstance(inner, Mapping) else {}
+        return (
+            "apply_mode" in arguments
+            or manager_operation_mode(arguments, nested) is None
+            or (
+                arguments.get("operation") == "cleanup_card"
+                and nested.get("content_only") is True
+                and "apply_mode" in nested
+            )
+        )
     explicit = schema.get("properties", {})
     for key in ("mode", "apply_mode", "dry_run"):
         if key not in arguments:
@@ -366,8 +411,6 @@ def unsupported_raw_mode(
             "/api/finance_audit/apply_safe_fixes",
             "/api/update_board_settings",
         }:
-            continue
-        if key == "mode" and route in {"/api/run_manager_operation", "/api/read_card_attachment"}:
             continue
         return True
     return False
@@ -387,6 +430,12 @@ def workflow_request_error(
             status="failed",
             summary={"workflow_id": workflow_id, "operation": operation},
         )
+    if operation in DOCUMENT_VIRTUAL_OPERATIONS and (
+        "mode" in payload
+        or "apply_mode" in payload
+        or ("dry_run" in payload and payload["dry_run"] is not (mode == "dry_run"))
+    ):
+        return workflow_error_result(workflow_id, "preview_not_supported")
     if (
         (operation in INVENTORY_WORKFLOW_OPERATIONS or operation in DOCUMENT_WORKFLOW_OPERATIONS)
         and operation not in DOCUMENT_VIRTUAL_OPERATIONS

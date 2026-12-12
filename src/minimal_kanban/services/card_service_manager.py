@@ -3,26 +3,52 @@
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from ..models import Card, short_entity_id, utc_now
+from ..models import Card, normalize_text, short_entity_id, utc_now
 
 _MANAGER_DEFAULT_LIMIT = 50
 
 
+def _board_mode(value: Any) -> str | None:
+    mode = normalize_text(value, default="dry_run", limit=40).casefold().replace("-", "_")
+    if mode in {"dry_run", "dryrun", "preview", "plan"}:
+        return "dry_run"
+    if mode in {"apply", "write", "commit"}:
+        return "apply"
+    return None
+
+
+def manager_operation_mode(*sources: Mapping[str, Any]) -> str | None:
+    """Only mode and apply_mode are supported. Never discard a preview flag."""
+    if any("dry_run" in source for source in sources):
+        return None
+    modes = {
+        _board_mode(source[field])
+        for source in sources
+        for field in ("mode", "apply_mode")
+        if field in source
+    }
+    if not modes:
+        return "dry_run"
+    return modes.pop() if len(modes) == 1 else None
+
+
 class CardServiceManagerMixin:
-    def _validate_manager_operation_modes(self, payload, operation_payload):
-        supplied_modes = [
-            self._manager_operation_mode({"mode": source[field]})
-            for source, fields in (
-                (payload, ("mode",)),
-                (operation_payload, ("mode", "apply_mode")),
+    def _manager_operation_mode(self, payload):
+        mode = manager_operation_mode(payload)
+        if mode is None:
+            self._fail(
+                "validation_error",
+                "Поле mode должно быть dry_run или apply.",
+                details={"field": "mode"},
             )
-            for field in fields
-            if field in source
-        ]
-        if len(set(supplied_modes)) > 1:
+        return mode
+
+    def _validate_manager_operation_modes(self, payload, operation_payload):
+        if "apply_mode" in payload or manager_operation_mode(payload, operation_payload) is None:
             self._fail(
                 "validation_error",
                 "Режимы операции и вложенных данных должны совпадать.",

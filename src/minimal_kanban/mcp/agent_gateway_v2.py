@@ -2636,7 +2636,12 @@ def register_agent_gateway_v2(
             )
         # FastMCP can discard unknown arguments. A caller's preview request
         # must never turn into an ordinary write when the tool has no preview.
-        if unsupported_raw_mode(virtual_route, arguments or {}, current_schema):
+        guard_route = (
+            "/api/run_manager_operation"
+            if normalized_name == "run_manager_operation"
+            else virtual_route
+        )
+        if unsupported_raw_mode(guard_route, arguments or {}, current_schema):
             return workflow_error_result("call_raw_capability", "preview_not_supported")
         if _order_redaction.invalid_raw_redact_flag(normalized_name, arguments or {}):
             return _tool_result(

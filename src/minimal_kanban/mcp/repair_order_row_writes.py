@@ -17,8 +17,8 @@ def register_repair_order_row_writes(
     def replace_repair_order_works(
         card_id: str,
         rows: list[RepairOrderRowPayload],
+        expected_updated_at: str,
         actor_name: str | None = None,
-        expected_updated_at: str | None = None,
     ) -> JsonEnvelope:
         return relay_board_call(
             "replace_repair_order_works",
@@ -41,8 +41,8 @@ def register_repair_order_row_writes(
     def replace_repair_order_materials(
         card_id: str,
         rows: list[RepairOrderRowPayload],
+        expected_updated_at: str,
         actor_name: str | None = None,
-        expected_updated_at: str | None = None,
     ) -> JsonEnvelope:
         return relay_board_call(
             "replace_repair_order_materials",

@@ -12,16 +12,41 @@ from minimal_kanban.mcp.server import create_mcp_server
 
 class GatewayV2EditorialPreviewContractsMixin:
     def test_virtual_preview_contracts_remain_available_without_dropping_flags(self):
-        from minimal_kanban.mcp.raw_gateway import virtual_api_schema
+        from minimal_kanban.mcp.raw_gateway import RAW_API_ROUTES, virtual_api_schema
         from minimal_kanban.mcp.workflow_guards import unsupported_raw_mode
 
         for route, params in (
             ("/api/finance_audit/apply_safe_fixes", {"dry_run": True}),
             ("/api/update_board_settings", {"dry_run": False}),
             ("/api/run_manager_operation", {"mode": "dry_run"}),
-            ("/api/read_card_attachment", {"mode": "preview"}),
         ):
             self.assertFalse(unsupported_raw_mode(route, params, virtual_api_schema(route)))
+        for route in (
+            "/api/bulk_set_deadline_if_below",
+            "/api/bulk_refresh_board_summaries",
+            "/api/rollback_manager_run",
+            "/api/cleanup_card",
+            "/api/apply_ready_unpaid_followups",
+        ):
+            self.assertIn(route, RAW_API_ROUTES)
+            schema = virtual_api_schema(route)
+            for params in (
+                {"mode": "dry_run"},
+                {"apply_mode": "plan"},
+                {"mode": "apply", "apply_mode": "commit"},
+            ):
+                with self.subTest(route=route, params=params):
+                    self.assertFalse(unsupported_raw_mode(route, params, schema))
+            for params in ({"dry_run": True}, {"mode": "apply", "apply_mode": "plan"}):
+                self.assertTrue(unsupported_raw_mode(route, params, schema))
+        self.assertTrue(
+            unsupported_raw_mode(
+                "/api/cleanup_card", {"content_only": True, "apply_mode": "preview"}, {}
+            )
+        )
+        self.assertFalse(
+            unsupported_raw_mode("/api/cleanup_card", {"content_only": True, "mode": "dry_run"}, {})
+        )
         for route in (
             "/api/write_off_inventory_item",
             "/api/upload_shared_file",
@@ -99,6 +124,54 @@ class GatewayV2EditorialPreviewContractsMixin:
                     self.assertFalse(state["calls"])
                     self.assertEqual("blocked", result.structuredContent["status"])
                     self.assertIn("preview_not_supported", result.structuredContent["warnings"])
+
+    async def test_store_preview_flags_never_become_implicit_comment_writes(self):
+        server, state = self._create_store_server()
+        tool = server._tool_manager.get_tool("agent_inventory_workflow")
+        for flags in ({"dry_run": True}, {"apply_mode": "dry_run"}, {"mode": "dry_run"}):
+            for nested in (False, True):
+                with self.subTest(flags=flags, nested=nested):
+                    changes = {"internal_comment": "Synthetic"}
+                    payload = {"target_id": "quote-1", "planned_changes": changes}
+                    (changes if nested else payload).update(flags)
+                    result = await tool.run(
+                        {"operation": "update_quote_request_comment", "payload": payload},
+                        convert_result=False,
+                    )
+                    self.assertFalse(result.structuredContent["ok"])
+                    self.assertFalse(state["calls"])
+
+    async def test_nested_preview_on_raw_manager_never_starts_a_run(self):
+        from tests.gateway_v2_board_fixture import FakeBoardApi
+
+        board = FakeBoardApi()
+        server, state = self._create_store_server(board_api=board)
+        raw = server._tool_manager.get_tool("call_raw_capability")
+        for name in ("run_manager_operation", "api:/api/run_manager_operation"):
+            schema = await server._tool_manager.get_tool("get_raw_capability_schema").run(
+                {"name": name}, convert_result=False
+            )
+            for flag in ({"dry_run": True}, {"mode": "preview"}, {"apply_mode": "dry_run"}):
+                with (
+                    self.subTest(name=name, flag=flag),
+                    patch.object(board, "run_manager_operation", create=True) as writer,
+                ):
+                    result = await raw.run(
+                        {
+                            "name": name,
+                            "schema_hash": schema.structuredContent["summary"]["schema_hash"],
+                            "idempotency_key": "ambiguous-raw",
+                            "arguments": {
+                                "mode": "apply",
+                                "operation": "bulk_set_deadline_if_below",
+                                "payload": flag,
+                            },
+                        },
+                        convert_result=False,
+                    )
+                    self.assertIn("preview_not_supported", result.structuredContent["warnings"])
+                    self.assertFalse(state["calls"])
+                    writer.assert_not_called()
 
     async def test_editorial_board_preview_preserves_fields_and_warns_if_incomplete(self) -> None:
         state = {"status": "planned"}

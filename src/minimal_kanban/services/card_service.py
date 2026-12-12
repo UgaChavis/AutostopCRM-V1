@@ -5857,7 +5857,9 @@ class CardService(
                 status_code=409,
                 details={
                     "card_id": card.id,
-                    "expected_updated_at": expected_updated_at,
+                    "expected_updated_at": expected_updated_at.strip()
+                    if isinstance(expected_updated_at, str)
+                    else None,
                     "current_updated_at": card.updated_at,
                 },
             )
@@ -8721,21 +8723,6 @@ class CardService(
         if sort_by == "closed_at":
             return (closed_value, opened_value, number_value, str(card.id or ""))
         return (opened_value, number_value, str(card.id or ""))
-
-    def _manager_operation_mode(self, payload: dict[str, Any]) -> str:
-        raw_mode = normalize_text(
-            payload.get("mode", payload.get("apply_mode")), default="dry_run", limit=40
-        )
-        mode = raw_mode.casefold().replace("-", "_")
-        if mode in {"dry_run", "dryrun", "preview", "plan"}:
-            return "dry_run"
-        if mode in {"apply", "write", "commit"}:
-            return "apply"
-        self._fail(
-            "validation_error",
-            "Поле mode должно быть dry_run или apply.",
-            details={"field": "mode"},
-        )
 
     def _manager_actor_identity(self, payload: dict[str, Any], *, mode: str) -> tuple[str, str]:
         raw_actor = normalize_actor_name(payload.get("actor_name"), default="")

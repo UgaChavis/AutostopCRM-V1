@@ -361,6 +361,14 @@ def validate_store_workflow_request(
 ) -> dict[str, Any]:
     if operation not in STORE_MANAGEMENT_OPERATIONS:
         return {"passed": False, "warning": "store_operation_not_allowed"}
+    changes = payload.get("planned_changes")
+    if any(
+        field in item
+        for item in (payload, changes)
+        if isinstance(item, Mapping)
+        for field in ("mode", "dry_run", "apply_mode")
+    ):
+        return {"passed": False, "warning": "store_mode_invalid"}
     native_guard = store_management_requires_native_guard(operation)
     if native_guard and mode not in {"dry_run", "apply"}:
         return {"passed": False, "warning": "store_mode_required_explicit_dry_run_or_apply"}
@@ -462,9 +470,13 @@ def validate_store_quote_conductor_request(
             }
         effective_mode = "apply"
         effective_key = _normalized_text(idempotency_key)
+    if (
+        "dry_run" in payload
+        or "apply_mode" in payload
+        or (nested_mode and nested_mode != effective_mode)
+    ):
+        return {"passed": False, "warning": "store_quote_conductor_mode_conflict"}
     if not is_low_risk:
-        if nested_mode and nested_mode != effective_mode:
-            return {"passed": False, "warning": "store_quote_conductor_mode_conflict"}
         if nested_key and nested_key != effective_key:
             return {"passed": False, "warning": "store_quote_conductor_idempotency_key_conflict"}
 

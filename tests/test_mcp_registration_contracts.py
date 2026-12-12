@@ -48,7 +48,7 @@ _RAW_REGISTRATION_ENV = {
     "AUTOSTOP_AGENT_GATEWAY_RAW_ENABLED": "0",
 }
 _RAW_REGISTRATION_CONTRACT_SHA256 = (
-    "90e7c2159f204fd4be64f43e4699c576e7a3d497b1cbde94cd689535006c7035"
+    "81d7daa96d7f0ff76d810a7338321ac75117948cc0ee143da2b63e4dbcfbe84e"
 )
 _EXPECTED_MANAGER_WRITE_TOOL_NAMES = frozenset(
     {
@@ -194,10 +194,26 @@ class McpRegistrationContractTests(unittest.TestCase):
             _contract_digest(contracts),
             json.dumps(per_tool_digests, ensure_ascii=False, sort_keys=True, indent=2),
         )
-        for name in ("replace_repair_order_works", "replace_repair_order_materials"):
+        for name in (
+            "archive_card",
+            "replace_repair_order_works",
+            "replace_repair_order_materials",
+        ):
             schema = tool_map[name].inputSchema
             self.assertIn("expected_updated_at", schema["properties"])
-            self.assertNotIn("expected_updated_at", schema["required"])
+            self.assertIn("expected_updated_at", schema["required"])
+        for name, fields in {
+            "create_card": {
+                "client_id",
+                "client_vehicle_id",
+                "expected_client_updated_at",
+                "idempotency_key",
+            },
+            "get_inventory_item": {"movement_id"},
+            "get_cashbox": {"transaction_id"},
+            "audit_client_links": {"offset"},
+        }.items():
+            self.assertLessEqual(fields, set(tool_map[name].inputSchema["properties"]))
         cleanup_schema = tool_map["cleanup_card"].inputSchema
         self.assertEqual(cleanup_schema["required"], ["card_id"])
         self.assertFalse(cleanup_schema["properties"]["content_only"]["default"])

@@ -1400,12 +1400,14 @@ class BoardApiClient:
         *,
         card_id: str,
         rows: list[dict[str, object]],
+        expected_updated_at: str,
         actor_name: str | None = None,
-        expected_updated_at: str | None = None,
     ) -> dict:
-        payload: dict[str, object] = {"card_id": card_id, "rows": rows}
-        if expected_updated_at is not None:
-            payload["expected_updated_at"] = expected_updated_at
+        payload: dict[str, object] = {
+            "card_id": card_id,
+            "rows": rows,
+            "expected_updated_at": expected_updated_at,
+        }
         return self._request_with_identity(
             "/api/replace_repair_order_works", payload, actor_name=actor_name
         )
@@ -1415,12 +1417,14 @@ class BoardApiClient:
         *,
         card_id: str,
         rows: list[dict[str, object]],
+        expected_updated_at: str,
         actor_name: str | None = None,
-        expected_updated_at: str | None = None,
     ) -> dict:
-        payload: dict[str, object] = {"card_id": card_id, "rows": rows}
-        if expected_updated_at is not None:
-            payload["expected_updated_at"] = expected_updated_at
+        payload: dict[str, object] = {
+            "card_id": card_id,
+            "rows": rows,
+            "expected_updated_at": expected_updated_at,
+        }
         return self._request_with_identity(
             "/api/replace_repair_order_materials", payload, actor_name=actor_name
         )
