@@ -181,6 +181,8 @@ class ManagerDialogRecoveryBrowserTests(unittest.TestCase):
 
     def test_late_catalog_refresh_cannot_move_another_modules_scroll(self):
         bundle, _card = self.open_cards()
+        # Keep the second instruction independent of the held catalog request.
+        self.assertNotIn("X1", bundle["project_instructions"])
         self.page.keyboard.press("Escape")
         added = self.context.request.post(
             self.runtime.base_url + "/api/manager_structure/apply",
@@ -188,7 +190,7 @@ class ManagerDialogRecoveryBrowserTests(unittest.TestCase):
             data={
                 "operation": "upsert_element",
                 "element": {
-                    "id": "M1",
+                    "id": "X1",
                     "title": "Another module",
                     "instruction": "\n\n".join(["A separate instruction"] * 180),
                     "x": 480,
@@ -203,7 +205,7 @@ class ManagerDialogRecoveryBrowserTests(unittest.TestCase):
         )
         self.assertEqual(added.status, 200, added.text())
         self.page.clock.fast_forward(5000)
-        self.page.locator('.node[data-id="M1"]').wait_for()
+        self.page.locator('.node[data-id="X1"]').wait_for()
         self.page.locator('.node[data-id="E2"]').click()
         self.page.locator(".tool-card").first.wait_for()
         self.page.locator("#toolDialogScroll").evaluate("el => { el.scrollTop=220; }")
@@ -226,14 +228,14 @@ class ManagerDialogRecoveryBrowserTests(unittest.TestCase):
         self.page.wait_for_function("window.heldRefreshedCatalog !== null")
         self.page.keyboard.press("Escape")
         self.page.locator("#mapFit").click()
-        self.page.locator('.node[data-id="M1"]').click()
+        self.page.locator('.node[data-id="X1"]').click()
         self.page.locator("#toolDialogTitle").get_by_text(
-            "M1 · Another module", exact=True
+            "X1 · Another module", exact=True
         ).wait_for()
         self.page.locator("#toolDialogScroll").evaluate("el => { el.scrollTop=37; }")
         self.assertEqual(self.page.locator("#toolDialogScroll").evaluate("el => el.scrollTop"), 37)
         self.release_reply("heldRefreshedCatalog")
         self.page.wait_for_timeout(100)
         self.assertEqual(self.page.locator("#toolDialogScroll").evaluate("el => el.scrollTop"), 37)
-        self.assertEqual(self.page.locator("#toolDialogTitle").inner_text(), "M1 · Another module")
+        self.assertEqual(self.page.locator("#toolDialogTitle").inner_text(), "X1 · Another module")
         self.assertEqual(self.errors, [])
