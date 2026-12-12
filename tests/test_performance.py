@@ -34,6 +34,11 @@ class RequestPerformanceTraceTests(unittest.TestCase):
         trace.add("service_lock_hold", 4.25)
         trace.add("store_lock", 2.5)
         trace.add("file_lock", 3.75)
+        trace.add("client_search_lock", 0.5)
+        trace.add("client_search_lock_hold", 1.6)
+        trace.add("client_search_snapshot", 2.4)
+        trace.add("client_search_rank", 1.3)
+        trace.add("client_search_serialize", 0.8)
         trace.add("audit_archive", 4.0)
         trace.add("repair_order_text", 5.0)
         trace.add("runtime_cleanup", 6.0)
@@ -56,6 +61,11 @@ class RequestPerformanceTraceTests(unittest.TestCase):
             "service_lock_hold",
             "store_lock",
             "file_lock",
+            "client_search_lock",
+            "client_search_lock_hold",
+            "client_search_snapshot",
+            "client_search_rank",
+            "client_search_serialize",
             "audit_archive",
             "repair_order_text",
             "runtime_cleanup",
@@ -70,7 +80,11 @@ class RequestPerformanceTraceTests(unittest.TestCase):
             part.split(";", 1)[0]: float(part.split("=", 1)[1]) for part in header.split(", ")
         }
         self.assertEqual(set(parsed), expected_names)
-        self.assertAlmostEqual(parsed["lock"], 7.5)
+        self.assertAlmostEqual(parsed["lock"], 8.0)
+        self.assertAlmostEqual(parsed["client_search_lock_hold"], 1.6)
+        self.assertAlmostEqual(parsed["client_search_snapshot"], 2.4)
+        self.assertAlmostEqual(parsed["client_search_rank"], 1.3)
+        self.assertAlmostEqual(parsed["client_search_serialize"], 0.8)
         self.assertAlmostEqual(parsed["service_lock_hold"], 4.2)
         self.assertTrue(all(math.isfinite(value) and value >= 0 for value in parsed.values()))
 

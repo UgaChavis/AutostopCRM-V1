@@ -31,6 +31,14 @@ class ClientVehicleIdLengthTests(CardServiceCase):
         )["client"]["id"]
         self.card_id = self.service.create_card({"title": "SYNTHETIC CARD"})["card"]["id"]
 
+    def link_revisions(self, client_id):
+        return {
+            "expected_card_updated_at": self.card_revision(self.card_id),
+            "expected_client_updated_at": self.service.get_client({"client_id": client_id})[
+                "client"
+            ]["updated_at"],
+        }
+
     def files(self):
         result = {}
         for label, root in (("state", Path(self.temp_dir.name)), ("app", Path(self.app_data.name))):
@@ -47,6 +55,7 @@ class ClientVehicleIdLengthTests(CardServiceCase):
 
     def test_long_ids_are_rejected_before_selecting_or_mutating_a_vehicle(self):
         long_id = self.vehicle_id + "x"
+        revisions = self.link_revisions(self.client_id)
         before = self.files()
         for operation, payload in (
             (
@@ -63,7 +72,7 @@ class ClientVehicleIdLengthTests(CardServiceCase):
             (self.service.create_card, {"title": "MUST NOT CREATE", "client_vehicle_id": long_id}),
             (
                 self.service.link_card_to_client,
-                {"card_id": self.card_id, "client_vehicle_id": long_id},
+                {**revisions, "card_id": self.card_id, "client_vehicle_id": long_id},
             ),
             (
                 self.service.create_card,
@@ -76,6 +85,7 @@ class ClientVehicleIdLengthTests(CardServiceCase):
             (
                 self.service.link_card_to_client,
                 {
+                    **revisions,
                     "card_id": self.card_id,
                     "client_vehicle_id": long_id,
                     "create_vehicle_from_card": True,
@@ -180,6 +190,7 @@ class ClientVehicleIdLengthTests(CardServiceCase):
             }
         )
         self.assertEqual(result["vehicle"]["id"], second_id)
+        revisions = self.link_revisions(client_id)
         before = self.files()
         for operation, payload in (
             (
@@ -193,7 +204,7 @@ class ClientVehicleIdLengthTests(CardServiceCase):
             ),
             (
                 self.service.link_card_to_client,
-                {"client_vehicle_id": "cv-12345678", "card_id": self.card_id},
+                {**revisions, "client_vehicle_id": "cv-12345678", "card_id": self.card_id},
             ),
         ):
             with self.subTest(operation=operation.__name__):

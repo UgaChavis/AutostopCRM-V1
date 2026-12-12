@@ -673,7 +673,9 @@ class CardService(
                     "Сверьте результат создания карточки.",
                     status_code=409,
                 )
-            linked_vehicle = payload.get("client_vehicle_id") or payload.get("vehicle_id")
+            linked_vehicle = self._validated_client_vehicle_id(
+                payload.get("client_vehicle_id") or payload.get("vehicle_id")
+            )
             if payload.get("vehicle_id") and linked_vehicle != payload["vehicle_id"]:
                 self._fail("validation_error", "Указаны разные ID автомобиля.")
             if not client_id and (
@@ -734,9 +736,7 @@ class CardService(
                 ):
                     self._fail("validation_error", "Проверьте точные ID клиента и автомобиля.")
                 card.client_id = client.id
-                client_vehicle_id = self._validated_client_vehicle_id(
-                    payload.get("client_vehicle_id") or payload.get("vehicle_id")
-                )
+                client_vehicle_id = linked_vehicle
                 create_vehicle_from_card = self._validated_optional_bool(
                     payload, "create_vehicle_from_card", default=False
                 )

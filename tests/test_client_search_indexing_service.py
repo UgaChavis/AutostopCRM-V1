@@ -247,6 +247,37 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertNotIn("Toyota", query)
         self.assertNotIn("Клиент", query)
 
+    def test_copied_search_profiles_are_reusable_only_for_shallow_json(self):
+        clients = [{"id": "synthetic", "created_at": "2026-01-01", "updated_at": "2026-01-01"}]
+        state = {"clients": clients}
+        with (
+            patch.object(
+                readonly_context_snapshot, "_safe_to_detach_shallow_json", return_value=False
+            ),
+            patch.object(
+                self.store,
+                "_read_search_client_profiles",
+                wraps=self.store._read_search_client_profiles,
+            ) as read_profiles,
+        ):
+
+            def snapshot():
+                return readonly_context_snapshot.build_context_snapshot(
+                    self.store,
+                    state,
+                    ("clients", "client_search"),
+                    read_search_clients=read_profiles,
+                )
+
+            first = snapshot()
+            read_profiles.assert_called_once_with(clients)
+            self.assertIsNot(read_profiles.call_args.args[0][0], clients[0])
+            self.assertIs(snapshot()["clients"], first["clients"])
+            read_profiles.reset_mock()
+            clients[0]["unused"] = ("non-native",)
+            self.assertIsNot(snapshot()["clients"], first["clients"])
+            read_profiles.assert_not_called()
+
     def test_non_search_changes_reuse_both_projections_and_report_current_events(self):
         from minimal_kanban.performance import request_performance_trace
 
@@ -270,10 +301,17 @@ class ClientSearchIndexingTests(CardServiceCase):
                 self.assertEqual(first_checked, self.service.search_clients_readonly(query))
             self.assertEqual(perf.counts["client_search_lock"], 2)
             self.assertEqual(perf.counts["client_search_rank"], 2)
-            self.assertEqual(
-                self.service.suggest_clients_for_card({"card_id": card["id"]})["card"]["id"],
-                card["id"],
-            )
+            suggestion = self.service.suggest_clients_for_card({"card_id": card["id"]})["card"]
+            self.assertEqual(suggestion["id"], card["id"])
+
+            state = json.loads(self.state_file.read_text(encoding="utf-8"))
+            event = next(row for row in state["events"] if row.get("card_id") == card["id"])
+            state["events"].append({**event, "id": "synthetic-new-event"})
+            replacement = self.state_file.with_suffix(".new")
+            replacement.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+            replacement.replace(self.state_file)
+            current = self.service.suggest_clients_for_card({"card_id": card["id"]})["card"]
+            self.assertEqual(current["events_count"], suggestion["events_count"] + 1)
 
     def test_link_audit_separates_payer_contact_and_archive_without_repairing_records(self):
         client = self.service.create_client(
