@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import sys
 import tempfile
 import unittest
 from contextlib import closing
@@ -235,7 +236,12 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
             self.assertEqual(310, self.feed.commit_state_write("target"))
         self.assertEqual([(False, 1)], connections)
         self.assertEqual("BEGIN IMMEDIATE", statements[0])
-        self.assertEqual("COMMIT", statements[-1])
+        self.assertEqual(1, statements.count("BEGIN IMMEDIATE"))
+        self.assertEqual(1, statements.count("COMMIT"))
+        # On Linux the writer advances the WAL read mark so that the next
+        # read-only request does not have to modify the shared-memory file.
+        after_commit = ["SELECT 1 FROM sqlite_schema LIMIT 1"] if sys.platform == "linux" else []
+        self.assertEqual(["COMMIT", *after_commit], statements[statements.index("COMMIT") :])
         self.assertLessEqual(len(statements), 24, "SQL calls must not grow per pending event")
         rows = self.feed.raw_events_for_test()[1:]
         self.assertEqual(list(identities), [row["event_id"] for row in rows])
