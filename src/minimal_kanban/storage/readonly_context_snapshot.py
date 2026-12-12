@@ -72,6 +72,10 @@ def _safe_to_detach_shallow_json(value):
         pass
     else:
         return False
+    return _is_shallow_json(value)
+
+
+def _is_shallow_json(value):
     type_of = type
     scalar_types = (str, int, float, bool, type(None))
     root_type = type_of(value)
@@ -659,11 +663,13 @@ def build_context_snapshot(store, state, domains, *, read_search_clients=None):
     profile_clients = None
     if "client_search" in domains:
         _require_raw_search_identities(raw_clients, unique=True)
-        # Deep or unusual input retains the original deepcopy and its failures.
-        if _safe_to_detach_shallow_json(raw_clients):
-            clients = (read_search_clients or _search_clients)(raw_clients)
-        else:
-            clients = _search_clients(deepcopy(raw_clients))
+        if not _safe_to_detach_shallow_json(raw_clients):
+            # Tracing can require a copy even when JSON fingerprints remain safe.
+            # Keep deep or unusual inputs on the uncached reader.
+            if read_search_clients is not None and not _is_shallow_json(raw_clients):
+                read_search_clients = None
+            raw_clients = deepcopy(raw_clients)
+        clients = (read_search_clients or _search_clients)(raw_clients)
     if "client_search_cards" in domains:
         _require_raw_search_identities(raw_cards, unique=False)
         # Capture collisions from the unnormalized source, including entries that

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
+
+from tests.web_asset_function_support import functions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -39,6 +42,7 @@ function fixture() {
     requireEmployeesViewAccess:()=>true,
     maybeOpenModal:()=>renders.push('open'), popModal:()=>renders.push('close'),
   });
+  vm.runInContext(cashboxSource,context);
   for (const name of ['employee_money_state.js','payroll_workspace.js','employees_reference.js','employees_mobile.js']) {
     vm.runInContext(fs.readFileSync('src/minimal_kanban/web_app_assets/source/'+name,'utf8'),context);
   }
@@ -48,6 +52,7 @@ function fixture() {
     renderMobileEmployeesPanel:()=>renders.push('mobile'),
     refreshRepairOrderEmployeeSelects:()=>renders.push('selects'),
     renderEmployeeShiftAccrualDialog:()=>{}, renderEmployeeSalaryCashboxOptions:()=>renders.push('cashboxes'),
+    renderRepairOrderPaymentCashboxOptions:()=>renders.push('payment-cashboxes'),
     selectedEmployeeSalaryRecord:()=>state.employees.find(row=>row.id===state.activeEmployeeSalaryId),
     selectedEmployeeRecord:()=>state.employees.find(row=>row.id===state.activeEmployeeId),
     employeeCombinedNameFromForm:()=> 'Alice', employeeFormHasUnsavedChanges:()=>false, employeeFormSnapshot:()=>({name:'Alice'}),
@@ -73,10 +78,20 @@ function switchViewer(f) {
 
 @unittest.skipUnless(shutil.which("node"), "Node.js is required")
 class PayrollAsyncContextTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        source = functions(
+            "app_main_before_printing.js",
+            "captureViewerRequestContext",
+            "readCashboxOptions",
+            "ensureRepairOrderPaymentCashboxes",
+        )
+        cls.harness = f"const cashboxSource = {json.dumps(source)};\n" + HARNESS
+
     def run_node(self, scenario: str) -> None:
         result = subprocess.run(
             ["node"],
-            input=HARNESS
+            input=self.harness
             + "\nconst scenarioWatchdog=setTimeout(()=>{console.error('payroll async scenario timed out');process.exitCode=1;},5000);\n"
             + "(async()=>{\n"
             + scenario
@@ -139,6 +154,23 @@ const f=fixture(), pending=f.context.openEmployeeSalaryDialog('salary_payout');
 f.requests[0].resolve({cashboxes:[]}); await pending;
 switchViewer(f); for(const timer of f.timers) timer();
 assert.equal(f.renders.length,0,'scheduled focus crossed a session change');
+""")
+
+    def test_salary_and_payment_share_cashbox_request_only_for_current_viewer(self) -> None:
+        self.run_node(r"""
+const f=fixture(), old=f.context.ensureEmployeeSalaryCashboxes();
+switchViewer(f);
+const salary=f.context.ensureEmployeeSalaryCashboxes();
+assert.deepEqual(f.requests.map(r=>r.session),['A','B']);
+f.requests[0].resolve({cashboxes:[{id:'private-A'}]}); await old;
+assert.equal(f.state.cashboxes,undefined);
+assert.deepEqual(f.renders,[]);
+const payment=f.context.ensureRepairOrderPaymentCashboxes();
+assert.equal(f.requests.length,2,'old cleanup discarded the current viewer request');
+f.requests[1].resolve({cashboxes:[{id:'B'}]}); await Promise.all([salary,payment]);
+assert.equal(f.state.cashboxes[0].id,'B');
+assert.equal(f.state.cashboxOptionsRequest,null);
+assert.deepEqual(f.renders.sort(),['cashboxes','payment-cashboxes']);
 """)
 
     def test_mobile_older_load_does_not_clear_the_newer_loading_indicator(self) -> None:

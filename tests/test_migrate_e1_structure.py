@@ -16,6 +16,7 @@ ensure_source_path()
 prepend_scripts_path()
 
 from migrate_e1_structure import prepare_migration  # noqa: E402
+from sync_manager_structure_instructions import A5_POINTER  # noqa: E402
 
 from minimal_kanban.services.errors import ServiceError  # noqa: E402
 from minimal_kanban.services.manager_structure import SCHEMA, ManagerStructureService  # noqa: E402
@@ -25,7 +26,7 @@ from minimal_kanban.services.manager_structure_routing import (  # noqa: E402
     _route_endpoints,
     route_conflicts,
 )
-from minimal_kanban.services.manager_tool_catalog import content_hash  # noqa: E402
+from minimal_kanban.services.manager_tool_catalog import content_hash, load_bundle  # noqa: E402
 
 if __package__:
     from tests.manager_tool_catalog_fixture import fixture_bundle
@@ -313,6 +314,48 @@ class E1MigrationTests(unittest.TestCase):
         edge.update(to="J1", route_mode="auto")
         with self.assertRaisesRegex(ValueError, "semantic_relation_collision:OWNER"):
             prepare_migration(graph, bundle)
+
+    def test_refresh_uses_pinned_module_and_project_text_only_for_unchanged_nodes(self):
+        bundle = load_bundle()
+        snapshot = snapshot_fixture()
+        snapshot["relations"] = []
+        snapshot["elements"] = snapshot["elements"][:4]
+        for node, ident in zip(snapshot["elements"], ("J1", "E1", "A5", "A2"), strict=True):
+            node.update(id=ident, instruction=f"Old stock {ident}")
+        previous = copy.deepcopy(snapshot)
+        snapshot["elements"][0]["instruction"] = "Owner-edited J1"
+        before = copy.deepcopy(snapshot)
+
+        graph, receipt = prepare_migration(snapshot, bundle, previous_template=previous)
+        self.assertEqual(snapshot, before)
+        self.assertEqual(receipt["instructions_refreshed"], ["A2", "A5", "E1"])
+        instructions = {node["id"]: node["instruction"] for node in graph["elements"]}
+        self.assertEqual(instructions["J1"], "Owner-edited J1")
+        self.assertEqual(
+            instructions["E1"],
+            next(row["instruction_text"] for row in bundle["modules"] if row["element_id"] == "E1"),
+        )
+        self.assertEqual(instructions["A2"], bundle["project_instructions"]["A2"])
+        a5 = bundle["project_instructions"]["A5"]
+        self.assertEqual(instructions["A5"], A5_POINTER if len(a5) > 30000 else a5)
+        rerun, second = prepare_migration({**snapshot, **graph}, bundle, previous_template=previous)
+        self.assertEqual(rerun, graph)
+        self.assertFalse(second["changed"])
+
+    def test_refresh_rejects_other_revision_or_rehashed_instructions(self):
+        snapshot = snapshot_fixture()
+        for field in ("source_revision", "module", "project"):
+            with self.subTest(field=field):
+                bundle = load_bundle()
+                if field == "source_revision":
+                    bundle[field] = "f" * 40
+                elif field == "module":
+                    bundle["modules"][0]["instruction_text"] += " altered"
+                else:
+                    bundle["project_instructions"]["A2"] += " altered"
+                bundle["content_hash"] = content_hash(bundle)
+                with self.assertRaisesRegex(ValueError, "target_template_bundle_mismatch"):
+                    prepare_migration(snapshot, bundle, previous_template=snapshot)
 
     def test_historical_catalog_keeps_existing_j1_and_handles_missing_j1(self):
         root = Path(__file__).resolve().parents[1]

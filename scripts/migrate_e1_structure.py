@@ -18,13 +18,20 @@ from time import monotonic
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from sync_manager_structure_instructions import A5_POINTER  # noqa: E402
 
 from minimal_kanban.services import manager_structure_routing as routing  # noqa: E402
 from minimal_kanban.services.manager_structure import (  # noqa: E402
     ManagerStructureService,
     _validate,
 )
-from minimal_kanban.services.manager_tool_catalog import validate_bundle  # noqa: E402
+from minimal_kanban.services.manager_tool_catalog import (  # noqa: E402
+    bundle_metadata,
+    installed_metadata,
+    validate_bundle,
+)
 
 
 def digest(value: dict) -> str:
@@ -257,6 +264,8 @@ def prepare_migration(
     previous_template: dict | None = None,
 ) -> tuple[dict, dict]:
     validate_bundle(bundle)
+    if previous_template is not None and bundle_metadata(bundle) != installed_metadata():
+        raise ValueError("target_template_bundle_mismatch")
     if (
         snapshot.get("truncated_items")
         or type(snapshot.get("version")) is not int
@@ -289,23 +298,21 @@ def prepare_migration(
     refreshed = []
     if previous_template is not None:
         previous = {n["id"]: n.get("instruction") for n in previous_template["elements"]}
-        installed = json.loads(
-            (ROOT / "templates/manager_structure.json").read_text(encoding="utf-8")
-        )
-        current = {n["id"]: n.get("instruction") for n in installed["elements"]}
-        if any(
-            current.get(row["element_id"]) != row["instruction_text"] for row in bundle["modules"]
-        ):
-            raise ValueError("target_template_bundle_mismatch")
+        # The portable layout template can lag the pinned Manager release.
+        current = {row["element_id"]: row["instruction_text"] for row in bundle["modules"]}
+        current.update(bundle.get("project_instructions", {}))
+        if len(current.get("A5", "")) > 30000:
+            current["A5"] = A5_POINTER
         for node in graph["elements"]:
             ident = node["id"]
             if (
                 ident in current
-                and ident in previous
+                and isinstance(previous.get(ident), str)
                 and node.get("instruction") == previous[ident] != current[ident]
             ):
                 node["instruction"] = current[ident]
                 refreshed.append(ident)
+        _validate(graph)
     receipt = {
         "source_version": snapshot["version"],
         "source_digest": digest(snapshot),
