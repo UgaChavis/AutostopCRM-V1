@@ -1793,7 +1793,9 @@ class McpServerBackendTests(_McpServerFixtureMixin, unittest.IsolatedAsyncioTest
                 self.assertFalse(consistency.isError)
                 self.assertTrue(consistency.structuredContent["ok"])
 
-                client_links = await session.call_tool("audit_client_links", {"limit": 5})
+                client_links = await session.call_tool(
+                    "audit_client_links", {"limit": 5, "offset": 1}
+                )
                 self.assertFalse(client_links.isError)
                 self.assertTrue(client_links.structuredContent["ok"])
 

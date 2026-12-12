@@ -59,7 +59,10 @@ class CardServiceInventoryMixin:
         with self._inventory_read_bundle() as bundle:
             item = self._find_inventory_item(bundle["inventory_items"], payload.get("item_id"))
             movements = self._inventory_movements_for_item(
-                bundle["inventory_movements"], item.id, limit=50
+                bundle["inventory_movements"],
+                item.id,
+                limit=50,
+                movement_id=payload.get("movement_id"),
             )
             return {
                 "item": item.to_dict(),
@@ -96,11 +99,26 @@ class CardServiceInventoryMixin:
             item_id = normalize_text(
                 payload.get("item_id", payload.get("id", "")), default="", limit=128
             )
-            existing_index = self._inventory_item_index(items, item_id) if item_id else -1
+            existing_index = self._inventory_required_item_index(items, item_id) if item_id else -1
             existing = items[existing_index] if existing_index >= 0 else None
             if existing is not None:
                 self._ensure_inventory_item_expected_updated_at(existing, payload)
+            elif payload.get("expected_updated_at"):
+                self._fail("validation_error", "Для версии позиции укажите ID товара.")
             item = self._build_inventory_item_from_payload(payload, existing=existing)
+            if (
+                existing is not None
+                and item.unit != existing.unit
+                and (
+                    self._inventory_decimal(existing.quantity) != 0
+                    or any(m.item_id == item_id for m in movements)
+                )
+            ):
+                self._fail(
+                    "validation_error",
+                    "Нельзя менять единицу позиции с остатком или движениями.",
+                    details={"field": "unit"},
+                )
             movement: InventoryMovement | None = None
             if existing is None:
                 items.append(item)
@@ -392,6 +410,12 @@ class CardServiceInventoryMixin:
             item_index = self._inventory_required_item_index(items, source_movement.item_id)
             item = items[item_index]
             self._ensure_inventory_item_expected_updated_at(item, payload)
+            if item.unit != source_movement.unit:
+                self._fail(
+                    "validation_error",
+                    "Сверьте единицу исходного движения и складской позиции.",
+                    details={"field": "unit"},
+                )
             quantity = self._inventory_decimal(source_movement.quantity)
             updated_item = InventoryItem(
                 id=item.id,
@@ -426,31 +450,37 @@ class CardServiceInventoryMixin:
                 card = deepcopy(card)
                 cards[card_index] = card
                 rows = [row.to_dict() for row in card.repair_order.materials]
-                row_index = self._inventory_row_index_by_movement(
-                    rows, source_movement.id, row_index
-                )
-                if 0 <= row_index < len(rows):
-                    rows[row_index] = {
-                        **rows[row_index],
-                        "inventory_item_id": "",
-                        "inventory_movement_id": "",
-                        "inventory_unit": "",
-                    }
-                    next_payload = card.repair_order.to_storage_dict()
-                    next_payload["materials"] = rows
-                    changed = self._update_repair_order(
-                        card,
-                        cards,
-                        next_payload,
-                        events,
-                        actor_name,
-                        source,
-                        cashboxes=bundle["cashboxes"],
-                        cash_transactions=bundle["cash_transactions"],
-                        settings=bundle["settings"],
-                        digest_correlation_id=digest_correlation_id,
-                        operation="inventory_return",
+                row_index = self._inventory_row_index_by_movement(rows, source_movement.id)
+                if row_index < 0 or not self._inventory_row_matches(
+                    card.repair_order, card.repair_order.materials[row_index], source_movement
+                ):
+                    self._fail(
+                        "inventory_material_movement_mismatch",
+                        "Списание не подтверждено единственной строкой заказ-наряда. Проверьте движение.",
+                        status_code=409,
+                        details={"card_id": card.id, "movement_id": source_movement.id},
                     )
+                rows[row_index] = {
+                    **rows[row_index],
+                    "inventory_item_id": "",
+                    "inventory_movement_id": "",
+                    "inventory_unit": "",
+                }
+                next_payload = card.repair_order.to_storage_dict()
+                next_payload["materials"] = rows
+                changed = self._update_repair_order(
+                    card,
+                    cards,
+                    next_payload,
+                    events,
+                    actor_name,
+                    source,
+                    cashboxes=bundle["cashboxes"],
+                    cash_transactions=bundle["cash_transactions"],
+                    settings=bundle["settings"],
+                    digest_correlation_id=digest_correlation_id,
+                    operation="inventory_return",
+                )
             movement = self._build_inventory_movement(
                 item=updated_item,
                 kind="return",
@@ -510,7 +540,7 @@ class CardServiceInventoryMixin:
                 "meta": {"row_index": row_index},
             }
 
-    def _ensure_correction_inventory_materials_unchanged(
+    def _ensure_inventory_materials_unchanged(
         self, previous_order: RepairOrder, order: RepairOrder, *, operation: str = ""
     ) -> None:
         next_by_id = {row.id: row for row in order.materials}
@@ -722,9 +752,18 @@ class CardServiceInventoryMixin:
         )
 
     def _inventory_movements_for_item(
-        self, movements: list[InventoryMovement], item_id: str, *, limit: int
+        self,
+        movements: list[InventoryMovement],
+        item_id: str,
+        *,
+        limit: int,
+        movement_id: str | None = None,
     ) -> list[InventoryMovement]:
-        filtered = [movement for movement in movements if movement.item_id == item_id]
+        filtered = [
+            movement
+            for movement in movements
+            if movement.item_id == item_id and (movement_id is None or movement.id == movement_id)
+        ]
         return filtered[-limit:]
 
     def _validated_inventory_quantity(self, value: Any) -> Decimal:
@@ -849,20 +888,21 @@ class CardServiceInventoryMixin:
             )
         return row_index
 
-    def _inventory_row_index_by_movement(
-        self, rows: list[dict[str, Any]], movement_id: str, fallback_index: int
-    ) -> int:
-        if 0 <= fallback_index < len(rows):
-            fallback_row = rows[fallback_index]
-            if (
-                isinstance(fallback_row, dict)
-                and normalize_text(fallback_row.get("inventory_movement_id")) == movement_id
-            ):
-                return fallback_index
-        for index, row in enumerate(rows):
-            if (
-                isinstance(row, dict)
-                and normalize_text(row.get("inventory_movement_id")) == movement_id
-            ):
-                return index
-        return -1
+    def _inventory_row_matches(
+        self, order: RepairOrder, row: RepairOrderRow, movement: InventoryMovement
+    ) -> bool:
+        return (
+            row.inventory_item_id == movement.item_id
+            and row.inventory_unit == movement.unit
+            and self._inventory_decimal(row.quantity) == self._inventory_decimal(movement.quantity)
+            and (not movement.repair_order_number or order.number == movement.repair_order_number)
+        )
+
+    def _inventory_row_index_by_movement(self, rows: list[dict[str, Any]], movement_id: str) -> int:
+        # Stored positions are hints only. Reordering is legal, duplicate links are ambiguous.
+        matches = [
+            index
+            for index, row in enumerate(rows)
+            if isinstance(row, dict) and row.get("inventory_movement_id") == movement_id
+        ]
+        return matches[0] if len(matches) == 1 else -1

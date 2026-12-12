@@ -193,13 +193,40 @@ class ClientDuplicatesMaintenanceTests(unittest.TestCase):
             }
         )["card"]
         self.service.link_card_to_client(
-            {"card_id": duplicate_card["id"], "client_id": first["id"]}
+            {
+                "expected_card_updated_at": self.service.get_card(
+                    {"card_id": duplicate_card["id"]}
+                )["card"]["updated_at"],
+                "expected_client_updated_at": self.service.get_client({"client_id": first["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": duplicate_card["id"],
+                "client_id": first["id"],
+            }
         )
         self.service.link_card_to_client(
-            {"card_id": canonical_card_one["id"], "client_id": second["id"]}
+            {
+                "expected_card_updated_at": self.service.get_card(
+                    {"card_id": canonical_card_one["id"]}
+                )["card"]["updated_at"],
+                "expected_client_updated_at": self.service.get_client({"client_id": second["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": canonical_card_one["id"],
+                "client_id": second["id"],
+            }
         )
         self.service.link_card_to_client(
-            {"card_id": canonical_card_two["id"], "client_id": second["id"]}
+            {
+                "expected_card_updated_at": self.service.get_card(
+                    {"card_id": canonical_card_two["id"]}
+                )["card"]["updated_at"],
+                "expected_client_updated_at": self.service.get_client({"client_id": second["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": canonical_card_two["id"],
+                "client_id": second["id"],
+            }
         )
 
         result = self.module.apply_client_duplicate_plan(self.state_file, backup=True)

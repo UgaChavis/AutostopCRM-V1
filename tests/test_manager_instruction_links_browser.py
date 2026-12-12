@@ -331,6 +331,56 @@ class ManagerInstructionLinksBrowserTests(unittest.TestCase):
         self.assertEqual(self.errors, [])
         self.assertEqual(self.console_issues, [])
 
+    def test_pinned_project_instruction_preserves_separate_graph_note(self):
+        bundle = self.automotive_fixture()
+        original = self.read()
+        response = self.context.request.post(
+            self.runtime.base_url + "/api/manager_structure/apply",
+            headers={"X-Operator-Session": self.admin},
+            data={
+                "operation": "upsert_element",
+                "element": {
+                    "id": "B1",
+                    "title": "Synthetic",
+                    "kind": "module",
+                    "x": 440,
+                    "y": 320,
+                    "width": 240,
+                    "height": 100,
+                    "instruction": "Local previous note",
+                },
+                "expected_version": original["version"],
+                "idempotency_key": "fixture-pinned-B1",
+            },
+        )
+        self.assertTrue(response.ok)
+        before = self.read()
+
+        def graph(route):
+            response = route.fetch()
+            graph = response.json()
+            graph["data"]["catalog_metadata"]["project_modules"] = ["B1"]
+            route.fulfill(json=graph)
+
+        self.page.route(self.runtime.base_url + "/api/manager_structure", graph)
+        self.page.route(
+            self.runtime.base_url + "/api/manager_structure/tool_catalog",
+            lambda route: route.fulfill(
+                json={
+                    "ok": True,
+                    "data": {**bundle, "project_instructions": {"B1": "New verified text"}},
+                }
+            ),
+        )
+        self.page.reload()
+        self.page.locator('.node[data-id="B1"]').click()
+        content = self.page.locator("#toolDialogInstruction")
+        content.get_by_text("New verified text", exact=True).first.wait_for()
+        self.assertNotIn("Local previous note", content.inner_text())
+        content.locator("details summary").click()
+        self.assertIn("Local previous note", content.inner_text())
+        self.assertEqual(before, self.read())
+
     def test_saved_module_links_keep_viewer_access_and_graph_unchanged(self):
         from sync_manager_structure_instructions import A5_POINTER
 
@@ -389,27 +439,32 @@ class ManagerInstructionLinksBrowserTests(unittest.TestCase):
         self.assertEqual(
             self.page.locator("#toolDialogMeta a").get_attribute("href"), base + "AGENTS.md"
         )
+        content = self.page.locator("#toolDialogInstruction")
+        if "A2" in bundle.get("project_instructions", {}):
+            content.locator("details summary").click()
+            self.assertIn("AutoStop Manager", content.inner_text())
+            content = content.locator("details")
         self.assertEqual(
-            self.page.locator("#toolDialogInstruction").get_by_role("link").get_attribute("href"),
+            content.get_by_role("link").get_attribute("href"),
             base + "docs/agent/modules/A1.md",
         )
         self.page.keyboard.press("Escape")
         self.page.locator('.node[data-id="A5"]').click()
         self.page.locator("#toolDialog").wait_for(state="visible")
-        self.page.locator("#toolDialogInstruction").get_by_role(
-            "link", name="A5", exact=True
-        ).wait_for()
+        content = self.page.locator("#toolDialogInstruction")
+        if "A5" in bundle.get("project_instructions", {}):
+            content.locator("details summary").click()
+            content = content.locator("details")
+        content.get_by_role("link", name="A5", exact=True).wait_for()
         self.assertEqual(
             self.page.locator("#toolDialogMeta a").get_attribute("href"),
             base + "docs/agent/modules/A5.md",
         )
-        links = self.page.locator("#toolDialogInstruction").get_by_role("link")
+        links = content.get_by_role("link")
         self.assertEqual(links.count(), 3)
         for name in ("A5", "A3", "D1"):
             self.assertEqual(
-                self.page.locator("#toolDialogInstruction")
-                .get_by_role("link", name=name, exact=True)
-                .get_attribute("href"),
+                content.get_by_role("link", name=name, exact=True).get_attribute("href"),
                 base + "docs/agent/modules/" + name + ".md",
             )
         self.assertFalse(self.page.locator("#toolStatusHelp").is_visible())

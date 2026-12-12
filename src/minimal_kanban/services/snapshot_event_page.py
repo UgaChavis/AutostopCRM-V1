@@ -161,3 +161,25 @@ def event_page_operation_result(event: AuditEvent) -> str:
     if "failed" in action or "error" in action:
         return "failed"
     return "success"
+
+
+def is_review_relevant_event(action: str) -> bool:
+    action = str(action or "").strip().lower()
+    if action in {
+        "card_created",
+        "card_moved",
+        "card_archived",
+        "card_restored",
+        "description_changed",
+        "title_changed",
+        "vehicle_changed",
+        "vehicle_profile_updated",
+        "signal_changed",
+        "signal_indicator_changed",
+        "timer_started",
+        "timer_restarted",
+        "timer_stopped",
+        "tags_changed",
+    }:
+        return True
+    return "repair_order_" in action

@@ -26,6 +26,9 @@ class PrintingAuditApiTests(unittest.TestCase):
         status, updated = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "tax_label": "Без НДС",

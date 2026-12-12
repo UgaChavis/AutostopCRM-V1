@@ -114,6 +114,21 @@ def validate_bundle(bundle: Any) -> dict[str, Any]:
             or len(set(references)) != len(references)
         ):
             raise ValueError("Unknown operation binding")
+    instructions = bundle.get("project_instructions", {})
+    if (
+        not isinstance(instructions, dict)
+        or len(instructions) > 100
+        or any(
+            not isinstance(key, str)
+            or not re.fullmatch(r"[A-Z][1-9][0-9]?", key)
+            or key in elements
+            or not isinstance(value, str)
+            or not value.strip()
+            or len(value) > 100000
+            for key, value in instructions.items()
+        )
+    ):
+        raise ValueError("Invalid project instructions")
     return bundle
 
 
@@ -146,5 +161,6 @@ def installed_metadata() -> dict[str, Any]:
 def bundle_metadata(bundle: dict[str, Any]) -> dict[str, Any]:
     return {
         "available": True,
+        "project_modules": sorted(bundle.get("project_instructions", {})),
         **{field: bundle[field] for field in ("schema_version", "source_revision", "content_hash")},
     }

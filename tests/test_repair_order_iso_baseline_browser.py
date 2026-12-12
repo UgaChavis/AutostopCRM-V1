@@ -19,6 +19,9 @@ class RepairOrderIsoBaselineBrowserTests(UiBrowserTestCase):
         )["card"]["id"]
         self.runtime.service.update_card(
             {
+                "expected_updated_at": self.runtime.service.get_card({"card_id": card})["card"][
+                    "updated_at"
+                ],
                 "card_id": card,
                 "repair_order": {
                     **{key: value for key, value in values.items() if key != "closed_at"},

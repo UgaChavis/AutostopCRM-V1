@@ -37,7 +37,13 @@ class PrintingMoneyApiCases:
         before_bytes = state_file.read_bytes()
         status, rejected = self.request(
             "/api/update_repair_order",
-            {"card_id": card_id, "repair_order": extreme_order},
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "repair_order": extreme_order,
+            },
         )
         self.assertEqual(status, 400, rejected)
         self.assertEqual(rejected["error"]["code"], "validation_error")
@@ -77,6 +83,9 @@ class PrintingMoneyApiCases:
         status, updated = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "tax_label": "",
@@ -108,6 +117,9 @@ class PrintingMoneyApiCases:
         self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "tax_label": "НДС 5%",
@@ -177,6 +189,9 @@ class PrintingMoneyApiCases:
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {"works": [{"name": "Synthetic", "quantity": "1", "price": "100"}]},
             },
@@ -452,6 +467,9 @@ class PrintingMoneyApiCases:
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "ACT-API-1",
@@ -495,6 +513,9 @@ class PrintingMoneyApiCases:
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "ACT-API-1",
@@ -767,6 +788,9 @@ class PrintingMoneyApiCases:
             update_status, _ = self.request(
                 "/api/update_repair_order",
                 {
+                    "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card_id,
                     "repair_order": {
                         "number": "ACT-SOURCE-1",

@@ -34,6 +34,7 @@ class ClientContactProfileTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "",
@@ -50,7 +51,15 @@ class ClientContactProfileTests(CardServiceCase):
         self.assertEqual(search["clients"][0]["id"], client["id"])
 
         linked = self.service.link_card_to_client(
-            {"card_id": card_id, "client_id": client["id"], "sync_fields": True}
+            {
+                "expected_card_updated_at": self.card_revision(card_id),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": card_id,
+                "client_id": client["id"],
+                "sync_fields": True,
+            }
         )
         self.assertEqual(linked["card"]["client_id"], client["id"])
         self.assertEqual(linked["card"]["repair_order"]["client"], "Иванов Иван Иванович")
@@ -190,7 +199,15 @@ class ClientContactProfileTests(CardServiceCase):
             }
         )["card"]
         linked = self.service.link_card_to_client(
-            {"card_id": empty_card["id"], "client_id": client["id"], "sync_fields": True}
+            {
+                "expected_card_updated_at": self.card_revision(empty_card["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": empty_card["id"],
+                "client_id": client["id"],
+                "sync_fields": True,
+            }
         )["card"]
         self.assertEqual(linked["vehicle_profile"]["customer_phone"], "+7 900 111-11-11")
         self.assertEqual(

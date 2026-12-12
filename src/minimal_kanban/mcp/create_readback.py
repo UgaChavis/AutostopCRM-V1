@@ -23,7 +23,14 @@ def card_requested_fields(arguments: dict[str, Any]) -> dict[str, Any]:
         requested["description"] = (
             str(value if value is not None else "").replace("\r\n", "\n").replace("\r", "\n")
         )
-    if "vehicle" in arguments:
+    for field in ("client_id", "client_vehicle_id"):
+        if arguments.get(field):
+            requested[field] = arguments[field]
+    if arguments.get("vehicle_id"):
+        requested["client_vehicle_id"] = arguments["vehicle_id"]
+    if "vehicle" in arguments and not (
+        "client_vehicle_id" in requested and not arguments["vehicle"]
+    ):
         vehicle = " ".join(str(arguments["vehicle"] or "").split())
         if not vehicle:
             profile = VehicleProfile.from_dict(arguments.get("vehicle_profile"))
@@ -87,5 +94,80 @@ async def verify_created_client_state(
             "complete_persisted_state": complete_state,
             "persisted_state_exact": persisted_exact,
             "readback_ok": bool(readback.get("ok")),
+        },
+    }
+
+
+async def verify_inventory_write(
+    operation: str,
+    arguments: dict[str, Any],
+    result: dict[str, Any],
+    invoke: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
+) -> dict[str, Any]:
+    data = result.get("data") or {}
+    item = data.get("item") or {}
+    movement = data.get("movement") or {}
+    item_id = item.get("id")
+    movement_id = movement.get("id")
+    read_args = {"item_id": item_id}
+    if movement_id:
+        read_args["movement_id"] = movement_id
+    response = await invoke("get_inventory_item", read_args) if item_id else {}
+    persisted = response.get("data") or {}
+    valid = bool(
+        result.get("ok")
+        and response.get("ok")
+        and item_id
+        and arguments.get("item_id", item_id) == item_id
+        and item.get("updated_at")
+        and _subset_matches(item, persisted.get("item"))
+    )
+    kind = {"return_inventory_movement": "return", "write_off_inventory_item": "write_off"}.get(
+        operation, "incoming"
+    )
+    if movement or operation != "save_inventory_item":
+        valid = bool(
+            valid
+            and movement_id
+            and movement.get("kind") == kind
+            and movement.get("item_id") == item_id
+            and _subset_matches([movement], persisted.get("movements"))
+        )
+    if valid and kind in {"write_off", "return"}:
+        card_id = arguments.get("card_id")
+        order = await invoke("get_repair_order", {"card_id": card_id}) if card_id else {}
+        saved = order.get("data") or {}
+        rows = (saved.get("repair_order") or {}).get("materials")
+        expected = (data.get("repair_order") or {}).get("materials")
+        valid = bool(
+            card_id
+            and order.get("ok")
+            and movement.get("card_id") == card_id
+            and (saved.get("card") or {}).get("id") == card_id
+            and isinstance(rows, list)
+            and _subset_matches(expected, rows)
+        )
+        if valid and kind == "write_off":
+            linked = [row for row in rows if row.get("inventory_movement_id") == movement_id]
+            valid = (
+                len(linked) == 1
+                and linked[0].get("inventory_item_id") == item_id
+                and linked[0].get("quantity") == movement.get("quantity")
+            )
+        elif valid:
+            origin = arguments.get("movement_id")
+            valid = bool(
+                origin
+                and movement.get("related_movement_id") == origin
+                and not any(row.get("inventory_movement_id") == origin for row in rows)
+            )
+    return {
+        "required": True,
+        "passed": valid,
+        "check": "inventory_item_movement_and_order",
+        "evidence": {
+            "item_id": item_id,
+            "movement_id": movement_id,
+            "card_id": arguments.get("card_id"),
         },
     }

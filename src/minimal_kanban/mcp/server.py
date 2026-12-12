@@ -537,17 +537,11 @@ def create_mcp_server(
             )
             + " "
             f"{_single_board_rule_text()} "
-            "Use relevant connected CRM and conversation context in whatever order helps the "
-            "customer goal; bootstrap, digest, search, and workflows are optional aids, not a protocol. "
-            "agent_bootstrap excludes Store by default: use include_store_context=true when Store context is needed; "
-            "a query or intent does not enable it automatically. "
-            "A VIN, part number, photo, part name, or short customer reply can indicate a quote request: "
-            "collect exposed facts first and ask only for a real blocker. Native guarded actions remain "
-            "mandatory for money, a published customer price, an order, deletion, a new external recipient, "
-            "deployment, or secrets. Use raw discovery only when a focused supported tool is insufficient. "
-            "If auth or runtime state is unclear, call get_runtime_status; it is CRM-only by default. "
-            "Set include_store_context=true there to add a bounded live Store check. "
-            "If the user asks about some other kanban product or board, do not use this connector."
+            "Choose the shortest sufficient route. Bootstrap, digest and search are optional. "
+            "agent_bootstrap and get_runtime_status are CRM-only unless include_store_context=true. "
+            "Use known facts before asking for missing details. Use raw discovery only for gaps. "
+            "Keep native guards for money, publishing prices, orders, deletion, new external recipients, "
+            "deployment and secrets. Verify writes by rereading the exact target."
         ),
         host=resolved_host,
         port=resolved_port,
@@ -1723,27 +1717,31 @@ def create_mcp_server(
     @server.tool(
         name="audit_client_links",
         description=_scoped_description(
-            "Find active cards without a linked client and return compact candidate client matches. Defaults to redacted private fields."
+            "Audit active and archived cards for client, payer, contact and vehicle discrepancies. Page with offset. Only unlinked active cards have candidates. Private fields are redacted by default."
         ),
         annotations=_read_tool_annotations("Client Links Audit"),
         structured_output=True,
     )
     def audit_client_links(
         limit: McpInt = 50,
+        offset: McpInt = 0,
         candidate_limit: McpInt = 3,
         redact_private: bool = True,
     ) -> JsonEnvelope:
+        page_offset = _normalize_limit(offset, default=0, minimum=0, maximum=1_000_000)
         effective_limit = _normalize_limit(limit, default=50, maximum=200)
         effective_candidate_limit = _normalize_limit(candidate_limit, default=3, maximum=10)
         return _relay_board_call(
             "audit_client_links",
             lambda: board_api.audit_client_links(
                 limit=effective_limit,
+                **({"offset": page_offset} if page_offset else {}),
                 candidate_limit=effective_candidate_limit,
                 redact_private=redact_private,
             ),
             params={
                 "limit": effective_limit,
+                "offset": page_offset,
                 "candidate_limit": effective_candidate_limit,
                 "redact_private": redact_private,
             },
@@ -1822,7 +1820,10 @@ def create_mcp_server(
         structured_output=True,
     )
     def get_cashbox(
-        cashbox_id: str, transaction_limit: McpInt = 300, transaction_offset: McpInt = 0
+        cashbox_id: str,
+        transaction_limit: McpInt = 300,
+        transaction_offset: McpInt = 0,
+        transaction_id: str | None = None,
     ) -> JsonEnvelope:
         effective_transaction_limit = _normalize_limit(transaction_limit, default=300, maximum=5000)
         effective_transaction_offset = _normalize_limit(
@@ -1834,6 +1835,7 @@ def create_mcp_server(
                 cashbox_id,
                 transaction_limit=effective_transaction_limit,
                 transaction_offset=effective_transaction_offset,
+                **({"transaction_id": transaction_id} if transaction_id is not None else {}),
             ),
             error_code="cashbox_unreachable",
             params={
@@ -1952,10 +1954,12 @@ def create_mcp_server(
         annotations=_read_tool_annotations("Get Inventory Item"),
         structured_output=True,
     )
-    def get_inventory_item(item_id: str) -> JsonEnvelope:
+    def get_inventory_item(item_id: str, movement_id: str | None = None) -> JsonEnvelope:
         return _relay_board_call(
             "get_inventory_item",
-            lambda: board_api.get_inventory_item(item_id),
+            lambda: board_api.get_inventory_item(
+                item_id, **({"movement_id": movement_id} if movement_id is not None else {})
+            ),
             error_code="inventory_unreachable",
         )
 
@@ -1993,21 +1997,25 @@ def create_mcp_server(
     def save_inventory_item(
         name: str,
         item_id: str | None = None,
-        catalog_number: str = "",
-        unit: Literal["шт", "л"] = "шт",
-        quantity: str = "0",
-        cost_price: str = "0",
-        sale_price: str = "0",
+        catalog_number: str | None = None,
+        unit: Literal["шт", "л"] | None = None,
+        quantity: str | None = None,
+        cost_price: str | None = None,
+        sale_price: str | None = None,
         expected_updated_at: str | None = None,
         actor_name: str | None = None,
     ) -> JsonEnvelope:
         payload: dict[str, object] = {
-            "name": name,
-            "catalog_number": catalog_number,
-            "unit": unit,
-            "quantity": quantity,
-            "cost_price": cost_price,
-            "sale_price": sale_price,
+            key: value
+            for key, value in {
+                "name": name,
+                "catalog_number": catalog_number,
+                "unit": unit,
+                "quantity": quantity,
+                "cost_price": cost_price,
+                "sale_price": sale_price,
+            }.items()
+            if value is not None
         }
         if item_id:
             payload["item_id"] = item_id
@@ -2890,6 +2898,10 @@ def create_mcp_server(
         tags: list[TagPayload | str] | None = None,
         vehicle_profile: dict[str, Any] | None = None,
         actor_name: str | None = None,
+        client_id: str | None = None,
+        client_vehicle_id: str | None = None,
+        expected_client_updated_at: str | None = None,
+        idempotency_key: str | None = None,
     ) -> JsonEnvelope:
         return _relay_board_call(
             "create_card",
@@ -2902,6 +2914,10 @@ def create_mcp_server(
                 deadline=_resolved_create_card_deadline(deadline),
                 vehicle_profile=_compact_mapping_payload(vehicle_profile),
                 actor_name=actor_name,
+                client_id=client_id,
+                client_vehicle_id=client_vehicle_id,
+                expected_client_updated_at=expected_client_updated_at,
+                idempotency_key=idempotency_key,
             ),
         )
 
@@ -3385,10 +3401,14 @@ def create_mcp_server(
         annotations=_write_tool_annotations("Archive Card", destructive=True),
         structured_output=True,
     )
-    def archive_card(card_id: str, actor_name: str | None = None) -> JsonEnvelope:
+    def archive_card(
+        card_id: str, expected_updated_at: str, actor_name: str | None = None
+    ) -> JsonEnvelope:
         return _relay_board_call(
             "archive_card",
-            lambda: board_api.archive_card(card_id=card_id, actor_name=actor_name),
+            lambda: board_api.archive_card(
+                card_id=card_id, expected_updated_at=expected_updated_at, actor_name=actor_name
+            ),
         )
 
     @server.tool(

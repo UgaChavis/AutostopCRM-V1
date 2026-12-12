@@ -71,9 +71,10 @@ class CashReferenceIntegrityTests(CardServiceCase):
             "actor_name": "BOB",
         }
 
-    def _payload(self, card_id, rows, *, field="payments", **fields):
+    def _payload(self, service, card_id, rows, *, field="payments", **fields):
         return {
             "card_id": card_id,
+            "expected_updated_at": service.get_card({"card_id": card_id})["card"]["updated_at"],
             "actor_name": "BOB",
             "source": "ui",
             "repair_order": {field: rows, "prepayment": "", **fields},
@@ -139,7 +140,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
 
     def _owned(self, service, card_id, box):
         result = service.update_repair_order(
-            self._payload(card_id, [{**self._row(box, ""), "id": "original"}])
+            self._payload(service, card_id, [{**self._row(box, ""), "id": "original"}])
         )
         return deepcopy(result["repair_order"]["payments"][0])
 
@@ -216,12 +217,21 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     old = self._owned(service, owner, cash)
                     if location == "archived_owner":
                         service.set_repair_order_status({"card_id": owner, "status": "closed"})
-                        service.archive_card({"card_id": owner})
+                        service.archive_card(
+                            {
+                                "expected_updated_at": service.get_card({"card_id": owner})["card"][
+                                    "updated_at"
+                                ],
+                                "card_id": owner,
+                            }
+                        )
                     reference = old["cash_transaction_id"]
                     rows = ([old] if location == "same_order" else []) + [
                         self._row(cash, reference)
                     ]
-                self._reject(case, method, self._payload(card_id, rows, field=field), reference)
+                self._reject(
+                    case, method, self._payload(service, card_id, rows, field=field), reference
+                )
 
     def test_financial_mismatch_cannot_be_adopted_as_a_new_customer_payment(self):
         for fast, method, mismatch, field in product(
@@ -239,7 +249,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 self._reject(
                     case,
                     method,
-                    self._payload(card_id, [self._row(cash, reference)], field=field),
+                    self._payload(service, card_id, [self._row(cash, reference)], field=field),
                     reference,
                     code=INVALID,
                 )
@@ -257,7 +267,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 self._reject(
                     case,
                     method,
-                    self._payload(card_id, [self._row(cash, reference)]),
+                    self._payload(service, card_id, [self._row(cash, reference)]),
                     reference,
                     code="validation_error",
                     status=400,
@@ -276,7 +286,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 self._reject(
                     case,
                     method,
-                    self._payload(card_id, [self._row(cash, reference)]),
+                    self._payload(service, card_id, [self._row(cash, reference)]),
                     reference,
                     code=INVALID,
                 )
@@ -301,7 +311,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 self._reject(
                     case,
                     method,
-                    self._payload(card_id, [self._row(cash, reference)]),
+                    self._payload(service, card_id, [self._row(cash, reference)]),
                     reference,
                     code="validation_error",
                     status=400,
@@ -318,7 +328,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 root, service, store, card_id, cash, bank = case
                 reference = self._reference(service, store, cash, bank, provenance)
                 before = deepcopy(store.read_bundle())
-                payload = self._payload(card_id, [self._row(cash, reference)])
+                payload = self._payload(service, card_id, [self._row(cash, reference)])
                 caller = deepcopy(payload)
                 result = getattr(service, method)(payload)
                 order = result.get("repair_order") or result["card"]["repair_order"]
@@ -354,7 +364,11 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     self.assertEqual(state_bytes, (root / "state.json").read_bytes())
                     self.assertEqual(feed_dump, self._feed_dump(root))
                     files = self._files(root)
-                    self.assertFalse(getattr(reloaded, method)(payload)["meta"]["changed"])
+                    with self.assertRaises(ServiceError) as stale:
+                        getattr(reloaded, method)(payload)
+                    self.assertEqual(stale.exception.code, "card_update_conflict")
+                    replay = payload | {"expected_updated_at": result["card"]["updated_at"]}
+                    self.assertFalse(getattr(reloaded, method)(replay)["meta"]["changed"])
                     self.assertEqual(files, self._files(root))
 
     def test_shared_old_cash_row_cannot_be_removed_or_recreated(self):
@@ -381,7 +395,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     rows = rows[1:]
                 else:
                     rows[0]["amount"] = "150"
-                self._reject(case, method, self._payload(card_id, rows), reference)
+                self._reject(case, method, self._payload(service, card_id, rows), reference)
 
     def test_old_invalid_cash_reference_cannot_be_deleted_or_recreated(self):
         invalid = (
@@ -416,7 +430,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 ]
                 store.write_bundle(**bundle)
                 row = {**old, "cash_transaction_id": reference, "amount": "150"}
-                payload = self._payload(card_id, [] if action == "remove" else [row])
+                payload = self._payload(service, card_id, [] if action == "remove" else [row])
                 cancelled = provenance in {"cancelled", "cancellation", "reset_cancelled"}
                 self._reject(
                     case,
@@ -438,12 +452,12 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 _, service, store, card_id, cash, bank = case
                 reference = self._reference(service, store, cash, bank, provenance)
                 initial = getattr(service, method)(
-                    self._payload(card_id, [self._row(cash, reference)])
+                    self._payload(service, card_id, [self._row(cash, reference)])
                 )
                 order = initial.get("repair_order") or initial["card"]["repair_order"]
                 row = {**order["payments"][0], "amount": "150"}
                 result = getattr(service, method)(
-                    self._payload(card_id, [] if action == "remove" else [row])
+                    self._payload(service, card_id, [] if action == "remove" else [row])
                 )
                 updated = result.get("repair_order") or result["card"]["repair_order"]
                 after = store.read_bundle()
@@ -491,7 +505,9 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     if i["severity"] == "error"
                 ]
                 self.assertTrue(errors)
-                payload = self._payload(card_id, rows, comment="Только текстовое изменение")
+                payload = self._payload(
+                    service, card_id, rows, comment="Только текстовое изменение"
+                )
                 result = getattr(service, method)(payload)
                 self.assertTrue(result["meta"]["changed"])
                 after = store.read_bundle()
@@ -518,6 +534,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     case,
                     method,
                     self._payload(
+                        service,
                         card_id,
                         [
                             self._row(cash, reference, id_="first"),
@@ -527,12 +544,15 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     reference,
                 )
                 result = getattr(service, method)(
-                    self._payload(card_id, [self._row(cash, reference)])
+                    self._payload(service, card_id, [self._row(cash, reference)])
                 )
                 self.assertTrue(result["meta"]["changed"])
                 peer = service.create_card({"title": "Следующая попытка владения"})["card"]["id"]
                 self._reject(
-                    case, method, self._payload(peer, [self._row(cash, reference)]), reference
+                    case,
+                    method,
+                    self._payload(service, peer, [self._row(cash, reference)]),
+                    reference,
                 )
 
     def test_late_save_failure_does_not_mutate_the_adopted_manual_row(self):
@@ -540,7 +560,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
             with self.subTest(fast=fast, method=method), self._case(fast) as case:
                 root, service, store, card_id, cash, bank = case
                 reference = self._reference(service, store, cash, bank, "manual")
-                payload = self._payload(card_id, [self._row(cash, reference)])
+                payload = self._payload(service, card_id, [self._row(cash, reference)])
                 caller = deepcopy(payload)
                 retained = store.read_bundle()
                 before = deepcopy(retained)
@@ -567,14 +587,14 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 peer_id = service.create_card({"title": "Параллельный владелец"})["card"]["id"]
                 with closing(JsonStore(root / "state.json", self.logger)) as peer_store:
                     peer_service = CardService(peer_store, self.logger)
-                    payload = self._payload(card_id, [self._row(cash, reference)])
+                    payload = self._payload(service, card_id, [self._row(cash, reference)])
                     caller = deepcopy(payload)
                     original_save = service._save_bundle
                     peer_files = {}
 
                     def commit_peer_then_save(*args, **kwargs):
                         peer_service.update_repair_order(
-                            self._payload(peer_id, [self._row(cash, reference)])
+                            self._payload(service, peer_id, [self._row(cash, reference)])
                         )
                         peer_files.update(self._files(root))
                         return original_save(*args, **kwargs)
@@ -626,7 +646,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     retained = store.read_bundle()
                     before = deepcopy(retained)
                     files = self._files(root)
-                    payload = self._payload(card_id, [self._row(cash, reference)])
+                    payload = self._payload(service, card_id, [self._row(cash, reference)])
                     connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
                     try:
                         connection.request(
@@ -664,7 +684,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 reference = self._reference(service, store, cash, bank, "manual")
                 peer_id = service.create_card({"title": "Конкурирующий владелец"})["card"]["id"]
                 payloads = [
-                    self._payload(owner, [self._row(cash, reference)])
+                    self._payload(service, owner, [self._row(cash, reference)])
                     for owner in (card_id, peer_id)
                 ]
                 originals = deepcopy(payloads)
@@ -762,7 +782,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 self._reject(
                     case,
                     method,
-                    self._payload(card_id, [self._row(cash, reference)]),
+                    self._payload(service, card_id, [self._row(cash, reference)]),
                     reference,
                     code=INVALID,
                 )
@@ -798,6 +818,7 @@ class CashReferenceIntegrityTests(CardServiceCase):
                 store.write_bundle(**bundle)
                 before = deepcopy(store.read_bundle())
                 payload = self._payload(
+                    service,
                     card_id,
                     [{**original, "cash_transaction_id": reference}],
                     comment="Только текст, историческая кассовая связь остаётся прежней",
@@ -813,7 +834,11 @@ class CashReferenceIntegrityTests(CardServiceCase):
                     reference, after["cards"][0].repair_order.payments[0].cash_transaction_id
                 )
                 files = self._files(root)
-                self.assertFalse(getattr(service, method)(payload)["meta"]["changed"])
+                with self.assertRaises(ServiceError) as stale:
+                    getattr(service, method)(payload)
+                self.assertEqual(stale.exception.code, "card_update_conflict")
+                replay = payload | {"expected_updated_at": after["cards"][0].updated_at}
+                self.assertFalse(getattr(service, method)(replay)["meta"]["changed"])
                 self.assertEqual(files, self._files(root))
 
 

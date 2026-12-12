@@ -8,8 +8,18 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..models import MONEY_MINOR_ABS_MAX
+from ..services.cash_amounts import cash_payment_minor
+from ..services.errors import ServiceError
 from .agent_gateway_support import _board_mode, _envelope
-from .gateway_contract import FINANCE_VIRTUAL_OPERATIONS, FINANCE_WORKFLOW_OPERATIONS
+from .gateway_contract import (
+    DOCUMENT_VIRTUAL_OPERATIONS,
+    DOCUMENT_WORKFLOW_OPERATIONS,
+    FINANCE_VIRTUAL_OPERATIONS,
+    FINANCE_WORKFLOW_OPERATIONS,
+    INVENTORY_WORKFLOW_OPERATIONS,
+    NATIVE_READ_OPERATIONS,
+)
 from .gateway_media import tool_result
 from .raw_gateway import (
     request_fingerprint,
@@ -78,6 +88,23 @@ def _payment_overpayment_flag_errors(payload: Mapping[str, Any]) -> list[str]:
     return []
 
 
+def _exact_payment_amount(payload: Mapping[str, Any]) -> bool:
+    if ("amount" in payload) == ("amount_minor" in payload):
+        return False
+    try:
+        if "amount" in payload:
+            return cash_payment_minor(str(payload["amount"])) > 0
+        minor = Decimal(str(payload["amount_minor"]))
+        return (
+            minor.is_finite()
+            and minor > 0
+            and minor == minor.to_integral_value()
+            and minor <= MONEY_MINOR_ABS_MAX
+        )
+    except (ServiceError, InvalidOperation):
+        return False
+
+
 def _logical_payment_errors(payload: Mapping[str, Any]) -> list[str]:
     errors = [f"arguments.{key}:extra_forbidden" for key in payload.keys() - LOGICAL_PAYMENT_FIELDS]
     errors.extend(
@@ -100,6 +127,8 @@ def _logical_payment_errors(payload: Mapping[str, Any]) -> list[str]:
     }:
         errors.append("arguments.payment_method:literal_error")
     errors.extend(_payment_overpayment_flag_errors(payload))
+    if not _exact_payment_amount(payload):
+        errors.append("arguments.amount:exact_minor_units_required")
     amount = payload.get("amount", payload.get("amount_minor"))
     try:
         valid_amount = (
@@ -157,6 +186,8 @@ def finance_request_error(
         return None
     if operation == "record_repair_order_payment":
         flag_errors = _payment_overpayment_flag_errors(payload)
+        if not _exact_payment_amount(payload):
+            flag_errors.append("arguments.amount:exact_minor_units_required")
         if flag_errors:
             return "finance_payload_schema_validation_failed", flag_errors
     proof = str(dry_run_proof or "").strip()
@@ -332,6 +363,22 @@ def workflow_request_error(
             "operation_not_allowed_for_workflow",
             status="failed",
             summary={"workflow_id": workflow_id, "operation": operation},
+        )
+    if (
+        (operation in INVENTORY_WORKFLOW_OPERATIONS or operation in DOCUMENT_WORKFLOW_OPERATIONS)
+        and operation not in DOCUMENT_VIRTUAL_OPERATIONS
+        and operation not in NATIVE_READ_OPERATIONS
+        and (mode == "dry_run" or any(key in payload for key in ("mode", "apply_mode", "dry_run")))
+    ):
+        # These handlers always mutate. Never record a preview or forward mode flags
+        # that an underlying schema may silently discard.
+        return workflow_error_result(
+            workflow_id,
+            "preview_not_supported",
+            summary={"workflow_id": workflow_id, "operation": operation},
+            next_actions=[
+                "Read the exact target. Only request top-level apply for an authorized write."
+            ],
         )
     return board_workflow_mode_error(workflow_id, operation, payload, mode)
 

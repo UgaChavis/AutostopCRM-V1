@@ -509,8 +509,9 @@ def validate_store_quote_conductor_request(
     if operation == "draft":
         if (
             not isinstance(entries, list)
-            or not 1 <= len(entries) <= 50
+            or len(entries) > 50
             or not all(isinstance(item, Mapping) for item in entries)
+            or (entries and not any(item.get("type") == "position" for item in entries))
         ):
             return {"passed": False, "warning": "store_quote_conductor_entries_invalid"}
     elif entries is not None:
@@ -523,11 +524,23 @@ def validate_store_quote_conductor_request(
         or not all(isinstance(item, Mapping) for item in coverage)
     ):
         return {"passed": False, "warning": "store_quote_conductor_coverage_invalid"}
+    if (
+        operation == "draft"
+        and entries == []
+        and not all(
+            item.get("state") == "DECLINED"
+            and item.get("requestItemId")
+            and isinstance(item.get("clientReason"), str)
+            and item["clientReason"].strip()
+            for item in coverage
+        )
+    ):
+        return {"passed": False, "warning": "store_quote_conductor_entries_invalid"}
     if operation != "draft" and coverage is not None:
         return {"passed": False, "warning": "store_quote_conductor_coverage_not_allowed"}
     customer_response = payload.get("customer_response")
     if operation == "publish" and (
-        not isinstance(customer_response, str) or not 1 <= len(customer_response.strip()) <= 2_000
+        not isinstance(customer_response, str) or not 1 <= len(customer_response.strip()) <= 500
     ):
         return {"passed": False, "warning": "store_quote_conductor_customer_response_invalid"}
     if operation != "publish" and customer_response not in (None, ""):
@@ -647,6 +660,7 @@ def store_quote_conductor_safe_projection(result: Mapping[str, Any]) -> dict[str
 
     safe: dict[str, Any] = {}
     safe_hash_fields = {
+        "revision_sha256",
         "consent_context_hash",
         "entries_hash",
         "evidence_hash",

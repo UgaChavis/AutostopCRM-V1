@@ -569,8 +569,11 @@ class BoardApiClient:
             payload["limit"] = limit
         return self._request("/api/search_inventory_items", payload, method="POST")
 
-    def get_inventory_item(self, item_id: str) -> dict:
-        return self._request("/api/get_inventory_item", {"item_id": item_id}, method="POST")
+    def get_inventory_item(self, item_id: str, *, movement_id: str | None = None) -> dict:
+        payload = {"item_id": item_id}
+        if movement_id is not None:
+            payload["movement_id"] = movement_id
+        return self._request("/api/get_inventory_item", payload, method="POST")
 
     def list_inventory_movements(
         self,
@@ -912,10 +915,13 @@ class BoardApiClient:
         self,
         cashbox_id: str,
         *,
+        transaction_id: str | None = None,
         transaction_limit: int | None = None,
         transaction_offset: int | None = None,
     ) -> dict:
         payload: dict[str, object] = {"cashbox_id": cashbox_id}
+        if transaction_id is not None:
+            payload["transaction_id"] = transaction_id
         if transaction_limit is not None:
             payload["transaction_limit"] = _normalize_int(
                 transaction_limit, default=300, minimum=1, maximum=5000
@@ -1184,10 +1190,13 @@ class BoardApiClient:
         self,
         *,
         limit: int | None = None,
+        offset: int = 0,
         candidate_limit: int | None = None,
         redact_private: bool | None = None,
     ) -> dict:
         payload: dict[str, object] = {}
+        if offset:
+            payload["offset"] = offset
         if limit is not None:
             payload["limit"] = limit
         if candidate_limit is not None:
@@ -1235,12 +1244,23 @@ class BoardApiClient:
         deadline: dict | None = None,
         vehicle_profile: dict[str, object] | None = None,
         actor_name: str | None = None,
+        client_id: str | None = None,
+        client_vehicle_id: str | None = None,
+        expected_client_updated_at: str | None = None,
+        idempotency_key: str | None = None,
     ) -> dict:
         payload: dict[str, object] = {
             "vehicle": vehicle,
             "title": title,
             "description": description,
         }
+        if client_id is not None:
+            payload["client_id"] = client_id
+            payload["expected_client_updated_at"] = expected_client_updated_at
+        if client_vehicle_id is not None:
+            payload["client_vehicle_id"] = client_vehicle_id
+        if idempotency_key is not None:
+            payload["idempotency_key"] = idempotency_key
         if deadline is not None:
             payload["deadline"] = self._normalize_card_deadline(deadline)
         if column:
@@ -1684,9 +1704,13 @@ class BoardApiClient:
             "/api/rollback_manager_run", payload, actor_name=actor_name
         )
 
-    def archive_card(self, *, card_id: str, actor_name: str | None = None) -> dict:
+    def archive_card(
+        self, *, card_id: str, expected_updated_at: str, actor_name: str | None = None
+    ) -> dict:
         return self._request_with_identity(
-            "/api/archive_card", {"card_id": card_id}, actor_name=actor_name
+            "/api/archive_card",
+            {"card_id": card_id, "expected_updated_at": expected_updated_at},
+            actor_name=actor_name,
         )
 
     def restore_card(

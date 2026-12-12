@@ -267,6 +267,9 @@ def _build_temp_runtime(
     )["card"]
     service.update_card(
         {
+            "expected_updated_at": service.get_card({"card_id": payroll_card["id"]})["card"][
+                "updated_at"
+            ],
             "card_id": payroll_card["id"],
             "repair_order": {
                 "number": "901",
@@ -311,6 +314,9 @@ def _build_temp_runtime(
     )["card"]
     service.update_card(
         {
+            "expected_updated_at": service.get_card({"card_id": salary_override_card["id"]})[
+                "card"
+            ]["updated_at"],
             "card_id": salary_override_card["id"],
             "repair_order": {
                 "number": "903",
@@ -351,10 +357,23 @@ def _build_temp_runtime(
         }
     )["card"]
     service.link_card_to_client(
-        {"card_id": client_card["id"], "client_id": client["id"], "actor_name": "SMOKE"}
+        {
+            "expected_card_updated_at": service.get_card({"card_id": client_card["id"]})["card"][
+                "updated_at"
+            ],
+            "expected_client_updated_at": service.get_client({"client_id": client["id"]})["client"][
+                "updated_at"
+            ],
+            "card_id": client_card["id"],
+            "client_id": client["id"],
+            "actor_name": "SMOKE",
+        }
     )
     service.update_card(
         {
+            "expected_updated_at": service.get_card({"card_id": client_card["id"]})["card"][
+                "updated_at"
+            ],
             "card_id": client_card["id"],
             "repair_order": {
                 "number": "902",
@@ -377,6 +396,9 @@ def _build_temp_runtime(
         )["card"]
         service.update_card(
             {
+                "expected_updated_at": service.get_card({"card_id": list_card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": list_card["id"],
                 "repair_order": {
                     "number": str(920 + index),
@@ -402,7 +424,15 @@ def _build_temp_runtime(
             "actor_name": "SMOKE",
         }
     )["card"]
-    service.archive_card({"card_id": archived_card["id"], "actor_name": "SMOKE"})
+    service.archive_card(
+        {
+            "expected_updated_at": service.get_card({"card_id": archived_card["id"]})["card"][
+                "updated_at"
+            ],
+            "card_id": archived_card["id"],
+            "actor_name": "SMOKE",
+        }
+    )
     shared_files_service = SharedFilesService(
         storage_dir=base_dir / "shared-files",
         index_file=base_dir / "shared_files_index.json",

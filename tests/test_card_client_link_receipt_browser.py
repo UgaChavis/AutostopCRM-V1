@@ -15,7 +15,17 @@ class CardClientLinkReceiptBrowserTests(UiBrowserTestCase):
         )["vehicle"]
         card_id = self.create_card("SYNTHETIC RECEIPT CARD")
         service.link_card_to_client(
-            {"card_id": card_id, "client_id": client["id"], "client_vehicle_id": first["id"]}
+            {
+                "expected_card_updated_at": service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "expected_client_updated_at": service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": card_id,
+                "client_id": client["id"],
+                "client_vehicle_id": first["id"],
+            }
         )
         profile = service.get_client({"client_id": client["id"], "order_limit": 5})
         self.load_board()
@@ -219,8 +229,8 @@ class CardClientLinkReceiptBrowserTests(UiBrowserTestCase):
                 }""",
                 {"clientId": client["id"], "vehicleId": second["id"]},
             )
-        self.assertEqual(response.value.status, 404)
-        self.assertEqual(response.value.json()["error"]["code"], "not_found")
+        self.assertEqual(response.value.status, 409)
+        self.assertEqual(response.value.json()["error"]["code"], "client_update_conflict")
         self.assertEqual(self.page.evaluate("state.pendingCardClientVehicleId"), second["id"])
         self.page.evaluate("""() => {
           const field = document.querySelector('[data-vehicle-field-input="vin"]');
@@ -456,37 +466,36 @@ class CardClientLinkReceiptBrowserTests(UiBrowserTestCase):
         self.page.locator("[data-create-in]").first.click()
         self.page.locator("#cardTitle").fill("SYNTHETIC PENDING LINK")
         self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name:'SYNTHETIC CLIENT'})",
-            self.runtime.client_id,
+            "client => applyClientSuggestionToVehicleProfile(client)",
+            self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"],
         )
-        self.page.route(
-            "**/api/link_card_to_client",
-            lambda route: route.fulfill(status=200, json={"ok": True, "data": {}}),
-        )
-        with self.page.expect_response("**/api/link_card_to_client"):
+        requests = []
+
+        def empty_success(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                route.fulfill(status=200, json={"ok": True, "data": {}})
+            else:
+                route.continue_()
+
+        self.page.route("**/api/create_card", empty_success)
+        self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_open()
+        with self.page.expect_response("**/api/create_card") as checked:
             self.page.locator("#saveCardButton").click()
         self.finish_save()
         self.assert_card_open()
-        self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC PENDING LINK")
-        self.assertTrue(self.page.evaluate("Boolean(state.cardPersistCheckpoint.linkBody)"))
-        self.assertEqual(self.page.evaluate("state.cardPersistCheckpoint.uncertain"), "link")
-        card_id = self.page.evaluate("state.cardPersistCheckpoint.cardId")
-        self.assertTrue(card_id)
-        self.assertEqual(
-            self.page.evaluate(
-                "id => sessionStorage.getItem('autostop:card-link:' + JSON.stringify(id))",
-                card_id,
-            ),
-            "1",
-        )
-        self.page.locator("#saveCardButton").click()
-        self.finish_save()
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assertEqual(checked.value.json()["error"]["code"], "card_create_receipt_missing")
+        self.assertEqual(requests[1], requests[0] | {"receipt_only": True})
+        self.assertEqual(self.writes.count("link_card_to_client"), 0)
         self.assertEqual(self.writes.count("update_card"), 0)
-        self.assertEqual(self.writes.count("link_card_to_client"), 1)
         self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC PENDING LINK")
-        self.assertEqual(self.page.evaluate("state.cardPersistCheckpoint.uncertain"), "link")
-        self.assertFalse(self.stored_card(card_id)["client_id"])
+        self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertNotIn(
+            "SYNTHETIC PENDING LINK",
+            [c["title"] for c in self.runtime.service.get_cards()["cards"]],
+        )
 
     def test_existing_card_with_unconfirmed_client_keeps_draft_without_writes(self):
         card_id = self.create_card("SYNTHETIC SAVED CARD")
@@ -494,8 +503,8 @@ class CardClientLinkReceiptBrowserTests(UiBrowserTestCase):
         self.open_card(card_id)
         self.page.locator("#cardTitle").fill("SYNTHETIC PENDING LINK")
         self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name:'SYNTHETIC CLIENT'})",
-            self.runtime.client_id,
+            "client => applyClientSuggestionToVehicleProfile(client)",
+            self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"],
         )
         self.page.locator("#saveCardButton").click()
         self.finish_save()

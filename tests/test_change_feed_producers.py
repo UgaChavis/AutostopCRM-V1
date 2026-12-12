@@ -96,6 +96,9 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
             created_result = route(
                 {
                     "card_id": card_id,
+                    "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "rows": [{"name": private_name, "quantity": "1", "price": "1000"}],
                 }
             )
@@ -113,6 +116,9 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
             route(
                 {
                     "card_id": card_id,
+                    "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "rows": [
                         {
                             "id": row_id,
@@ -129,7 +135,15 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
             self.assertTrue(updated["entity_id"].endswith(f":{row_id}"))
 
             before = self.high_water()
-            route({"card_id": card_id, "rows": []})
+            route(
+                {
+                    "card_id": card_id,
+                    "rows": [],
+                    "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
+                }
+            )
             self.assert_single_entity_change(
                 self.events_after(before),
                 entity_type=entity_type,
@@ -146,7 +160,13 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         }
         before = self.high_water()
         self.service.update_repair_order(
-            {"card_id": card_id, "repair_order": {"payments": [payment]}}
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "repair_order": {"payments": [payment]},
+            }
         )
         created_payment = self.assert_single_entity_change(
             self.events_after(before),
@@ -158,6 +178,9 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         before = self.high_water()
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {"payments": [{**payment, "amount": "2600"}]},
             }
@@ -169,7 +192,15 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         )
 
         before = self.high_water()
-        self.service.update_repair_order({"card_id": card_id, "repair_order": {"payments": []}})
+        self.service.update_repair_order(
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "repair_order": {"payments": []},
+            }
+        )
         self.assert_single_entity_change(
             self.events_after(before),
             entity_type="repair_order_payment",
@@ -315,7 +346,15 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         card_id = self.service.create_card({"title": "Notification state"})["card"]["id"]
         before_error = self.high_water()
         with self.assertRaises(ServiceError):
-            self.service.replace_repair_order_works({"card_id": card_id, "rows": "invalid"})
+            self.service.replace_repair_order_works(
+                {
+                    "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
+                    "card_id": card_id,
+                    "rows": "invalid",
+                }
+            )
         self.assertEqual(before_error, self.high_water())
 
         before_seen = self.high_water()
@@ -476,7 +515,14 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         self.assertEqual("card_moved", moved["action"])
 
         before = self.high_water()
-        self.service.archive_card({"card_id": card_id})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+            }
+        )
         archived = self.assert_single_entity_change(
             self.events_after(before),
             entity_type="card",

@@ -59,7 +59,13 @@ class PaymentAliasOwnershipTests(CardServiceCase):
                     rows = [self.row("one", references[0]), self.row("two", references[1])]
                     self.assert_rejected_without_save(
                         lambda: operation(
-                            {"card_id": self.card, "repair_order": {"payments": rows}}
+                            {
+                                "expected_updated_at": self.service.get_card(
+                                    {"card_id": self.card}
+                                )["card"]["updated_at"],
+                                "card_id": self.card,
+                                "repair_order": {"payments": rows},
+                            }
                         )
                     )
 
@@ -71,6 +77,9 @@ class PaymentAliasOwnershipTests(CardServiceCase):
                 self.assert_rejected_without_save(
                     lambda: operation(
                         {
+                            "expected_updated_at": self.service.get_card({"card_id": self.card})[
+                                "card"
+                            ]["updated_at"],
                             "card_id": self.card,
                             "repair_order": {"payments": [self.row("new", self.transaction)]},
                         }
@@ -85,6 +94,9 @@ class PaymentAliasOwnershipTests(CardServiceCase):
                 self.assert_rejected_without_save(
                     lambda: operation(
                         {
+                            "expected_updated_at": self.service.get_card({"card_id": self.card})[
+                                "card"
+                            ]["updated_at"],
                             "card_id": self.card,
                             "repair_order": {"payments": [self.row("new", self.alias)]},
                         }

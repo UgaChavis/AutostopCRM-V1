@@ -1103,3 +1103,52 @@ Local smoke:
 
 Production verification and maintenance commands are in
 [the operations runbook](docs/OPERATIONS_RUNBOOK.md).
+
+## Exact card and transaction targets
+
+When creating a linked card, send the exact `client_id`, its
+`expected_client_updated_at` and, when selected, its own `client_vehicle_id`
+to `/api/create_card`. The API requires the client version when a client is selected.
+A vehicle from another profile fails before commit. For a saved vehicle omit
+the free-text vehicle label. A link alone does not identify the payer.
+
+Use one stable `idempotency_key` per creation. The last 2,000 creation
+receipts retain the request digest and card ID in the state commit. An
+identical replay returns the current card, a different request conflicts.
+The receipt window does not replace reconciliation after a lost response.
+Never use a fresh key to resolve an uncertain outcome. Use the original request
+with `receipt_only=true` for a lookup that cannot create anything. If
+`card_create_receipt_missing` is returned, reconcile the board manually.
+Use this option only after the API has been upgraded to support it.
+
+For inventory, omit the ID and expected revision only for a new product.
+Send the exact current ID and revision for updates. Omitted price, unit and
+catalog fields are retained. A unit cannot be changed once stock or a movement
+exists. Check the source unit before a return.
+
+For `/api/link_card_to_client` send both `expected_card_updated_at` and
+`expected_client_updated_at`. For `/api/archive_card` or a replacement of
+works, materials or payments send `expected_updated_at` for the card.
+Refresh and reconcile a conflict before submitting new changes.
+
+A single payment may use `repair_order.append_payment` alone in
+`/api/update_repair_order` with a new payment ID, exact cashbox ID,
+`expected_updated_at`, `expected_cashbox_id` and `expected_cashbox_updated_at`.
+The service appends under the same lock and preserves the existing history.
+Use `transaction_id` in `/api/get_cashbox` and `movement_id` in
+`/api/get_inventory_item` to verify an exact entry independently of recency.
+
+### Проверка связей и плательщика
+
+В списке задолженности поле `payer_source` указывает на `repair_order.client`
+или `unconfirmed`. У карточки, контакта из паспорта автомобиля и плательщика
+могут быть разные роли. `client_role_issues` отмечает расхождения имени,
+телефона, автомобиля, VIN и отсутствующие ссылки. Эти признаки требуют
+сверки и сами по себе не дают основания менять клиента или переносить долг.
+
+Для сверки без записи используйте `audit_client_links` с `redact_private=true`.
+Результат включает архивные карточки. При `meta.has_more` увеличивайте
+`offset` на `meta.returned` (до 200 записей на страницу). Сводка
+`meta.issue_counts` относится ко всей выборке. Кандидаты предлагаются
+только для активных карточек без привязки. Перед изменением перечитайте
+обе ревизии и проверьте точный автомобиль.

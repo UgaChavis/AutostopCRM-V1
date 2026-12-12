@@ -18,7 +18,11 @@ class RepairOrderPrecisionTests(CardServiceCase):
         }
         card_id = self.service.create_card({"title": "Legacy"})["card"]["id"]
         saved = self.service.update_repair_order(
-            {"card_id": card_id, "repair_order": {"works": [values]}}
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+                "repair_order": {"works": [values]},
+            }
         )
         self.assertEqual(saved["repair_order"]["works"][0]["total"], "13431287.3")
         before = self.state_file.read_bytes()
@@ -52,7 +56,13 @@ class RepairOrderPrecisionTests(CardServiceCase):
             with self.subTest(field=field):
                 card_id = self.service.create_card({"title": f"Precision {field}"})["card"]["id"]
                 result = self.service.update_repair_order(
-                    {"card_id": card_id, "repair_order": {field: [values]}}
+                    {
+                        "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                        "card_id": card_id,
+                        "repair_order": {field: [values]},
+                    }
                 )
                 self.assertEqual(result["repair_order"][field][0]["total"], "13431287.28")
                 fresh = JsonStore(state_file=self.state_file, logger=self.logger)

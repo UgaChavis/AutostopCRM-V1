@@ -776,8 +776,8 @@
         renderEmployeeSalaryCashboxOptions();
         return;
       }
-      const data = await api('/api/list_cashboxes?limit=200');
-      if (!isCurrent()) return;
+      const data = await readCashboxOptions();
+      if (!data || !isCurrent()) return;
       state.cashboxes = Array.isArray(data?.cashboxes) ? data.cashboxes : [];
       state.cashboxesLoaded = true;
       state.cashboxesReferencesOnly = Boolean(data?.meta?.references_only);

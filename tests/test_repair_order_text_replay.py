@@ -24,10 +24,12 @@ class RepairOrderTextReplayApiTests(unittest.TestCase):
         state_file = Path(self.temp_dir.name) / "state.json"
         before = state_file.read_bytes()
         transactions = self.store.read_bundle()["cash_transactions"]
-        status, replay = self.request("/api/" + route, payload)
-        self.assertEqual(status, 200, replay)
-        self.assertFalse(replay["data"]["meta"]["changed"])
-        self.assertEqual(replay["data"]["card"]["repair_order"], saved["repair_order"])
+        status, missing = self.request(
+            "/api/" + route,
+            {key: value for key, value in payload.items() if key != "expected_updated_at"},
+        )
+        self.assertEqual(status, 409, missing)
+        self.assertEqual(missing["error"]["code"], "card_update_conflict")
         self.assertEqual(state_file.read_bytes(), before)
         self.assertEqual(self.store.read_bundle()["cash_transactions"], transactions)
 
@@ -66,7 +68,11 @@ class RepairOrderTextReplayApiTests(unittest.TestCase):
                         order["payments"] = [
                             {"id": "synthetic-payment", "amount": "1", "cashbox_id": cashbox_id}
                         ]
-                    payload = {"card_id": card["id"], "repair_order": order}
+                    payload = {
+                        "card_id": card["id"],
+                        "repair_order": order,
+                        "expected_updated_at": card["updated_at"],
+                    }
                     status, first = self.request("/api/" + route, payload)
                     self.assertEqual(status, 200, first)
                     saved = first["data"]["card"]
@@ -87,6 +93,9 @@ class RepairOrderTextReplayApiTests(unittest.TestCase):
                 status, paid = self.request(
                     "/api/update_repair_order",
                     {
+                        "expected_updated_at": self.service.get_card({"card_id": card["id"]})[
+                            "card"
+                        ]["updated_at"],
                         "card_id": card["id"],
                         "repair_order": {
                             "payments": [
@@ -98,6 +107,7 @@ class RepairOrderTextReplayApiTests(unittest.TestCase):
                 self.assertEqual(status, 200, paid)
                 payload = {
                     "card_id": card["id"],
+                    "expected_updated_at": paid["data"]["card"]["updated_at"],
                     "rows": [{"id": "synthetic-row", "name": "N" * 241, "partNumber": "P" * 161}],
                 }
                 route = "replace_repair_order_" + section

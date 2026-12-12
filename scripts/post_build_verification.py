@@ -488,7 +488,11 @@ def run_positive_api_checks(base_url: str, *, operator_headers: dict[str, str]) 
         "Expired card must have remaining_seconds = 0.",
     )
 
-    status, archived = send_request(base_url, "/api/archive_card", {"card_id": card_id})
+    status, archived = send_request(
+        base_url,
+        "/api/archive_card",
+        {"card_id": card_id, "expected_updated_at": expired_card["updated_at"]},
+    )
     report["archive_card"] = archived
     archived_card = assert_ok(status, archived, context="archive_card")["card"]
     _require_api_condition(

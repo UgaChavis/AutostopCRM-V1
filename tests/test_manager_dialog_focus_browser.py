@@ -56,7 +56,7 @@ class ManagerDialogFocusBrowserTests(unittest.TestCase):
                 "canvas": {"width": 1000, "height": 700},
                 "elements": [
                     {
-                        "id": "M1",
+                        "id": "X1",
                         "title": "Reading module",
                         "instruction": self.instruction("Original instruction"),
                         "kind": "module",
@@ -66,7 +66,7 @@ class ManagerDialogFocusBrowserTests(unittest.TestCase):
                         "height": 200,
                     },
                     {
-                        "id": "M2",
+                        "id": "X2",
                         "title": "Other module",
                         "kind": "module",
                         "x": 520,
@@ -79,7 +79,7 @@ class ManagerDialogFocusBrowserTests(unittest.TestCase):
             },
         )
         self.page.reload()
-        self.page.locator('.node[data-id="M1"]').click()
+        self.page.locator('.node[data-id="X1"]').click()
         link = self.page.locator("#toolDialogInstruction").get_by_role("link", name="Read more")
         link.focus()
         self.page.locator("#toolDialogScroll").evaluate("el => {el.scrollTop=120;}")
@@ -106,9 +106,9 @@ class ManagerDialogFocusBrowserTests(unittest.TestCase):
     def test_unrelated_graph_poll_keeps_the_same_instruction_dom_and_focus(self):
         link = self.ordinary_fixture()
         version = self.read()["version"]
-        self.write(operation="upsert_element", element={"id": "M2", "title": "Other updated"})
+        self.write(operation="upsert_element", element={"id": "X2", "title": "Other updated"})
         self.page.clock.fast_forward(5000)
-        self.page.locator('.node[data-id="M2"] .title-main').get_by_text(
+        self.page.locator('.node[data-id="X2"] .title-main').get_by_text(
             "Other updated", exact=True
         ).wait_for()
         self.assertTrue(
@@ -122,7 +122,7 @@ class ManagerDialogFocusBrowserTests(unittest.TestCase):
     def test_changed_instruction_preserves_focus_on_its_matching_link(self):
         link = self.ordinary_fixture()
         updated = self.instruction("Updated instruction")
-        self.write(operation="upsert_element", element={"id": "M1", "instruction": updated})
+        self.write(operation="upsert_element", element={"id": "X1", "instruction": updated})
         self.page.clock.fast_forward(5000)
         self.page.locator("#toolDialogInstruction").get_by_role(
             "heading", name="Updated instruction", exact=True

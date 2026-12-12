@@ -65,7 +65,14 @@ class BundleDraftTests(unittest.TestCase):
             store = JsonStore(state_file, logger)
             service = CardService(store, logger)
             ids = [service.create_card({"title": title})["card"]["id"] for title in ("A", "B", "C")]
-            service.archive_card({"card_id": ids[1]})
+            service.archive_card(
+                {
+                    "expected_updated_at": service.get_card({"card_id": ids[1]})["card"][
+                        "updated_at"
+                    ],
+                    "card_id": ids[1],
+                }
+            )
             retained = next(card for card in store.read_bundle()["cards"] if card.id == ids[0])
             previous_position = retained.position
             with patch.object(store, "_write_state", side_effect=OSError("injected")):

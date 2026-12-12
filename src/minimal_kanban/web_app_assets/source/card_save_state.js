@@ -170,15 +170,13 @@
 
     async function reconcileCardPersist(checkpoint, isCurrent) {
       if (!checkpoint.cardId) {
-        // create_card has no idempotency/receipt contract. Read the board but
-        // never guess an ID from a matching title or repeat an uncertain create.
+        // An unlinked draft has no receipt. Never infer its ID from a matching title.
         await api('/api/get_board_snapshot?compact=1&include_archive=0');
         throw new Error('РЕЗУЛЬТАТ СОЗДАНИЯ КАРТОЧКИ НЕ ПОДТВЕРЖДЁН. ПРОВЕРЬТЕ ДОСКУ ПЕРЕД ПОВТОРНЫМ СОЗДАНИЕМ. ЧЕРНОВИК СОХРАНЁН В ОКНЕ.');
       }
       const data = await api('/api/get_card?card_id=' + encodeURIComponent(checkpoint.cardId));
       if (!isCurrent()) return null;
       const card = data?.card;
-      if (checkpoint.uncertain === 'link') throw new Error('ПРИВЯЗКА НЕ ПОДТВЕРЖДЕНА. ПРОВЕРЬТЕ КАРТОЧКУ; ПОВТОР ОСТАНОВЛЕН, ЧЕРНОВИК СОХРАНЁН.');
       const matches = cardPersistPayloadMatches(card, checkpoint.payload);
       if (!matches) {
         // A guarded update can be retried only after this read confirms the old
@@ -196,24 +194,79 @@
       return checkpoint.data;
     }
 
+    async function persistLinkedCard(body, isCurrent) {
+      const key = JSON.stringify(body);
+      let attempt = state.cardPersistCheckpoint;
+      if (attempt && (attempt.key !== key || !attempt.createBody || attempt.busy)) {
+        throw new Error('СНАЧАЛА ПРОВЕРЬТЕ ПРЕДЫДУЩЕЕ СОЗДАНИЕ. ПОВТОР ОСТАНОВЛЕН, ЧЕРНОВИК СОХРАНЁН.');
+      }
+      const checking = Boolean(attempt);
+      if (!attempt) {
+        if (!body.expected_client_updated_at || (body.create_vehicle_from_card && body.client_vehicle_id)) {
+          throw new Error('ОБНОВИТЕ ДАННЫЕ КЛИЕНТА И ЗАНОВО ВЫБЕРИТЕ АВТОМОБИЛЬ.');
+        }
+        const entropy = window.crypto.getRandomValues(new Uint32Array(4));
+        const createBody = { ...JSON.parse(key), idempotency_key: 'ui-card-' + entropy.join('-') };
+        attempt = state.cardPersistCheckpoint = { key, createBody };
+      }
+      attempt.busy = true;
+      // Only the first call can create. A lost response is resolved exclusively
+      // through the original receipt, even if it is unavailable or has expired.
+      try {
+        const request = checking ? { ...attempt.createBody, receipt_only: true } : attempt.createBody;
+        const response = await cardPersistWrite('/api/create_card', request);
+        if (!isCurrent()) return null;
+        const created = response?.card;
+        const matches = card => mobileCardHasRequiredFields(card) && !card.archived
+          && card.client_id === body.client_id && card.title === body.title.trim()
+          && card.column === body.column && card.description === body.description
+          && card.created_at === card.updated_at
+          && card.client_vehicle_id === card.client_vehicle_id.trim()
+          && (body.create_vehicle_from_card ? Boolean(card.client_vehicle_id)
+            : card.client_vehicle_id === body.client_vehicle_id);
+        if ((checking && response?.replayed !== true) || !matches(created)
+            || (attempt.cardId && attempt.cardId !== created.id)) throw new Error();
+        attempt.cardId = created.id;
+        const current = await api('/api/get_card?card_id=' + encodeURIComponent(created.id));
+        if (!isCurrent()) return null;
+        if (!matches(current?.card) || current.card.id !== created.id
+            || current.card.client_vehicle_id !== created.client_vehicle_id
+            || current.card.updated_at !== created.updated_at) throw new Error();
+        state.pendingCardClientVehicleId = current.card.client_vehicle_id;
+        state.pendingCreateClientVehicleFromCard = false;
+        attempt.data = current;
+        adoptPersistedCard(current, body);
+        return current;
+      } catch (error) {
+        if (!isCurrent()) return null;
+        if (!checking && !attempt.cardId && cardPersistErrorIsDefinite(error)) {
+          state.cardPersistCheckpoint = null;
+          throw error;
+        }
+        throw new Error('СОЗДАНИЕ И ПРИВЯЗКА НЕ ПОДТВЕРЖДЕНЫ. ЧЕРНОВИК СОХРАНЁН. ПОВТОРНОЕ НАЖАТИЕ ПРОВЕРИТ КВИТАНЦИЮ.');
+      } finally {
+        attempt.busy = false;
+      }
+    }
+
     async function persistCardPayload(payload) {
       const isCurrent = captureCardSaveWorkspace();
-      if (state.editingId) requireCardLinkSettled(state.editingId);
-      const clientId = state.pendingCardClientId;
+      const clientId = state.pendingCardClientId || '';
       const clientVehicleId = state.pendingCardClientVehicleId || '';
       const createVehicle = Boolean(state.pendingCreateClientVehicleFromCard);
       let checkpoint = state.cardPersistCheckpoint;
       const key = cardPersistPayloadKey(payload);
-      const retryCreatedLink = checkpoint?.created && checkpoint.cardId === state.editingId && checkpoint.data && checkpoint.key === key
-        && checkpoint.linkBody?.client_id === clientId && checkpoint.linkBody?.client_vehicle_id === clientVehicleId
-        && checkpoint.linkBody?.create_vehicle_from_card === createVehicle;
       if (state.editingId) {
+        requireCardLinkSettled(state.editingId);
         const active = state.activeCard;
-        if (active?.id !== state.editingId || typeof active.client_id !== 'string' || typeof active.client_vehicle_id !== 'string'
-            || (!retryCreatedLink && (active.client_id !== (clientId || '')
-            || active.client_vehicle_id !== clientVehicleId || createVehicle))) {
+        if (active?.id !== state.editingId || active.client_id !== clientId
+            || active.client_vehicle_id !== clientVehicleId || createVehicle) {
           throw new Error('КЛИЕНТ ИЛИ АВТОМОБИЛЬ НЕ ПОДТВЕРЖДЕНЫ В КАРТОЧКЕ. ПРОВЕРЬТЕ СВЯЗЬ; ЧЕРНОВИК СОХРАНЁН.');
         }
+      } else if (clientId || checkpoint?.createBody) {
+        return persistLinkedCard({ ...payload, client_id: clientId, client_vehicle_id: clientVehicleId,
+          expected_client_updated_at: state.pendingCardClientVersion, create_vehicle_from_card: createVehicle,
+          sync_vehicle_fields: true }, isCurrent);
       }
       if (checkpoint?.uncertain) {
         await reconcileCardPersist(checkpoint, isCurrent);
@@ -221,7 +274,7 @@
       }
       if (!checkpoint?.data || checkpoint.key !== key) {
         const cardId = state.editingId || '';
-        checkpoint = { cardId, key, payload, data: null, uncertain: '', linkBody: null, created: !cardId };
+        checkpoint = { cardId, key, payload, data: null, uncertain: '' };
         state.cardPersistCheckpoint = checkpoint;
         let data;
         try {
@@ -229,7 +282,10 @@
             ? { card_id: cardId, ...payload, response_mode: 'compact' } : payload);
         } catch (error) {
           if (!isCurrent()) return null;
-          if (cardPersistErrorIsDefinite(error)) throw error;
+          if (cardPersistErrorIsDefinite(error)) {
+            state.cardPersistCheckpoint = null;
+            throw error;
+          }
           checkpoint.uncertain = 'card';
           await reconcileCardPersist(checkpoint, isCurrent);
           data = checkpoint.data;
@@ -243,37 +299,5 @@
         checkpoint.data = data;
         adoptPersistedCard(data, payload);
       }
-      let data = checkpoint.data;
-      const cardId = checkpoint.cardId;
-      const persistedClientId = data.card.client_id ?? state.activeCard?.client_id ?? '';
-      if (cardId && clientId && persistedClientId !== clientId) {
-        const version = data.card.updated_at;
-        if (typeof version !== 'string' || !version || version !== version.trim() || version.length > 80) {
-          throw new Error('ВЕРСИЯ СОХРАНЁННОЙ КАРТОЧКИ НЕ ПОДТВЕРЖДЕНА. ПРИВЯЗКА НЕ ВЫПОЛНЕНА.');
-        }
-        checkpoint.linkBody = {
-          card_id: cardId, client_id: clientId, client_vehicle_id: clientVehicleId,
-          expected_card_updated_at: version,
-          create_vehicle_from_card: createVehicle, sync_vehicle_fields: true,
-          sync_fields: true, overwrite_card_fields: false,
-        };
-        checkpoint.beforeVehicleId = data.card.client_vehicle_id || '';
-        try {
-          const linked = await cardLinkWrite(checkpoint.linkBody, checkpoint.beforeVehicleId, isCurrent);
-          if (!isCurrent()) return null;
-          data = { ...linked, meta: { ...linked?.meta, changed: data?.meta?.changed === true || linked?.meta?.changed === true } };
-          checkpoint.data = data;
-          checkpoint.linkBody = null;
-          adoptPersistedCard(data, payload);
-        } catch (error) {
-          if (!isCurrent()) return null;
-          if (error?.localValidation) throw error;
-          if (error?.linkUncertain || !cardPersistErrorIsDefinite(error)) {
-            checkpoint.uncertain = 'link';
-            throw error;
-          }
-          throw new Error('КАРТОЧКА СОХРАНЕНА, НО ПРИВЯЗКА КЛИЕНТА НЕ ЗАВЕРШЕНА. ' + error.message);
-        }
-      }
-      return data;
+      return checkpoint.data;
     }

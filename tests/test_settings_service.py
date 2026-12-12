@@ -768,10 +768,13 @@ class SettingsServiceTests(unittest.TestCase):
                 return {"ok": True, "data": {"card": {"id": "card-1", "column": "priemka"}}}
 
             def move_card(self, *, card_id, column):
-                return {"ok": card_id == "card-1" and column == "diagnostics"}
+                return {
+                    "ok": card_id == "card-1" and column == "diagnostics",
+                    "data": {"card": {"updated_at": "moved"}},
+                }
 
-            def archive_card(self, *, card_id):
-                return {"ok": card_id == "card-1"}
+            def archive_card(self, *, card_id, expected_updated_at):
+                return {"ok": card_id == "card-1" and expected_updated_at == "moved"}
 
         smoke = self.service._run_local_api_smoke(FakeClient(), settings)
 

@@ -746,6 +746,12 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, linked = self.request(
             "/api/link_card_to_client",
             {
+                "expected_card_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
                 "card_id": card_id,
                 "client_id": client["id"],
                 "client_vehicle_id": vehicle_id,
@@ -3839,6 +3845,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "201",
@@ -3862,6 +3871,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, paid = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "201",
@@ -4075,6 +4087,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "501",
@@ -4234,6 +4249,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "502",
@@ -4580,7 +4598,14 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         card_id = created["data"]["card"]["id"]
         status, archived = self.request(
-            "/api/archive_card", {"card_id": card_id, "actor_name": "ADMIN"}
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "actor_name": "ADMIN",
+            },
         )
         self.assertEqual(status, 200)
         self.assertTrue(archived["data"]["card"]["archived"])
@@ -4603,6 +4628,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -4658,6 +4686,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated_cashless = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": cashless_card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": cashless_card_id,
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "1000"}],
@@ -4688,6 +4719,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, mixed_paid = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": cashless_card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": cashless_card_id,
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "1000"}],
@@ -4729,6 +4763,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated_maria = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": maria_card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": maria_card_id,
                 "repair_order": {
                     "works": [{"name": "Осмотр", "quantity": "1", "price": "1000"}],
@@ -4816,7 +4853,15 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         card_id = created["data"]["card"]["id"]
 
-        status, archived = self.request("/api/archive_card", {"card_id": card_id})
+        status, archived = self.request(
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+            },
+        )
         self.assertEqual(status, 200)
         self.assertTrue(archived["data"]["card"]["archived"])
 
@@ -4846,6 +4891,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "18",
@@ -4859,7 +4907,15 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(updated["data"]["card"]["repair_order"]["status"], "open")
 
-        status, blocked = self.request("/api/archive_card", {"card_id": card_id})
+        status, blocked = self.request(
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+            },
+        )
         self.assertEqual(status, 409)
         self.assertEqual(blocked["error"]["code"], "repair_order_open_archive_blocked")
         self.assertIn("открыт заказ-наряд", blocked["error"]["message"])
@@ -4895,7 +4951,15 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(updated["data"]["card"]["repair_order"]["is_empty_for_archive"])
 
-        status, archived = self.request("/api/archive_card", {"card_id": card_id})
+        status, archived = self.request(
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+            },
+        )
         self.assertEqual(status, 200)
         self.assertTrue(archived["data"]["card"]["archived"])
 
@@ -4927,6 +4991,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, _ = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "number": "31",
@@ -5226,7 +5293,15 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         )
         self.assertEqual(status, 200)
         archived_id = archived["data"]["card"]["id"]
-        status, _ = self.request("/api/archive_card", {"card_id": archived_id})
+        status, _ = self.request(
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": archived_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": archived_id,
+            },
+        )
         self.assertEqual(status, 200)
 
         status, moved = self.request(
@@ -5385,6 +5460,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_card",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -5498,6 +5576,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, materials = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "materials": [
@@ -5520,6 +5601,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, works = self.request(
             "/api/replace_repair_order_works",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "rows": [{"name": "Диагностика", "quantity": "1", "price": "2000", "total": ""}],
             },
@@ -5620,6 +5704,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated_order = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -5835,7 +5922,16 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
 
         status, linked = self.request(
             "/api/link_card_to_client",
-            {"card_id": card_id, "client_id": client_id},
+            {
+                "expected_card_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "expected_client_updated_at": self.service.get_client({"client_id": client_id})[
+                    "client"
+                ]["updated_at"],
+                "card_id": card_id,
+                "client_id": client_id,
+            },
         )
         self.assertEqual(status, 200)
         self.assertTrue(linked["data"]["meta"]["changed"])
@@ -5896,6 +5992,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "ООО Контрагент",
@@ -5953,6 +6052,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Nina Yarulina",
@@ -6082,6 +6184,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6206,6 +6311,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
             status, _ = self.request(
                 "/api/update_repair_order",
                 {
+                    "expected_updated_at": self.service.get_card({"card_id": history_id})["card"][
+                        "updated_at"
+                    ],
                     "card_id": history_id,
                     "repair_order": {
                         "works": [
@@ -6259,6 +6367,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, patched = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6314,6 +6425,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, patched = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6401,6 +6515,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, _patched = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Проверочный",
@@ -6505,6 +6622,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, patched = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6540,6 +6660,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, response = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "status": "closed",
@@ -6576,6 +6699,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, updated = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6604,6 +6730,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, response = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "works": [
@@ -6643,6 +6772,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, patched_first = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": first_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": first_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -6670,6 +6802,9 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         status, _ = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": second_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": second_id,
                 "repair_order": {
                     "client": "Петр Петров",
@@ -6844,7 +6979,15 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertNotIn("markdown", compact_log["data"])
         self.assertNotIn("text", compact_log["data"])
 
-        status, archived = self.request("/api/archive_card", {"card_id": card_id})
+        status, archived = self.request(
+            "/api/archive_card",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+            },
+        )
         self.assertEqual(status, 200)
         self.assertTrue(archived["data"]["card"]["archived"])
 

@@ -55,6 +55,9 @@ class RepairOrderReopenTests(unittest.TestCase):
         )["card"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [
@@ -415,9 +418,15 @@ class RepairOrderReopenTests(unittest.TestCase):
     def test_archived_order_is_restored_and_reopened_atomically(self) -> None:
         employee = self._employee("Архивный мастер")
         closed = self._closed_order(employee["id"])
-        archived = self.service.archive_card({"card_id": closed["id"], "actor_name": "ADMIN"})[
-            "card"
-        ]
+        archived = self.service.archive_card(
+            {
+                "expected_updated_at": self.service.get_card({"card_id": closed["id"]})["card"][
+                    "updated_at"
+                ],
+                "card_id": closed["id"],
+                "actor_name": "ADMIN",
+            }
+        )["card"]
         self.assertTrue(archived["archived"])
         reopened = self.service.reopen_repair_order(
             {
@@ -505,6 +514,9 @@ class RepairOrderReopenTests(unittest.TestCase):
         )
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {"payments": [{"amount": "1600", "paid_at": "19.08.2026 12:00"}]},
             }

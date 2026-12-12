@@ -262,7 +262,13 @@ class FinanceReadCore:
         details = self._read_cashbox_details()
         cashbox = service._find_cashbox(details.cashboxes, payload.get("cashbox_id"))
         transactions = service._cashbox_transactions(details.transactions, cashbox.id)
-        returned_transactions = transactions[
+        transaction_id = payload.get("transaction_id")
+        matching = (
+            transactions
+            if transaction_id is None
+            else [entry for entry in transactions if entry.id == transaction_id]
+        )
+        returned_transactions = matching[
             transaction_offset : transaction_offset + transaction_limit
         ]
         serialize_transaction = (
@@ -277,11 +283,11 @@ class FinanceReadCore:
                 for item in returned_transactions
             ],
             "meta": {
-                "transactions_total": len(transactions),
+                "transactions_total": len(matching),
                 "transaction_limit": transaction_limit,
                 "transaction_offset": transaction_offset,
                 "transactions_returned": len(returned_transactions),
-                "has_more": transaction_offset + len(returned_transactions) < len(transactions),
+                "has_more": transaction_offset + len(returned_transactions) < len(matching),
                 "compact": compact,
             },
         }

@@ -91,6 +91,9 @@ class CashboxTwoOperatorsBrowserTests(UiBrowserTestCase):
             "update_repair_order",
             self.writer_headers,
             {
+                "expected_updated_at": self.runtime.service.get_card({"card_id": card})["card"][
+                    "updated_at"
+                ],
                 "card_id": card,
                 "repair_order": {
                     "payments": [

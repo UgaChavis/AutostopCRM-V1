@@ -307,6 +307,21 @@ class AgentControlServiceTests(unittest.TestCase):
             self.assertEqual(bounded._max_actions, 100_000)
             self.assertEqual(bounded._compact_threshold_bytes, 2 * 1024 * 1024)
 
+    def test_idle_worker_skips_unchanged_history_but_sees_peer_enqueue(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            worker = AgentStorage(base_dir=Path(temp_dir))
+            peer = AgentStorage(base_dir=Path(temp_dir))
+            with patch.object(
+                worker, "_read_tasks_locked", wraps=worker._read_tasks_locked
+            ) as read:
+                for _ in range(8):
+                    self.assertIsNone(worker.claim_next_task())
+                self.assertEqual(read.call_count, 1)
+                task = peer.enqueue_task(task_text="Synthetic manual task")
+                self.assertEqual(worker.claim_next_task()["id"], task["id"])
+                self.assertIsNone(peer.claim_next_task())
+                self.assertEqual(read.call_count, 2)
+
     def test_storage_finish_task_normalizes_invalid_tool_call_count(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             storage = AgentStorage(base_dir=Path(temp_dir) / "agent")

@@ -61,6 +61,9 @@ class PayrollUnaccruedWorkRowsTests(unittest.TestCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",

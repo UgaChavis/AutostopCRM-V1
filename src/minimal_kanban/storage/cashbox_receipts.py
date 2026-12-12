@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import orjson
+
 from ..models import (
     ACTOR_NAME_LIMIT,
     business_timezone,
@@ -21,7 +23,7 @@ from ..models import (
     parse_datetime,
 )
 from .file_lock import ProcessFileLock
-from .limited_io import read_text_limited
+from .limited_io import read_text_limited, sync_directory
 
 CASHBOX_NOTIFICATION_SEEN_SETTING_KEY = "_cashbox_notification_seen_by_users"
 CASHBOX_RECEIPT_MAX_BYTES = 256 * 1024
@@ -351,12 +353,18 @@ class CashboxReceiptStore:
         finally:
             temp.unlink(missing_ok=True)
 
-    @staticmethod
-    def _sync_directory(path: Path) -> None:
-        if os.name == "nt":
-            return
-        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+    _sync_directory = staticmethod(sync_directory)
+
+
+def cash_transactions_digest(rows: list) -> bytes:
+    # Keep an exact ledger key outside the writer lock. Only a new file
+    # version reaches this path; a warm read uses the snapshot immediately.
+    try:
+        encoded = orjson.dumps(rows)
+    except TypeError:
+        encoded = None
+    if encoded is None or b"null" in encoded:
+        # orjson renders non-finite legacy numbers as null and cannot
+        # represent arbitrary integers. Preserve their distinction here.
+        encoded = json.dumps(rows, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).digest()

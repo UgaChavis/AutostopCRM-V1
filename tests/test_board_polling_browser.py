@@ -6,6 +6,37 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class BoardPollingBrowserTests(UiBrowserTestCase):
+    def test_payment_and_salary_selectors_share_only_current_read(self):
+        self.load_board()
+        self.page.evaluate("openEmployeesModal()")
+        self.page.wait_for_function("Boolean(els.employeeSalaryPayoutButton)")
+        path = "**/api/list_cashboxes?limit=200"
+        held = []
+        self.page.expose_function("cashboxReadCount", lambda: len(held))
+        self.page.route(path, lambda route: held.append(route))
+        with self.page.expect_request(path):
+            self.page.evaluate("""() => {
+                invalidateCashboxesCache();
+                void ensureRepairOrderPaymentCashboxes();
+                handleEmployeeSalaryActionButtonsClick({target: els.employeeSalaryPayoutButton});
+                if (state.employeeSalaryActionKind !== "salary_payout") throw Error("Salary form did not start");
+            }""")
+        self.page.wait_for_function("async () => (await cashboxReadCount()) >= 1")
+        self.assertEqual(len(held), 1)
+        with self.page.expect_request(path):
+            self.page.evaluate(
+                "invalidateCashboxesCache(); void ensureRepairOrderPaymentCashboxes()"
+            )
+        self.page.wait_for_function("async () => (await cashboxReadCount()) >= 2")
+        self.assertEqual(len(held), 2)
+        held[1].continue_()
+        self.page.wait_for_function("state.cashboxesLoaded")
+        before = self.page.evaluate("state.cashboxes")
+        held[0].fulfill(status=200, json={"ok": True, "data": {"cashboxes": []}})
+        self.page.wait_for_load_state("networkidle")
+        self.assertTrue(before)
+        self.assertEqual(self.page.evaluate("state.cashboxes"), before)
+
     def test_board_poll_continues_while_cash_read_and_receipt_are_held(self) -> None:
         self.page.clock.install()
         self.load_board()

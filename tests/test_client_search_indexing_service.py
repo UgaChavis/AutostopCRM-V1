@@ -247,6 +247,90 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertNotIn("Toyota", query)
         self.assertNotIn("Клиент", query)
 
+    def test_non_search_changes_reuse_both_projections_and_report_current_events(self):
+        from minimal_kanban.performance import request_performance_trace
+
+        client = self.service.create_client({"display_name": "Synthetic Contact"})["client"]
+        card = self.service.create_card({"title": "Synthetic", "client_id": client["id"]})["card"]
+        query = {"query": "Synthetic"}
+        with patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False):
+            first = self.service.search_clients(query)
+            first_checked = self.service.search_clients_readonly(query)
+            self.service.create_cashbox({"name": "Synthetic Cashbox"})
+            with (
+                patch.object(
+                    self.service, "_client_checked_search_cards", side_effect=AssertionError
+                ),
+                patch.object(
+                    self.service, "_client_readonly_related_cards", side_effect=AssertionError
+                ),
+                request_performance_trace() as perf,
+            ):
+                self.assertEqual(first, self.service.search_clients(query))
+                self.assertEqual(first_checked, self.service.search_clients_readonly(query))
+            self.assertEqual(perf.counts["client_search_lock"], 2)
+            self.assertEqual(perf.counts["client_search_rank"], 2)
+            self.assertEqual(
+                self.service.suggest_clients_for_card({"card_id": card["id"]})["card"]["id"],
+                card["id"],
+            )
+
+    def test_link_audit_separates_payer_contact_and_archive_without_repairing_records(self):
+        client = self.service.create_client(
+            {"client_type": "company", "short_name": "Synthetic Payer", "phone": "+79990000001"}
+        )["client"]
+        card = self.service.create_card(
+            {
+                "title": "Synthetic",
+                "vehicle_profile": {
+                    "customer_name": "Synthetic Contact",
+                    "customer_phone": "+79990000002",
+                },
+            }
+        )["card"]
+        updated = self.service.update_repair_order(
+            {
+                "card_id": card["id"],
+                "repair_order": {"client": "Different Payer", "phone": "+79990000003"},
+            }
+        )["card"]
+        linked = self.service.link_card_to_client(
+            {
+                "card_id": card["id"],
+                "client_id": client["id"],
+                "sync_fields": False,
+                "expected_client_updated_at": client["updated_at"],
+                "expected_card_updated_at": updated["updated_at"],
+            }
+        )["card"]
+        closed = self.service.set_repair_order_status(
+            {"card_id": card["id"], "status": "closed", "expected_updated_at": linked["updated_at"]}
+        )["card"]
+        self.service.archive_card(
+            {"card_id": card["id"], "expected_updated_at": closed["updated_at"]}
+        )
+        self.service.create_card({"title": "No profile"})
+        before = self.state_file.read_bytes()
+        first = self.service.audit_client_links({"limit": 1})
+        self.assertIn("client_unlinked", first["cards"][0]["issues"])
+        self.assertTrue(first["meta"]["has_more"])
+        last = self.service.audit_client_links({"limit": 1, "offset": 1})["cards"][0]
+        self.assertTrue(last["archived"])
+        self.assertEqual(last["candidates"], [])
+        self.assertTrue(
+            {
+                "payer_name_differs",
+                "contact_name_differs",
+                "contact_phone_differs",
+                "payer_contact_differ",
+            }
+            <= set(last["issues"])
+        )
+        bundle = self.store.read_bundle()
+        archived = next(c for c in bundle["cards"] if c.id == card["id"])
+        self.assertIsNone(self.service._print_module_client(bundle, archived))
+        self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_audit_client_links_prepares_search_indexes_once(self) -> None:
         client = self.service.create_client(
             {

@@ -350,6 +350,7 @@ class CardServiceTests(CardServiceCase):
         for card in (selected, untouched):
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card["id"]),
                     "card_id": card["id"],
                     "repair_order": {
                         "works": [
@@ -418,7 +419,16 @@ class CardServiceTests(CardServiceCase):
             }
         )
         card_id = created["card"]["id"]
-        self.service.link_card_to_client({"card_id": card_id, "client_id": client["id"]})
+        self.service.link_card_to_client(
+            {
+                "expected_card_updated_at": self.card_revision(card_id),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
+                "card_id": card_id,
+                "client_id": client["id"],
+            }
+        )
 
         with self.assertRaisesRegex(ServiceError, "Нельзя удалить клиента"):
             self.service.delete_client({"client_id": client["id"]})
@@ -459,6 +469,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "18",
@@ -471,7 +482,12 @@ class CardServiceTests(CardServiceCase):
         )
 
         with self.assertRaises(ServiceError) as raised:
-            self.service.archive_card({"card_id": card_id})
+            self.service.archive_card(
+                {
+                    "expected_updated_at": self.card_revision(card_id),
+                    "card_id": card_id,
+                }
+            )
 
         self.assertEqual(raised.exception.code, "repair_order_open_archive_blocked")
         self.assertEqual(raised.exception.status_code, 409)
@@ -502,7 +518,12 @@ class CardServiceTests(CardServiceCase):
             }
         )
 
-        archived = self.service.archive_card({"card_id": card_id})
+        archived = self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+            }
+        )
 
         self.assertTrue(archived["card"]["archived"])
 
@@ -521,6 +542,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "19",
@@ -541,7 +563,12 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.set_repair_order_status({"card_id": card_id, "status": "closed"})
 
-        archived = self.service.archive_card({"card_id": card_id})
+        archived = self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+            }
+        )
         self.assertTrue(archived["card"]["archived"])
 
     def test_archive_card_rejects_legacy_closed_unpaid_repair_order(self) -> None:
@@ -555,6 +582,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "64",
@@ -582,7 +610,12 @@ class CardServiceTests(CardServiceCase):
         )
 
         with self.assertRaises(ServiceError) as raised:
-            self.service.archive_card({"card_id": card_id})
+            self.service.archive_card(
+                {
+                    "expected_updated_at": self.card_revision(card_id),
+                    "card_id": card_id,
+                }
+            )
 
         self.assertEqual(raised.exception.code, "repair_order_unpaid_archive_blocked")
         self.assertEqual(raised.exception.status_code, 409)
@@ -599,6 +632,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -628,6 +662,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Клиент",
@@ -667,6 +702,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as raised:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(created["card"]["id"]),
                     "card_id": created["card"]["id"],
                     "repair_order": {
                         "status": "closed",
@@ -694,6 +730,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -714,6 +751,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as raised:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         "works": [
@@ -747,6 +785,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -868,6 +907,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "comment": (
@@ -1359,6 +1399,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "27",
@@ -1418,6 +1459,7 @@ class CardServiceTests(CardServiceCase):
 
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "77",
@@ -1499,6 +1541,7 @@ class CardServiceTests(CardServiceCase):
         )
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(created["card"]["id"]),
                 "card_id": created["card"]["id"],
                 "repair_order": {
                     "number": "79",
@@ -1566,6 +1609,7 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(created["card"]["id"]),
                 "card_id": created["card"]["id"],
                 "repair_order": {
                     "number": "80",
@@ -1616,6 +1660,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "81",
@@ -1661,6 +1706,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -1711,6 +1757,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "78",
@@ -1802,6 +1849,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "29",
@@ -1866,6 +1914,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "28",
@@ -1934,6 +1983,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "46",
@@ -1998,6 +2048,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2048,6 +2099,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "48",
@@ -2087,6 +2139,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2129,6 +2182,7 @@ class CardServiceTests(CardServiceCase):
 
         replaced = self.service.replace_repair_order_materials(
             {
+                "expected_updated_at": self.card_revision(created["card"]["id"]),
                 "card_id": created["card"]["id"],
                 "rows": [
                     {
@@ -2312,6 +2366,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "41",
@@ -2403,6 +2458,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "42",
@@ -2457,6 +2513,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "43",
@@ -2495,6 +2552,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2542,6 +2600,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "44",
@@ -2579,6 +2638,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2620,6 +2680,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "47",
@@ -2657,6 +2718,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2702,6 +2764,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "43",
@@ -2737,6 +2800,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as blocked:
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2775,6 +2839,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "45",
@@ -2806,6 +2871,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as raised:
             self.service.update_repair_order(
                 {
+                    "expected_updated_at": self.card_revision(card_id),
                     "card_id": card_id,
                     "repair_order": {
                         **closed["repair_order"],
@@ -2852,6 +2918,7 @@ class CardServiceTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(open_card["id"]),
                 "card_id": open_card["id"],
                 "repair_order": {
                     "number": "101",
@@ -2870,6 +2937,7 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(closed_card["id"]),
                 "card_id": closed_card["id"],
                 "repair_order": {
                     "number": "102",
@@ -3234,6 +3302,7 @@ class CardServiceTests(CardServiceCase):
         ):
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(old_card["id"]),
                     "card_id": old_card["id"],
                     "repair_order": {
                         "number": "301",
@@ -3301,6 +3370,7 @@ class CardServiceTests(CardServiceCase):
         ):
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(recent_card["id"]),
                     "card_id": recent_card["id"],
                     "repair_order": {
                         "number": "302",
@@ -3363,6 +3433,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(open_card["id"]),
                 "card_id": open_card["id"],
                 "repair_order": {
                     "number": "303",
@@ -3390,6 +3461,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(ready_card["id"]),
                 "card_id": ready_card["id"],
                 "repair_order": {
                     "number": "304",
@@ -3508,6 +3580,7 @@ class CardServiceTests(CardServiceCase):
             )["card"]
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card["id"]),
                     "card_id": card["id"],
                     "repair_order": {
                         "number": "302",
@@ -3631,6 +3704,7 @@ class CardServiceTests(CardServiceCase):
             )["card"]
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card["id"]),
                     "card_id": card["id"],
                     "repair_order": {
                         "number": "901",
@@ -3715,6 +3789,7 @@ class CardServiceTests(CardServiceCase):
                 )["card"]
                 self.service.update_card(
                     {
+                        "expected_updated_at": self.card_revision(card["id"]),
                         "card_id": card["id"],
                         "repair_order": {
                             "number": number,
@@ -3778,6 +3853,7 @@ class CardServiceTests(CardServiceCase):
                 )["card"]
                 self.service.update_card(
                     {
+                        "expected_updated_at": self.card_revision(card["id"]),
                         "card_id": card["id"],
                         "repair_order": {
                             "number": number,
@@ -3878,6 +3954,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "31",
@@ -4006,6 +4083,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "501",
@@ -4067,6 +4145,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "64",
@@ -5192,6 +5271,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(created["id"]),
                 "card_id": created["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "2000"}],
@@ -5420,6 +5500,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         card = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [
@@ -5539,6 +5620,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(created["id"]),
                 "card_id": created["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "2000"}],
@@ -6095,6 +6177,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "10",
@@ -6616,7 +6699,12 @@ class CardServiceTests(CardServiceCase):
     def test_archived_card_cannot_be_modified(self) -> None:
         created = self.service.create_card({"title": "Архив", "deadline": {"days": 1, "hours": 0}})
         card_id = created["card"]["id"]
-        self.service.archive_card({"card_id": card_id})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+            }
+        )
 
         with self.assertRaises(ServiceError) as archived_error:
             self.service.update_card({"card_id": card_id, "title": "Нельзя"})
@@ -6793,7 +6881,12 @@ class CardServiceTests(CardServiceCase):
                 }
             )
             card_id = created["card"]["id"]
-            self.service.archive_card({"card_id": card_id})
+            self.service.archive_card(
+                {
+                    "expected_updated_at": self.card_revision(card_id),
+                    "card_id": card_id,
+                }
+            )
             archived_ids.append(card_id)
 
         snapshot = self.service.get_board_snapshot()
@@ -6852,7 +6945,12 @@ class CardServiceTests(CardServiceCase):
                 "deadline": {"hours": 2},
             }
         )
-        self.service.archive_card({"card_id": created["card"]["id"]})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(created["card"]["id"]),
+                "card_id": created["card"]["id"],
+            }
+        )
 
         snapshot = self.service.get_board_snapshot({"compact": True, "include_archive": False})
 
@@ -6910,7 +7008,12 @@ class CardServiceTests(CardServiceCase):
                     }
                 )
                 card_id = created["card"]["id"]
-                self.service.archive_card({"card_id": card_id})
+                self.service.archive_card(
+                    {
+                        "expected_updated_at": self.card_revision(card_id),
+                        "card_id": card_id,
+                    }
+                )
                 archived_ids.append(card_id)
 
         archived_cards = [card for card in self.store.read_bundle()["cards"] if card.archived]
@@ -6928,7 +7031,12 @@ class CardServiceTests(CardServiceCase):
                         "deadline": {"hours": 1},
                     }
                 )
-                self.service.archive_card({"card_id": created["card"]["id"]})
+                self.service.archive_card(
+                    {
+                        "expected_updated_at": self.card_revision(created["card"]["id"]),
+                        "card_id": created["card"]["id"],
+                    }
+                )
                 plain_ids.append(created["card"]["id"])
 
             repair_order_ids: list[str] = []
@@ -6943,6 +7051,7 @@ class CardServiceTests(CardServiceCase):
                 card_id = created["card"]["id"]
                 self.service.update_card(
                     {
+                        "expected_updated_at": self.card_revision(card_id),
                         "card_id": card_id,
                         "repair_order": {
                             "works": [
@@ -6963,7 +7072,12 @@ class CardServiceTests(CardServiceCase):
                     }
                 )
                 self.service.set_repair_order_status({"card_id": card_id, "status": "closed"})
-                self.service.archive_card({"card_id": card_id})
+                self.service.archive_card(
+                    {
+                        "expected_updated_at": self.card_revision(card_id),
+                        "card_id": card_id,
+                    }
+                )
                 repair_order_ids.append(card_id)
 
         archived_cards = [card for card in self.store.read_bundle()["cards"] if card.archived]
@@ -7058,7 +7172,12 @@ class CardServiceTests(CardServiceCase):
                     "deadline": {"hours": 6},
                 }
             )
-            self.service.archive_card({"card_id": archived_card["card"]["id"]})
+            self.service.archive_card(
+                {
+                    "expected_updated_at": self.card_revision(archived_card["card"]["id"]),
+                    "card_id": archived_card["card"]["id"],
+                }
+            )
 
         review_moment = base + timedelta(hours=50)
         with (
@@ -7337,6 +7456,7 @@ class CardServiceTests(CardServiceCase):
 
         updated = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -7436,6 +7556,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         updated_cashless = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_cashless["id"]),
                 "card_id": card_cashless["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "1000"}],
@@ -7459,6 +7580,7 @@ class CardServiceTests(CardServiceCase):
 
         updated_mixed = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_cashless["id"]),
                 "card_id": card_cashless["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "1000"}],
@@ -7497,6 +7619,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         updated_maria = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_maria["id"]),
                 "card_id": card_maria["id"],
                 "repair_order": {
                     "works": [{"name": "Осмотр", "quantity": "1", "price": "1000"}],
@@ -7536,6 +7659,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],
@@ -7604,6 +7728,7 @@ class CardServiceTests(CardServiceCase):
 
         first_order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],
@@ -7623,6 +7748,7 @@ class CardServiceTests(CardServiceCase):
 
         second_order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],
@@ -7657,6 +7783,7 @@ class CardServiceTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],
@@ -7712,6 +7839,7 @@ class CardServiceTests(CardServiceCase):
                 with self.assertRaises(ServiceError) as error:
                     self.service.update_card(
                         {
+                            "expected_updated_at": self.card_revision(card["id"]),
                             "card_id": card["id"],
                             "repair_order": {
                                 "works": [{"name": "Работы", "quantity": "1", "price": "6000"}],
@@ -7753,6 +7881,7 @@ class CardServiceTests(CardServiceCase):
             )["card"]
             result = self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(created["id"]),
                     "card_id": created["id"],
                     "repair_order": {
                         "works": [{"name": "Ремонт", "quantity": "1", "price": subtotal}],
@@ -7951,6 +8080,7 @@ class CardServiceTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(first["card"]["id"]),
                 "card_id": first["card"]["id"],
                 "repair_order": {
                     "client": "Иван",
@@ -7962,6 +8092,7 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(second["card"]["id"]),
                 "card_id": second["card"]["id"],
                 "repair_order": {
                     "client": "Пётр",
@@ -8006,6 +8137,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -8054,6 +8186,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Пётр",
@@ -8082,6 +8215,7 @@ class CardServiceTests(CardServiceCase):
 
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(second["card"]["id"]),
                 "card_id": second["card"]["id"],
                 "repair_order": {
                     "client": "Пётр",
@@ -8098,6 +8232,7 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(first["card"]["id"]),
                 "card_id": first["card"]["id"],
                 "repair_order": {
                     "client": "Иван",
@@ -8132,6 +8267,7 @@ class CardServiceTests(CardServiceCase):
         self.service.get_repair_order({"card_id": second_id})
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(first_id),
                 "card_id": first_id,
                 "repair_order": {
                     "works": [{"name": "Первичная диагностика", "quantity": "1", "price": "900"}]
@@ -8232,6 +8368,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as immutable:
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(second["card"]["id"]),
                     "card_id": second["card"]["id"],
                     "repair_order": {
                         **second_order,
@@ -8270,6 +8407,7 @@ class CardServiceTests(CardServiceCase):
 
         created_order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "257",
@@ -8291,6 +8429,7 @@ class CardServiceTests(CardServiceCase):
         with self.assertRaises(ServiceError) as immutable:
             self.service.update_card(
                 {
+                    "expected_updated_at": self.card_revision(card["id"]),
                     "card_id": card["id"],
                     "repair_order": {
                         **created_order,
@@ -8333,6 +8472,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "214",
@@ -8405,6 +8545,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "305",
@@ -8487,6 +8628,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "306",
@@ -8541,6 +8683,7 @@ class CardServiceTests(CardServiceCase):
         card_id = card["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "301",
@@ -8597,6 +8740,7 @@ class CardServiceTests(CardServiceCase):
         card_id = card["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "number": "302",
@@ -8647,6 +8791,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "303",
@@ -8679,6 +8824,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "304",
@@ -8931,6 +9077,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "213",
@@ -8995,6 +9142,7 @@ class CardServiceTests(CardServiceCase):
         )["card"]
         order = self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card["id"]),
                 "card_id": card["id"],
                 "repair_order": {
                     "number": "214",
@@ -9125,6 +9273,7 @@ class CardServiceTests(CardServiceCase):
 
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(first["card"]["id"]),
                 "card_id": first["card"]["id"],
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -9142,6 +9291,7 @@ class CardServiceTests(CardServiceCase):
         )
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(second["card"]["id"]),
                 "card_id": second["card"]["id"],
                 "repair_order": {
                     "client": "Петр Петров",
@@ -9227,6 +9377,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван Иванов",
@@ -9286,6 +9437,7 @@ class CardServiceTests(CardServiceCase):
 
         works = self.service.replace_repair_order_works(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "rows": [
                     {"name": "Диагностика", "quantity": "1", "price": "1500", "total": ""},
@@ -9298,6 +9450,7 @@ class CardServiceTests(CardServiceCase):
 
         materials = self.service.replace_repair_order_materials(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "rows": [
                     {"name": "Очиститель контактов", "quantity": "2", "price": "350", "total": ""},
@@ -9403,6 +9556,7 @@ class CardServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "РУЧНОЙ КЛИЕНТ",
@@ -9484,6 +9638,7 @@ class CardServiceTests(CardServiceCase):
         card_id = current["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "materials": [{"name": "ATF", "quantity": "", "price": "", "total": ""}],

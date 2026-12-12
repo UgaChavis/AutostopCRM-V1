@@ -16,6 +16,7 @@ from ..models import (
     Card,
     Column,
     StickyNote,
+    normalize_actor_name,
     normalize_text,
     parse_datetime,
     short_entity_id,
@@ -49,6 +50,7 @@ from .snapshot_cache import (
 from .snapshot_event_page import (
     encode_event_page_cursor,
     event_page_key,
+    is_review_relevant_event,
     redacted_event_page_item,
 )
 
@@ -150,7 +152,10 @@ class SnapshotService:
         event_counts: dict[str, int],
         viewer_username: str | None,
         compact: bool = False,
+        receipts_applied: bool = False,
     ) -> list[dict]:
+        if not receipts_applied:
+            cards = self._store.cards_for_viewer(cards, viewer_username)
         return [
             self._serialize_card(
                 card,
@@ -287,6 +292,10 @@ class SnapshotService:
             compact_cards=compact_cards,
             include_archive=include_archive,
             archive_limit=archive_limit,
+        ) + (
+            self._store.change_feed_store.card_receipt_revision(
+                normalize_actor_name(viewer_username, default="")
+            ),
         )
         if compact_cards:
             signature = self._store._current_read_bundle_cache_signature()
@@ -313,6 +322,8 @@ class SnapshotService:
                 if include_archive
                 else []
             )
+            visible = self._store.cards_for_viewer(cards + archive, viewer_username)
+            cards, archive = visible[: len(cards)], visible[len(cards) :]
             stickies = self._stickies(bundle["stickies"])
             column_labels, event_counts = self._card_serialization_context(
                 cards + archive,
@@ -342,6 +353,7 @@ class SnapshotService:
                 event_counts=event_counts,
                 viewer_username=viewer_username,
                 compact=compact_cards,
+                receipts_applied=True,
             )
             serialized_archive = self._serialize_cards_payload(
                 archive,
@@ -349,6 +361,7 @@ class SnapshotService:
                 event_counts=event_counts,
                 viewer_username=viewer_username,
                 compact=compact_cards,
+                receipts_applied=True,
             )
             serialized_stickies = [self._serialize_sticky(sticky) for sticky in stickies]
             serialized_settings = public_snapshot_settings(
@@ -424,6 +437,10 @@ class SnapshotService:
             compact_cards=compact_cards,
             include_archive=include_archive,
             archive_limit=archive_limit,
+        ) + (
+            self._store.change_feed_store.card_receipt_revision(
+                normalize_actor_name(viewer_username, default="")
+            ),
         )
         signature = self._store._current_read_bundle_cache_signature()
         cache_entry = self._snapshot_cache.get(signature, cache_key)
@@ -441,6 +458,8 @@ class SnapshotService:
                     if include_archive
                     else []
                 )
+                visible = self._store.cards_for_viewer(cards + archive, viewer_username)
+                cards, archive = visible[: len(cards)], visible[len(cards) :]
                 stickies = self._stickies(bundle["stickies"])
                 events = bundle["events"] if cards or archive else ()
                 revision = self._snapshot_revision(
@@ -977,7 +996,8 @@ class SnapshotService:
             events=bundle["events"],
             include_private=operator_can_access_employees_cashboxes(payload),
         )
-        for score, card, fields in limited_matches:
+        visible = self._store.cards_for_viewer(limited_cards, viewer_username)
+        for (score, _, fields), card in zip(limited_matches, visible, strict=True):
             bundle.require_card_identity(card)
             serialized = self._serialize_card(
                 card,
@@ -1047,7 +1067,7 @@ class SnapshotService:
         read_warnings = bundle.card_warnings(card) + bundle.card_link_warnings(card)
         card_events = (event for event in bundle["events"] if event.card_id == card.id)
         card_data = self._serialize_card(
-            card,
+            self._store.cards_for_viewer([card], self._viewer_username(payload))[0],
             column_labels=self._column_labels(bundle["columns"]),
             event_counts=_event_counts(
                 card_events, include_private=operator_can_access_employees_cashboxes(payload)
@@ -1259,9 +1279,7 @@ class SnapshotService:
     ) -> list[dict[str, Any]]:
         ordered_events = sorted(events, key=lambda event: event.timestamp, reverse=True)
         selected = [
-            event
-            for event in ordered_events[: limit * 4]
-            if self._is_review_relevant_event(event.action)
+            event for event in ordered_events[: limit * 4] if is_review_relevant_event(event.action)
         ][:limit]
         reviewable = self._wall_events(
             visible_audit_events(payload, selected), cards_by_id, column_labels
@@ -1278,27 +1296,6 @@ class SnapshotService:
             }
             for event in reviewable
         ]
-
-    def _is_review_relevant_event(self, action: str) -> bool:
-        action = str(action or "").strip().lower()
-        if action in {
-            "card_created",
-            "card_moved",
-            "card_archived",
-            "card_restored",
-            "description_changed",
-            "title_changed",
-            "vehicle_changed",
-            "vehicle_profile_updated",
-            "signal_changed",
-            "signal_indicator_changed",
-            "timer_started",
-            "timer_restarted",
-            "timer_stopped",
-            "tags_changed",
-        }:
-            return True
-        return "repair_order_" in action
 
     def _build_review_board_text(
         self,

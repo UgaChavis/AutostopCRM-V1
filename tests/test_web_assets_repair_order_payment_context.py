@@ -14,6 +14,8 @@ def functions(*names: str) -> str:
     source = SOURCE.read_text(encoding="utf-8")
     chunks: list[str] = []
     dependencies = (
+        "captureViewerRequestContext",
+        "readCashboxOptions",
         "repairOrderWriteNeedsVerification",
         "repairOrderNeedsVerification",
         "repairOrderVerificationMessage",

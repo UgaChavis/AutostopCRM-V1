@@ -100,6 +100,21 @@ DOCUMENT_WORKFLOW_OPERATIONS = frozenset(
         "update_display_dashboard_message",
     }
 )
+# Only these native handlers are side-effect free. New operations must opt in.
+NATIVE_READ_OPERATIONS = frozenset(
+    {
+        "list_inventory_items",
+        "search_inventory_items",
+        "get_inventory_item",
+        "list_inventory_movements",
+        "download_repair_order_print_pdf",
+        "create_document_without_card_pdf",
+        "list_shared_files",
+        "get_shared_file_info",
+        "download_shared_file",
+        "download_store_quote_vin_photo",
+    }
+)
 DOCUMENT_VIRTUAL_OPERATIONS = {
     "save_completion_act_form": "/api/save_completion_act_form",
     "reset_completion_act_form": "/api/reset_completion_act_form",
@@ -116,4 +131,5 @@ __all__ = [
     "FINANCE_VIRTUAL_OPERATIONS",
     "FINANCE_WORKFLOW_OPERATIONS",
     "INVENTORY_WORKFLOW_OPERATIONS",
+    "NATIVE_READ_OPERATIONS",
 ]

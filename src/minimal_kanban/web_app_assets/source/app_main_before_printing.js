@@ -386,6 +386,7 @@
       cardClientMutationRequest: null,
       cardTimerRequest: null,
       pendingCardClientId: '',
+      pendingCardClientVersion: '',
       clientSuggestionFocusIndex: -1,
       clientSuggestionQuery: '',
       pendingCardClientVehicleId: '',
@@ -1536,71 +1537,30 @@
     }
 
     function hydrateEmployeesUiRefs() {
-      els.employeesModal = document.getElementById('employeesModal');
-      els.employeeSalaryModal = document.getElementById('employeeSalaryModal');
-      els.employeeSalaryReconciliationPeriodModal = document.getElementById('employeeSalaryReconciliationPeriodModal');
-      els.employeesList = document.getElementById('employeesList');
-      els.employeesCardMode = document.getElementById('employeesCardMode');
-      els.employeesProfilePanel = document.getElementById('employeesProfilePanel');
-      els.employeesReportPanel = document.getElementById('employeesReportPanel');
-      els.employeesReadOnlyNotice = document.getElementById('employeesReadOnlyNotice');
-      els.employeesDetailsPanel = document.getElementById('employeesDetailsPanel');
-      els.employeesReportShell = document.getElementById('employeesReportShell');
-      els.employeesMonthInput = document.getElementById('employeesMonthInput');
-      els.employeeSalaryReconciliationPeriodMode = document.getElementById('employeeSalaryReconciliationPeriodMode');
-      els.employeeSalaryReconciliationDaysInput = document.getElementById('employeeSalaryReconciliationDaysInput');
-      els.employeeSalaryReconciliationDaysField = document.getElementById('employeeSalaryReconciliationDaysField');
-      els.employeeSalaryReconciliationDateFromInput = document.getElementById('employeeSalaryReconciliationDateFromInput');
-      els.employeeSalaryReconciliationDateToInput = document.getElementById('employeeSalaryReconciliationDateToInput');
-      els.employeeSalaryReconciliationDateFromField = document.getElementById('employeeSalaryReconciliationDateFromField');
-      els.employeeSalaryReconciliationDateToField = document.getElementById('employeeSalaryReconciliationDateToField');
-      els.employeeSalaryReconciliationPeriodTitle = document.getElementById('employeeSalaryReconciliationPeriodTitle');
-      els.employeeSalaryReconciliationOpenButton = document.getElementById('employeeSalaryReconciliationOpenButton');
-      els.employeeSalaryReconciliationCancelButton = document.getElementById('employeeSalaryReconciliationCancelButton');
-      els.employeesMeta = document.getElementById('employeesMeta');
-      els.employeesReportMeta = document.getElementById('employeesReportMeta');
-      els.employeesDetailsMeta = document.getElementById('employeesDetailsMeta');
-      els.employeesDetailTable = document.getElementById('employeesDetailTable');
-      els.employeesCreateButton = document.getElementById('employeesCreateButton');
-      els.employeeNameInput = document.getElementById('employeeNameInput');
-      els.employeeMiddleNameInput = document.getElementById('employeeMiddleNameInput');
-      els.employeePositionInput = document.getElementById('employeePositionInput');
-      els.employeeSalaryModeInput = document.getElementById('employeeSalaryModeInput');
-      els.employeeBaseSalaryInput = document.getElementById('employeeBaseSalaryInput');
-      els.employeeWorkPercentInput = document.getElementById('employeeWorkPercentInput');
-      els.employeeMaterialPercentInput = document.getElementById('employeeMaterialPercentInput');
-      els.employeeRepairOrderPercentInput = document.getElementById('employeeRepairOrderPercentInput');
-      els.employeeIncentivesList = document.getElementById('employeeIncentivesList');
-      els.employeeIncentiveAddChoices = document.getElementById('employeeIncentiveAddChoices');
-      els.employeeShiftAccrualButton = document.getElementById('employeeShiftAccrualButton');
-      els.employeeShiftAccrualDialog = document.getElementById('employeeShiftAccrualDialog');
-      els.employeeShiftAccrualAmountInput = document.getElementById('employeeShiftAccrualAmountInput');
-      els.employeeShiftAccrualConfirmButton = document.getElementById('employeeShiftAccrualConfirmButton');
-      els.employeeShiftAccrualCancelButton = document.getElementById('employeeShiftAccrualCancelButton');
-      els.employeeActiveInput = document.getElementById('employeeActiveInput');
-      els.employeeSaveButton = document.getElementById('employeeSaveButton');
-      els.employeeDeleteButton = document.getElementById('employeeDeleteButton');
-      els.employeeSalaryTitle = document.getElementById('employeeSalaryTitle');
-      els.employeeSalaryBalance = document.getElementById('employeeSalaryBalance');
-      els.employeeSalarySummary = document.getElementById('employeeSalarySummary');
-      els.employeeSalaryJournalMeta = document.getElementById('employeeSalaryJournalMeta');
-      els.employeeSalaryJournalTable = document.getElementById('employeeSalaryJournalTable');
-      els.employeeSalaryResetButton = document.getElementById('employeeSalaryResetButton');
-      els.employeeSalaryPayoutButton = document.getElementById('employeeSalaryPayoutButton');
-      els.employeeSalaryAdvanceButton = document.getElementById('employeeSalaryAdvanceButton');
-      els.employeeSalaryActionDialog = document.getElementById('employeeSalaryActionDialog');
-      els.employeeSalaryActionTitle = document.getElementById('employeeSalaryActionTitle');
-      els.employeeSalaryAmountInput = document.getElementById('employeeSalaryAmountInput');
-      els.employeeSalaryCashboxSelect = document.getElementById('employeeSalaryCashboxSelect');
-      els.employeeSalaryActionConfirmButton = document.getElementById('employeeSalaryActionConfirmButton');
-      els.employeeSalaryActionCancelButton = document.getElementById('employeeSalaryActionCancelButton');
-      els.employeeSalaryAdvanceDialog = document.getElementById('employeeSalaryAdvanceDialog');
-      els.employeeSalaryAdvanceTitle = document.getElementById('employeeSalaryAdvanceTitle');
-      els.employeeSalaryAdvanceAmountInput = document.getElementById('employeeSalaryAdvanceAmountInput');
-      els.employeeSalaryAdvanceCashboxSelect = document.getElementById('employeeSalaryAdvanceCashboxSelect');
-      els.employeeSalaryAdvanceCommentInput = document.getElementById('employeeSalaryAdvanceCommentInput');
-      els.employeeSalaryAdvanceConfirmButton = document.getElementById('employeeSalaryAdvanceConfirmButton');
-      els.employeeSalaryAdvanceCancelButton = document.getElementById('employeeSalaryAdvanceCancelButton');
+      for (const id of [
+        'employeesModal', 'employeeSalaryModal', 'employeeSalaryReconciliationPeriodModal',
+        'employeesList', 'employeesCardMode', 'employeesProfilePanel',
+        'employeesReportPanel', 'employeesReadOnlyNotice', 'employeesDetailsPanel',
+        'employeesReportShell', 'employeesMonthInput', 'employeeSalaryReconciliationPeriodMode',
+        'employeeSalaryReconciliationDaysInput', 'employeeSalaryReconciliationDaysField', 'employeeSalaryReconciliationDateFromInput',
+        'employeeSalaryReconciliationDateToInput', 'employeeSalaryReconciliationDateFromField', 'employeeSalaryReconciliationDateToField',
+        'employeeSalaryReconciliationPeriodTitle', 'employeeSalaryReconciliationOpenButton', 'employeeSalaryReconciliationCancelButton',
+        'employeesMeta', 'employeesReportMeta', 'employeesDetailsMeta',
+        'employeesDetailTable', 'employeesCreateButton', 'employeeNameInput',
+        'employeeMiddleNameInput', 'employeePositionInput', 'employeeSalaryModeInput',
+        'employeeBaseSalaryInput', 'employeeWorkPercentInput', 'employeeMaterialPercentInput',
+        'employeeRepairOrderPercentInput', 'employeeIncentivesList', 'employeeIncentiveAddChoices',
+        'employeeShiftAccrualButton', 'employeeShiftAccrualDialog', 'employeeShiftAccrualAmountInput',
+        'employeeShiftAccrualConfirmButton', 'employeeShiftAccrualCancelButton', 'employeeActiveInput',
+        'employeeSaveButton', 'employeeDeleteButton', 'employeeSalaryTitle',
+        'employeeSalaryBalance', 'employeeSalarySummary', 'employeeSalaryJournalMeta',
+        'employeeSalaryJournalTable', 'employeeSalaryResetButton', 'employeeSalaryPayoutButton',
+        'employeeSalaryAdvanceButton', 'employeeSalaryActionDialog', 'employeeSalaryActionTitle',
+        'employeeSalaryAmountInput', 'employeeSalaryCashboxSelect', 'employeeSalaryActionConfirmButton',
+        'employeeSalaryActionCancelButton', 'employeeSalaryAdvanceDialog', 'employeeSalaryAdvanceTitle',
+        'employeeSalaryAdvanceAmountInput', 'employeeSalaryAdvanceCashboxSelect', 'employeeSalaryAdvanceCommentInput',
+        'employeeSalaryAdvanceConfirmButton', 'employeeSalaryAdvanceCancelButton',
+      ]) els[id] = document.getElementById(id);
     }
 
     function hydrateRepairOrderPaymentsUiRefs() {
@@ -5192,6 +5152,7 @@
     function applyClientSuggestionToVehicleProfile(client, vehicle = null, { createNewVehicle = false } = {}) {
       if (!client) return;
       state.pendingCardClientId = client.id || '';
+      state.pendingCardClientVersion = client.updated_at || '';
       state.pendingCardClientVehicleId = createNewVehicle ? '' : String(vehicle?.id || '').trim();
       state.pendingCreateClientVehicleFromCard = Boolean(createNewVehicle);
       const profile = cloneVehicleProfile(state.vehicleProfileDraft || emptyVehicleProfile());
@@ -5263,7 +5224,7 @@
     }
 
     async function chooseClientSuggestion(clientId, vehicleKey = '', { createNewVehicle = false } = {}) {
-      const client = state.clientSuggestions.find((item) => item.id === clientId);
+      let client = state.clientSuggestions.find((item) => item.id === clientId);
       if (!client) return;
       if (!cardVehicleNumbersCanSave() || !cardVehicleTextCanSave()) return;
       const context = beginCardScopedRequest('cardClientMutationRequest', { allowNew: true });
@@ -5284,11 +5245,14 @@
         if (selectedVehicle && (!String(selectedVehicle?.id || '').trim() || selectedVehicle?.card_id)) {
           selectedVehicle = await ensureStableClientSuggestionVehicle(clientId, selectedVehicle, context);
           if (!context.isCurrent() || !selectedVehicle?.id) return;
+          client = state.clientSuggestions.find((item) => item.id === clientId);
+          if (!client) return;
         }
         applyClientSuggestionToVehicleProfile(client, selectedVehicle, { createNewVehicle });
         hideClientSuggestions();
         if (context.cardId) {
           const linked = await module.linkActiveCardToClient(clientId, {
+            clientVersion: client.updated_at,
             clientVehicleId: selectedVehicle?.id || '',
             createVehicleFromCard: createNewVehicle,
             context,
@@ -11349,6 +11313,29 @@
       }
     }
 
+    // Salary and payment selectors may request the same list while opening.
+    // Polling and full workspace loads have different cancellation and receipt rules.
+    function readCashboxOptions() {
+      const pending = state.cashboxOptionsRequest;
+      if (pending?.isCurrent()) return pending.promise;
+      const viewer = captureViewerRequestContext();
+      const access = state.employeesCashboxesAccessRevision;
+      const seq = state.cashboxesRequestSeq;
+      const request = { isCurrent: () => viewer.isCurrent()
+        && access === state.employeesCashboxesAccessRevision && seq === state.cashboxesRequestSeq };
+      state.cashboxOptionsRequest = request;
+      request.promise = api('/api/list_cashboxes?limit=200').then(data => {
+        if (state.cashboxOptionsRequest !== request || !viewer.isCurrent()) return null;
+        const referencesAfterRevocation = data?.meta?.references_only === true && !state.employeesCashboxesAccess
+          && state.employeesCashboxesAccessRevision === access + 1;
+        if (seq !== state.cashboxesRequestSeq && !referencesAfterRevocation) return null;
+        return data;
+      }).finally(() => {
+        if (state.cashboxOptionsRequest === request) state.cashboxOptionsRequest = null;
+      });
+      return request.promise;
+    }
+
     async function ensureRepairOrderPaymentCashboxes(context = null) {
       const isCurrent = context?.isCurrent || (() => true);
       const accessRevision = state.employeesCashboxesAccessRevision;
@@ -11357,7 +11344,8 @@
         renderRepairOrderPaymentCashboxOptions(els.repairOrderPaymentCashbox?.value || '');
         return { cashboxes: state.cashboxes };
       }
-      const data = await api('/api/list_cashboxes?limit=200');
+      const data = await readCashboxOptions();
+      if (!data) return null;
       const referencesOnly = data?.meta?.references_only === true;
       if (!isCurrent() || (referencesOnly && state.employeesCashboxesAccess)) return null;
       // api() can revoke full access while processing this very list of permitted names.
@@ -16286,6 +16274,7 @@
     }
 
     function invalidateCashboxesCache() {
+      state.cashboxOptionsRequest = null;
       state.cashboxesLoaded = false;
       state.cashboxesReferencesOnly = false;
       state.cashboxJournalData = null;
@@ -17082,7 +17071,7 @@
       try {
         const data = await api('/api/archive_card', {
           method: 'POST',
-          body: { card_id: context.cardId, actor_name: context.actorName, source: 'ui' },
+          body: { card_id: context.cardId, expected_updated_at: state.activeCard?.updated_at, actor_name: context.actorName, source: 'ui' },
         });
         if (!context.isCurrent()) return;
         const applied = Boolean(data?.card && applyArchivedCardPatch(data.card));

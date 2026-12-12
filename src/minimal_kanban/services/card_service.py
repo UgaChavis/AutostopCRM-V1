@@ -132,6 +132,7 @@ from .card_attachments import _ATTACHMENT_TYPE_SPECS as _ATTACHMENT_TYPE_SPECS
 from .card_attachments import _ATTACHMENT_XML_READ_MAX_BYTES as _ATTACHMENT_XML_READ_MAX_BYTES
 from .card_attachments import _OLE_MAGIC as _OLE_MAGIC
 from .card_attachments import CardAttachmentsMixin
+from .card_create_receipt import CardCreateReceipt
 from .card_ordering import ordered_active_card_ids_by_column
 from .card_search_index import CardSearchIndex
 from .card_service_bulk import CardServiceBulkMixin
@@ -146,7 +147,7 @@ from .card_service_finance import (
     CardServiceFinanceMixin,
 )
 from .card_service_inventory import CardServiceInventoryMixin
-from .card_service_manager import CardServiceManagerMixin
+from .card_service_manager import _MANAGER_DEFAULT_LIMIT, CardServiceManagerMixin
 from .card_service_payment_links import CardServicePaymentLinksMixin
 from .card_service_payroll import CardServicePayrollMixin
 from .card_service_repair_order_search import (
@@ -198,7 +199,6 @@ _CARD_AI_DTC_PATTERN = re.compile(r"\b[PBCU][0-9]{4}\b", re.IGNORECASE)
 _READY_CARD_TAG_NORMALIZED = normalize_tag_label(READY_CARD_TAG_LABEL)
 _CASH_EXPENSE_NOTE_MIN_CHARS = 10
 _MANAGER_DEFAULT_MIN_DEADLINE_SECONDS = 2 * 24 * 60 * 60
-_MANAGER_DEFAULT_LIMIT = 50
 _MANAGER_WAIT_PAYMENT_TAG_LABEL = "ЖДЕТ ОПЛАТЫ"
 _MANAGER_WAIT_PAYMENT_TAG_ALIASES = {
     normalize_tag_label(value)
@@ -641,7 +641,7 @@ class CardService(
             self._fail("agent_runtime_unavailable", "AI агент не подключён.", status_code=503)
         return self._agent_control.agent_enqueue_task(payload)
 
-    def create_card(self, payload: dict) -> dict:
+    def create_card(self, payload: dict, *, require_client_revision: bool = False) -> dict:
         with self._lock:
             client_id = normalize_text(payload.get("client_id"), default="")
             bundle = self._read_bundle_for_update(
@@ -653,6 +653,35 @@ class CardService(
             events = bundle["events"]
             column_labels = self._column_labels(columns)
             actor_name, source = self._audit_identity(payload, default_source="api")
+            receipt = CardCreateReceipt.prepare(payload, actor_name, source)
+            if receipt is not None:
+                existing_id = receipt.existing_card_id(bundle["settings"])
+                if existing_id is not None:
+                    existing = self._find_card(cards, existing_id)
+                    return {
+                        "card": self._serialize_card(
+                            existing,
+                            events,
+                            column_labels=column_labels,
+                            viewer_username=actor_name,
+                        ),
+                        "replayed": True,
+                    }
+            if payload.get("receipt_only"):
+                self._fail(
+                    "card_create_receipt_missing",
+                    "Сверьте результат создания карточки.",
+                    status_code=409,
+                )
+            linked_vehicle = payload.get("client_vehicle_id") or payload.get("vehicle_id")
+            if payload.get("vehicle_id") and linked_vehicle != payload["vehicle_id"]:
+                self._fail("validation_error", "Указаны разные ID автомобиля.")
+            if not client_id and (
+                linked_vehicle
+                or payload.get("expected_client_updated_at") is not None
+                or payload.get("create_vehicle_from_card")
+            ):
+                self._fail("validation_error", "Укажите точный ID клиента.")
             vehicle = self._validated_vehicle(payload.get("vehicle", ""))
             vehicle_profile = self._validated_vehicle_profile_create(payload.get("vehicle_profile"))
             vehicle = self._resolved_card_vehicle_label(vehicle, vehicle_profile)
@@ -691,6 +720,19 @@ class CardService(
             )
             if client_id:
                 client = self._find_client(clients, client_id)
+                if (
+                    require_client_revision or source == "mcp" or receipt is not None
+                ) and "expected_client_updated_at" not in payload:
+                    self._fail(
+                        "validation_error",
+                        "Нужна версия клиента.",
+                        details={"field": "expected_client_updated_at"},
+                    )
+                self._ensure_client_vehicle_expected_revision(client, payload)
+                if client.id != client_id or (
+                    linked_vehicle and payload.get("create_vehicle_from_card")
+                ):
+                    self._fail("validation_error", "Проверьте точные ID клиента и автомобиля.")
                 card.client_id = client.id
                 client_vehicle_id = self._validated_client_vehicle_id(
                     payload.get("client_vehicle_id") or payload.get("vehicle_id")
@@ -709,6 +751,10 @@ class CardService(
                     card.client_vehicle_id = vehicle_record.id
                 elif client_vehicle_id:
                     vehicle_record = self._find_client_vehicle(client, client_vehicle_id)
+                    if vehicle_record.id != client_vehicle_id:
+                        self._fail("validation_error", "Укажите полный ID автомобиля.")
+                    if require_client_revision or source == "mcp" or receipt is not None:
+                        self._check_requested_vehicle(vehicle_record, payload, card)
                     card.client_vehicle_id = vehicle_record.id
                     if sync_vehicle_fields:
                         self._sync_card_vehicle_fields(card, vehicle_record, overwrite=True)
@@ -736,7 +782,16 @@ class CardService(
                     "is_unread": card.is_unread,
                 },
             )
-            self._save_bundle(bundle, columns=columns, cards=cards, clients=clients, events=events)
+            if receipt is not None:
+                receipt.stage(bundle["settings"], card.id)
+            self._save_bundle(
+                bundle,
+                columns=columns,
+                cards=cards,
+                clients=clients,
+                events=events,
+                require_compare_and_swap=receipt is not None or bool(client_id),
+            )
             self._logger.info(
                 "create_card id=%s title=%s column=%s actor=%s source=%s",
                 card.id,
@@ -1239,19 +1294,22 @@ class CardService(
             columns = bundle["columns"]
             card = self._find_card(cards, payload.get("card_id"))
             actor_name = normalize_actor_name(payload.get("actor_name"), default="")
+            self._ensure_card_expected_updated_at(card, payload)
             changed = False
-            if card.is_unread and not actor_name:
+            if actor_name:
+                if card.mark_seen(actor_name):
+                    try:
+                        changed = self._store.mark_card_seen(card, actor_name, bundle.signature)
+                    except StateWriteConflictError:
+                        self._fail(
+                            "state_write_conflict",
+                            "Данные изменились параллельно. Обновите карточку.",
+                            status_code=409,
+                        )
+            elif card.is_unread:
+                # Legacy anonymous callers change the global flag.
                 card.is_unread = False
                 changed = True
-            if actor_name:
-                changed = (
-                    card.mark_seen(
-                        actor_name,
-                        seen_at=card.notification_updated_at or card.updated_at or card.created_at,
-                    )
-                    or changed
-                )
-            if changed:
                 self._save_bundle(bundle, columns=columns, cards=cards, events=events)
             return {
                 "card": self._serialize_card(
@@ -1590,6 +1648,7 @@ class CardService(
             ]
             stale_summary_cards = [card for card in active_cards if card.board_summary_stale()]
             missing_cards = [card for card in active_cards if self._manager_missing_kinds(card)]
+            clients_by_id = {client.id: client for client in bundle["clients"]}
             ready_unpaid_cards = self._manager_ready_unpaid_cards(
                 active_cards, ready_column_ids=ready_column_ids
             )
@@ -1601,6 +1660,7 @@ class CardService(
             repair_order_issues = self._manager_repair_order_issue_items(
                 cards,
                 columns,
+                inventory_movements=bundle["inventory_movements"],
                 limit=limit,
             )
             column_counts: dict[str, int] = {}
@@ -1641,7 +1701,9 @@ class CardService(
                         for card in missing_cards[:limit]
                     ],
                     "ready_unpaid": [
-                        self._manager_ready_unpaid_item(card, column_labels, now=now)
+                        self._manager_ready_unpaid_item(
+                            card, column_labels, now=now, client=clients_by_id.get(card.client_id)
+                        )
                         for card in ready_unpaid_cards[:limit]
                     ],
                     "inbox": [
@@ -1670,12 +1732,15 @@ class CardService(
             ready_column_ids = self._manager_ready_column_ids(columns)
             active_cards = [card for card in bundle["cards"] if not card.archived]
             now = utc_now()
+            clients_by_id = {client.id: client for client in bundle["clients"]}
             cards = self._manager_ready_unpaid_cards(
                 active_cards, ready_column_ids=ready_column_ids
             )
             return {
                 "cards": [
-                    self._manager_ready_unpaid_item(card, column_labels, now=now)
+                    self._manager_ready_unpaid_item(
+                        card, column_labels, now=now, client=clients_by_id.get(card.client_id)
+                    )
                     for card in cards[:limit]
                 ],
                 "meta": {
@@ -1776,77 +1841,9 @@ class CardService(
             return self._manager_repair_order_issue_items(
                 bundle["cards"],
                 bundle["columns"],
+                inventory_movements=bundle["inventory_movements"],
                 limit=limit,
             )
-
-    def audit_client_links(self, payload: dict | None = None) -> dict:
-        with self._lock:
-            payload = payload or {}
-            limit = self._validated_limit(
-                payload.get("limit"), default=_MANAGER_DEFAULT_LIMIT, maximum=200
-            )
-            candidate_limit = self._validated_numeric_limit(
-                payload.get("candidate_limit"),
-                field="candidate_limit",
-                default=3,
-                maximum=10,
-            )
-            redact_private = self._validated_optional_bool(payload, "redact_private", default=True)
-            bundle = self._store.read_bundle()
-            cards = bundle["cards"]
-            clients = bundle["clients"]
-            column_labels = self._column_labels(bundle["columns"])
-            now = utc_now()
-            items = []
-            client_search_index = self._client_search_index_for(clients)
-            related_fields_by_client_id = self._client_related_vehicle_fields_index_for(
-                clients, cards
-            )
-            related_search_index_by_client_id = self._client_related_search_index(
-                related_fields_by_client_id
-            )
-            for card in cards:
-                if card.archived or card.client_id:
-                    continue
-                query = self._manager_client_link_query(card)
-                if not query:
-                    continue
-                matches = [
-                    {
-                        "score": score,
-                        "client": self._manager_client_candidate_item(
-                            client, redact_private=redact_private
-                        ),
-                    }
-                    for score, client in self._rank_client_matches(
-                        clients,
-                        query,
-                        cards,
-                        client_search_index=client_search_index,
-                        related_fields_by_client_id=related_fields_by_client_id,
-                        related_search_index_by_client_id=related_search_index_by_client_id,
-                    )[:candidate_limit]
-                    if score > 1
-                ]
-                if not matches:
-                    continue
-                item = self._manager_card_item(card, column_labels, now=now)
-                item["client_link_query"] = self._manager_redact_private_text(query)
-                item["candidates"] = matches
-                items.append(item)
-            return {
-                "cards": items[:limit],
-                "meta": {
-                    "limit": limit,
-                    "candidate_limit": candidate_limit,
-                    "total": len(items),
-                    "returned": min(limit, len(items)),
-                    "has_more": len(items) > limit,
-                    "redact_private": redact_private,
-                    "response_mode": "client_link_audit",
-                    "view_mode": "compact",
-                },
-            }
 
     def bulk_set_deadline_if_below(self, payload: dict | None = None) -> dict:
         with self._lock:
@@ -2148,6 +2145,7 @@ class CardService(
             column_labels = self._column_labels(columns)
             ready_column_ids = self._manager_ready_column_ids(columns)
             now = utc_now()
+            clients_by_id = {client.id: client for client in bundle["clients"]}
             eligible_cards = self._manager_ready_unpaid_cards(
                 [
                     card
@@ -2166,7 +2164,9 @@ class CardService(
             items = []
             for card in eligible_cards:
                 planned_changes: dict[str, Any] = {}
-                item = self._manager_ready_unpaid_item(card, column_labels, now=now)
+                item = self._manager_ready_unpaid_item(
+                    card, column_labels, now=now, client=clients_by_id.get(card.client_id)
+                )
                 if not self._manager_has_wait_payment_tag(card):
                     planned_changes["tags"] = [
                         *card.tag_items(),
@@ -2559,7 +2559,24 @@ class CardService(
     def update_repair_order(self, payload: dict | None = None) -> dict:
         with self._lock:
             payload = payload or {}
-            patch = self._validated_repair_order_patch(payload.get("repair_order"))
+            order_patch = payload.get("repair_order")
+            append = isinstance(order_patch, dict) and "append_payment" in order_patch
+            if append:
+                payment = order_patch["append_payment"]
+                if (
+                    len(order_patch) != 1
+                    or not isinstance(payment, dict)
+                    or not str(payment.get("id") or "").strip()
+                    or not payload.get("expected_cashbox_id")
+                    or payment.get("cashbox_id") != payload["expected_cashbox_id"]
+                    or payment.get("cash_transaction_id")
+                ):
+                    self._fail(
+                        "validation_error",
+                        "Для добавления нужна одна новая оплата с точным ID и проверенной кассой.",
+                    )
+                order_patch = {"payments": [payment]}
+            patch = self._validated_repair_order_patch(order_patch)
             bundle = self._read_card_bundle_for_update(payload.get("card_id", ""))
             cards = bundle["cards"]
             events = bundle["events"]
@@ -2592,7 +2609,9 @@ class CardService(
                     status_code=409,
                     details={"fields": [key for key in ("status", "closed_at") if key in patch]},
                 )
-            self._ensure_card_expected_updated_at(card, payload)
+            self._ensure_card_expected_updated_at(
+                card, payload, required=bool({"works", "materials", "payments"} & patch.keys())
+            )
             expected_cashbox_id = normalize_text(payload.get("expected_cashbox_id"), default="")
             expected_cashbox_updated_at = normalize_text(
                 payload.get("expected_cashbox_updated_at"), default="", limit=80
@@ -2621,6 +2640,17 @@ class CardService(
                             "current_updated_at": expected_cashbox.updated_at,
                         },
                     )
+            if append:
+                incoming = patch["payments"][0]
+                if any(p.id == incoming["id"] for p in card.repair_order.payments):
+                    self._fail(
+                        "duplicate_payment",
+                        "Оплата уже зарегистрирована. Проверьте заказ-наряд.",
+                        status_code=409,
+                    )
+                patch["payments"] = [p.to_storage_dict() for p in card.repair_order.payments] + [
+                    incoming
+                ]
             actor_name, source = self._audit_identity(payload, default_source="api")
             attestation_run_id = normalize_text(
                 payload.get("attestation_run_id"), default="", limit=64
@@ -3141,7 +3171,7 @@ class CardService(
                     status_code=409,
                     details={"card_id": card.id},
                 )
-            self._ensure_card_expected_updated_at(card, payload)
+            self._ensure_card_expected_updated_at(card, payload, required=True)
             actor_name, source = self._audit_identity(payload, default_source="api")
             next_payload = self._merged_repair_order_storage(
                 card.repair_order.to_storage_dict(),
@@ -4078,29 +4108,15 @@ class CardService(
     def _print_module_client(
         self, bundle: dict[str, Any], preview_card: Card
     ) -> ClientProfile | None:
-        linked_client = self._find_client_or_none(bundle["clients"], preview_card.client_id)
-        if linked_client is not None:
-            return linked_client
-        query = " ".join(
-            part
-            for part in (
-                preview_card.repair_order.client,
-                preview_card.repair_order.phone,
-                preview_card.vehicle_profile.customer_name,
-                preview_card.vehicle_profile.customer_phone,
-                *list(preview_card.vehicle_profile.customer_phones or []),
-            )
-            if part
-        ).strip()
-        if not query:
+        # A search candidate or card contact is not authority to print a
+        # different payer's legal details on an invoice.
+        client = next((c for c in bundle["clients"] if c.id == preview_card.client_id), None)
+        if client is None:
             return None
-        matches = self._rank_client_matches(bundle["clients"], query, bundle["cards"])
-        if not matches:
+        payer = " ".join(preview_card.repair_order.client.split()).casefold()
+        if payer and payer not in self._client_names(client):
             return None
-        score, candidate = matches[0]
-        if score < 8 or candidate.client_type not in {"ip", "ooo", "company"}:
-            return None
-        return candidate
+        return client
 
     def _inspection_sheet_text(self, value: Any, *, multiline: bool = False) -> str:
         if isinstance(value, list):
@@ -4184,7 +4200,16 @@ class CardService(
             events = bundle["events"]
             card = self._find_card(cards, payload.get("card_id"))
             self._ensure_not_archived(card)
-            self._ensure_card_expected_updated_at(card, payload)
+            repair_order_patch = (
+                self._validated_repair_order_patch(payload.get("repair_order"))
+                if "repair_order" in payload
+                else {}
+            )
+            self._ensure_card_expected_updated_at(
+                card,
+                payload,
+                required=bool({"works", "materials", "payments"} & repair_order_patch.keys()),
+            )
             response_mode = self._validated_response_mode(payload, default="full")
             actor_name, source = self._audit_identity(payload, default_source="api")
             ready_column_id, ready_column_changed = self._ensure_ready_column_for_bundle(
@@ -4209,7 +4234,6 @@ class CardService(
                     changed_fields.append(field_name)
             changed = bool(changed_fields)
             if "repair_order" in payload:
-                repair_order_patch = self._validated_repair_order_patch(payload.get("repair_order"))
                 if card.repair_order.status == REPAIR_ORDER_STATUS_CLOSED:
                     self._fail(
                         "repair_order_closed_read_only",
@@ -4366,6 +4390,7 @@ class CardService(
             )
             changed = card.repair_order.to_storage_dict() != next_order.to_storage_dict()
             if changed:
+                self._ensure_inventory_materials_unchanged(card.repair_order, next_order)
                 card.repair_order = next_order
                 self._touch_card(card, actor_name)
                 self._refresh_card_ai_fingerprint_if_agent_changed(card, actor_name, source)
@@ -4699,6 +4724,7 @@ class CardService(
             card = self._find_card(cards, payload.get("card_id"))
             self._ensure_not_archived(card)
             self._ensure_card_can_be_archived(card)
+            self._ensure_card_expected_updated_at(card, payload, required=True)
             actor_name, source = self._audit_identity(payload, default_source="api")
             card.archived = True
             card.ai_autofill_active = False
@@ -5084,6 +5110,15 @@ class CardService(
                 return False
             return False
 
+    def _response_card_for_viewer(self, card: Card, viewer: str | None) -> Card:
+        # A write normally already marks the actor in JSON. No-op responses
+        # also have to reflect a receipt saved by a separate browser request.
+        if viewer and card.seen_by_users.get(viewer) != (
+            card.notification_updated_at or card.updated_at
+        ):
+            return self._store.cards_for_viewer([card], viewer)[0]
+        return card
+
     def _serialize_card(
         self,
         card: Card,
@@ -5097,6 +5132,8 @@ class CardService(
         compact: bool = False,
     ) -> dict:
         if event_counts is None:
+            # Batched callers pass event counts and apply the receipts together.
+            card = self._response_card_for_viewer(card, viewer_username)
             events_count = sum(1 for event in events if event.card_id == card.id)
         else:
             events_count = event_counts.get(card.id, 0)
@@ -5138,7 +5175,10 @@ class CardService(
     ) -> dict:
         if response_mode == "compact":
             return self._manager_card_item(
-                card, column_labels, now=now or utc_now(), viewer_username=actor_name
+                self._response_card_for_viewer(card, actor_name),
+                column_labels,
+                now=now or utc_now(),
+                viewer_username=actor_name,
             )
         return self._serialize_card(
             card,
@@ -5187,7 +5227,7 @@ class CardService(
                 viewer_username=viewer_username,
                 compact=True,
             )
-            for card in selected_cards
+            for card in self._store.cards_for_viewer(selected_cards, viewer_username)
         ]
 
     def _ordered_cards_in_column(
@@ -5799,11 +5839,18 @@ class CardService(
             self._cleanup_repair_orders_directory(cards)
             self._cleanup_attachment_directories(cards)
 
-    def _ensure_card_expected_updated_at(self, card: Card, payload: dict) -> None:
-        expected_updated_at = normalize_text(
-            payload.get("expected_updated_at"), default="", limit=80
-        )
-        if expected_updated_at and expected_updated_at != card.updated_at:
+    def _ensure_card_expected_updated_at(
+        self,
+        card: Card,
+        payload: dict,
+        *,
+        required: bool = False,
+        field: str = "expected_updated_at",
+    ) -> None:
+        expected_updated_at = payload.get(field)
+        if not required and expected_updated_at in (None, ""):
+            return
+        if not expected_updated_at or expected_updated_at != card.updated_at:
             self._fail(
                 "card_update_conflict",
                 "Карточка уже изменена другим оператором. Обновите карточку и повторите правку.",
@@ -6543,10 +6590,7 @@ class CardService(
             )
         if previous_order.active_correction:
             self._ensure_correction_payments_append_only(card, previous_order, order)
-        if previous_order.active_correction:
-            self._ensure_correction_inventory_materials_unchanged(
-                previous_order, order, operation=operation
-            )
+        self._ensure_inventory_materials_unchanged(previous_order, order, operation=operation)
         self._ensure_repair_order_number_update_allowed(
             card,
             cards,
@@ -8917,42 +8961,6 @@ class CardService(
         text = _VIN_PATTERN.sub("[vin]", text)
         return " ".join(text.split())
 
-    def _manager_card_item(
-        self,
-        card: Card,
-        column_labels: dict[str, str],
-        *,
-        now: datetime | None = None,
-        viewer_username: str | None = None,
-    ) -> dict[str, Any]:
-        now = now or utc_now()
-        return {
-            "id": card.id,
-            "short_id": short_entity_id(card.id, prefix="C"),
-            "heading": card.heading(),
-            "vehicle": card.vehicle_display(),
-            "title": card.title,
-            "column": card.column,
-            "column_label": column_labels.get(card.column, card.column),
-            "tags": card.tag_labels(),
-            "status": card.status(now),
-            "indicator": card.indicator(now),
-            "remaining_seconds": card.remaining_seconds(now),
-            "deadline_total_seconds": card.deadline_total_seconds,
-            "deadline_timestamp": card.deadline_timestamp,
-            "timer_state": card.timer_state,
-            "timer_active": card.timer_is_running(),
-            "updated_at": card.updated_at,
-            "is_unread": card.is_unread_for(viewer_username),
-            "has_unseen_update": card.has_unseen_update_for(viewer_username),
-            "board_summary_present": bool(card.board_summary),
-            "board_summary_stale": card.board_summary_stale(),
-            "has_repair_order": self._card_has_repair_order(card),
-            "client_linked": bool(card.client_id),
-            "vin_present": bool(self._manager_card_vin(card)),
-            "missing": self._manager_missing_kinds(card),
-        }
-
     def _manager_repair_order_snapshot(self, card: Card) -> dict[str, Any]:
         if not self._card_has_repair_order(card):
             return {
@@ -8981,10 +8989,16 @@ class CardService(
         card: Card,
         column_labels: dict[str, str],
         *,
+        client: ClientProfile | None,
         now: datetime | None = None,
     ) -> dict[str, Any]:
         item = self._manager_card_item(card, column_labels, now=now)
         item["repair_order"] = self._manager_repair_order_snapshot(card)
+        item["payer_source"] = "repair_order.client" if card.repair_order.client else "unconfirmed"
+        item["contact_source"] = (
+            "vehicle_profile" if card.vehicle_profile.customer_phone else "unconfirmed"
+        )
+        item["client_role_issues"] = self._client_role_issues(card, client)
         item["needs_payment_followup"] = True
         item["recommended_actions"] = [
             "confirm_payment_or_handoff_status",
@@ -9106,8 +9120,14 @@ class CardService(
         cards: list[Card],
         columns: list[Column],
         *,
+        inventory_movements: list[InventoryMovement],
         limit: int,
     ) -> dict[str, Any]:
+        returned = {m.related_movement_id for m in inventory_movements if m.kind == "return"}
+        outstanding: dict[str, dict[str, InventoryMovement]] = {}
+        for movement in inventory_movements:
+            if movement.kind == "write_off" and movement.id not in returned and movement.card_id:
+                outstanding.setdefault(movement.card_id, {})[movement.id] = movement
         column_labels = self._column_labels(columns)
         ready_column_ids = self._manager_ready_column_ids(columns)
         now = utc_now()
@@ -9115,6 +9135,32 @@ class CardService(
         summary: dict[str, int] = {}
         for card in cards:
             issues = self._manager_repair_order_issues(card, ready_column_ids=ready_column_ids)
+            pending = outstanding.get(card.id, {})
+            for row in card.repair_order.materials:
+                if not row.inventory_movement_id:
+                    continue
+                movement = pending.pop(row.inventory_movement_id, None)
+                if not movement or not self._inventory_row_matches(
+                    card.repair_order, row, movement
+                ):
+                    issues.append(
+                        {
+                            "code": "inventory_material_movement_mismatch",
+                            "severity": "high",
+                            "message": "Связь материала со списанием требует проверки.",
+                            "row_id": row.id,
+                            "movement_id": row.inventory_movement_id,
+                        }
+                    )
+            for movement_id in pending:
+                issues.append(
+                    {
+                        "code": "inventory_material_row_missing",
+                        "severity": "high",
+                        "message": "У списания нет строки материала. Проверьте первичные документы.",
+                        "movement_id": movement_id,
+                    }
+                )
             if not issues:
                 continue
             for issue in issues:
@@ -9184,6 +9230,7 @@ class CardService(
             "updated_at": client.updated_at,
         }
         if redact_private:
+            payload["name"] = self._manager_redact_private_text(client.name())
             payload["phone_present"] = bool(client.phone or client.phones)
         else:
             payload["phone"] = client.phone

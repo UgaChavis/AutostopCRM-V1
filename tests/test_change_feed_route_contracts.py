@@ -225,6 +225,9 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
         card = self.service.create_card({"title": "Route repair-order correction"})["card"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Диагностика", "quantity": "1", "price": "100"}],
@@ -255,6 +258,32 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
                 "repair_order_cycle",
                 "repair_order_payroll_posting",
             },
+        )
+
+    def _exercise_order_replacement_routes(self, card_id: str, state_producers: set[str]) -> None:
+        self._invoke(
+            "/api/replace_repair_order_works",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "rows": [{"name": "Диагностика", "quantity": "1", "price": "0"}],
+            },
+            producers=state_producers,
+            entity_types={"repair_order", "repair_order_work"},
+        )
+        self._invoke(
+            "/api/replace_repair_order_materials",
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "rows": [{"name": "Фильтр", "quantity": "1", "price": "0"}],
+            },
+            producers=state_producers,
+            entity_types={"repair_order", "repair_order_material"},
         )
 
     def _exercise_completion_act_form_routes(self, card_id: str) -> None:
@@ -449,18 +478,7 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
             producers=state_producers,
             entity_types={"card"},
         )
-        self._invoke(
-            "/api/replace_repair_order_works",
-            {"card_id": card_id, "rows": [{"name": "Диагностика", "quantity": "1", "price": "0"}]},
-            producers=state_producers,
-            entity_types={"repair_order", "repair_order_work"},
-        )
-        self._invoke(
-            "/api/replace_repair_order_materials",
-            {"card_id": card_id, "rows": [{"name": "Фильтр", "quantity": "1", "price": "0"}]},
-            producers=state_producers,
-            entity_types={"repair_order", "repair_order_material"},
-        )
+        self._exercise_order_replacement_routes(card_id, state_producers)
         attachment = self._invoke(
             "/api/add_card_attachment",
             {
@@ -504,7 +522,12 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
         archive_target = self.service.create_card({"title": "Route archive target"})["card"]
         self._invoke(
             "/api/archive_card",
-            {"card_id": archive_target["id"]},
+            {
+                "expected_updated_at": self.service.get_card({"card_id": archive_target["id"]})[
+                    "card"
+                ]["updated_at"],
+                "card_id": archive_target["id"],
+            },
             producers=state_producers,
             entity_types={"card"},
         )
@@ -562,6 +585,12 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
         self._invoke(
             "/api/link_card_to_client",
             {
+                "expected_card_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "expected_client_updated_at": self.service.get_client({"client_id": client_id})[
+                    "client"
+                ]["updated_at"],
                 "card_id": card_id,
                 "client_id": client_id,
                 "client_vehicle_id": vehicle_id,

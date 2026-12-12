@@ -79,6 +79,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
         self.assertEqual(result["vehicle"]["id"], "unique-id")
         linked = self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(self.card_id),
+                "expected_client_updated_at": self.service.get_client(
+                    {"client_id": self.client_id}
+                )["client"]["updated_at"],
                 "client_id": self.client_id,
                 "card_id": self.card_id,
                 "client_vehicle_id": "unique-id",
@@ -87,6 +91,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
         self.assertEqual(linked["card"]["client_vehicle_id"], "unique-id")
         linked = self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(self.card_id),
+                "expected_client_updated_at": self.service.get_client(
+                    {"client_id": self.client_id}
+                )["client"]["updated_at"],
                 "client_id": self.client_id,
                 "card_id": self.card_id,
                 "client_vehicle_id": self.vehicle_id,
@@ -418,6 +426,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
         )
         self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(self.card_id),
+                "expected_client_updated_at": self.service.get_client(
+                    {"client_id": self.client_id}
+                )["client"]["updated_at"],
                 "client_id": self.client_id,
                 "card_id": self.card_id,
                 "client_vehicle_id": "vehicle-two",
@@ -506,7 +518,15 @@ class ClientVehicleNestedIdTests(CardServiceCase):
         )["card"]
         other = self.service.create_card({"title": "THIRD", "vehicle": "THIRD VEHICLE"})["card"]
         linked = self.service.link_card_to_client(
-            {"card_id": other["id"], "client_id": self.client_id, "create_vehicle_from_card": True}
+            {
+                "expected_card_updated_at": self.card_revision(other["id"]),
+                "expected_client_updated_at": self.service.get_client(
+                    {"client_id": self.client_id}
+                )["client"]["updated_at"],
+                "card_id": other["id"],
+                "client_id": self.client_id,
+                "create_vehicle_from_card": True,
+            }
         )["card"]
         client = self.service.get_client({"client_id": self.client_id})["client"]
         ids = {vehicle["id"] for vehicle in client["vehicles"]}

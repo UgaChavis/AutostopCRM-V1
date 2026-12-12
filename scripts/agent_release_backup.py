@@ -1385,6 +1385,33 @@ def compare_current_protected_state(backup_dir: Path) -> dict[str, Any]:
     }
 
 
+def change_feed_stats(path: Path) -> dict[str, int | None]:
+    """Aggregate a verified SQLite backup without names, event bodies or maintenance writes."""
+    now = int(datetime.now(UTC).timestamp())
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
+        page_size = db.execute("PRAGMA page_size").fetchone()[0]
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        free = db.execute("PRAGMA freelist_count").fetchone()[0]
+        high_water = int(db.execute("SELECT COALESCE(MAX(sequence),0) FROM events").fetchone()[0])
+        columns = {row[1] for row in db.execute("PRAGMA table_info(consumers)")}
+        ack = "acked_at" if "acked_at" in columns else "NULL"
+        count, minimum, recorded, oldest = db.execute(
+            f"SELECT COUNT(*), MIN(acked_sequence), COUNT({ack}), MIN({ack}) FROM consumers"
+        ).fetchone()
+        return {
+            "observed_at_unix": now,
+            "page_size": page_size,
+            "page_count": pages,
+            "free_pages": free,
+            "used_bytes": (pages - free) * page_size,
+            "high_water": high_water,
+            "consumers": count,
+            "max_unacked_events": high_water - minimum if minimum is not None else None,
+            "consumers_without_ack_time": count - recorded,
+            "oldest_ack_age_seconds": max(0, now - oldest) if oldest is not None else None,
+        }
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Atomic Agent Gateway release backup utility.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1399,6 +1426,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     verify = subparsers.add_parser("verify")
     verify.add_argument("--backup-dir", type=Path, required=True)
+    verify.add_argument("--feed-stats", action="store_true")
 
     compare = subparsers.add_parser("compare-current")
     compare.add_argument("--backup-dir", type=Path, required=True)
@@ -1423,6 +1451,8 @@ def main(argv: list[str] | None = None) -> int:
             )
         elif args.command == "verify":
             result = verify_backup(args.backup_dir)
+            if args.feed_stats and "change_feed_sqlite" in result["verified_artifacts"]:
+                result["feed_stats"] = change_feed_stats(args.backup_dir / CHANGE_FEED_BACKUP_NAME)
         elif args.command == "compare-current":
             result = compare_current_protected_state(args.backup_dir)
         elif args.command == "restore-crm-changed":

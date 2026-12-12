@@ -142,6 +142,46 @@ class GatewayStabilityFixTests(unittest.IsolatedAsyncioTestCase):
             "idempotency_key": key,
         }
 
+    async def test_keyless_read_does_not_start_workflow_and_keyed_read_keeps_four_calls(self):
+        server, state = self.server()
+        for name, operation, payload in (
+            ("inventory", "list_inventory_items", {}),
+            ("finance", "get_repair_order", {"card_id": "c"}),
+            ("board", "list_ready_unpaid_cards", {}),
+        ):
+            tool = server._tool_manager.get_tool(f"agent_{name}_workflow")
+            args = {"operation": operation, "payload": payload}
+            state["calls"].clear()
+            result = (await tool.run(args, convert_result=False)).structuredContent
+            self.assertTrue(result["ok"], result)
+            self.assertIsNone(result["run_id"])
+            self.assertFalse(state["calls"])
+            keyed = (
+                await tool.run({**args, "idempotency_key": f"test-{name}"}, convert_result=False)
+            ).structuredContent
+            self.assertTrue(keyed["ok"], keyed)
+            self.assertIsNotNone(keyed["run_id"])
+            self.assertEqual(keyed["data"].keys(), result["data"].keys())
+            self.assertEqual(keyed["data"]["data"], result["data"]["data"])
+            self.assertEqual(4, len(state["calls"]))
+
+    async def test_typed_creation_passes_exact_link_and_blocks_missing_revision(self):
+        board = FakeBoardApi()
+        server, state = self.server(board)
+        args = await self.create_arguments(server, "create_card", "typed-link")
+        args["arguments"].update(client_id="client-1", client_vehicle_id="vehicle-1")
+        tool = server._tool_manager.get_tool("call_raw_capability")
+        result = (await tool.run(args, convert_result=False)).structuredContent
+        self.assertFalse(result["ok"])
+        self.assertFalse(state["calls"])
+        args["arguments"]["expected_client_updated_at"] = "revision-1"
+        result = (await tool.run(args, convert_result=False)).structuredContent
+        self.assertTrue(result["ok"], result)
+        saved = next(iter(board.created_cards.values()))
+        self.assertEqual(saved["client_id"], "client-1")
+        self.assertEqual(saved["client_vehicle_id"], "vehicle-1")
+        self.assertTrue(result["verification"]["passed"])
+
     async def test_alias_lost_response_reconnect_preserves_uncertainty_and_original_key(self):
         board = CreateRecoveryBoard(lose_response=True)
         server, state = self.server(board)

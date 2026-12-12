@@ -58,6 +58,9 @@ class RepairOrderInputApiTests(unittest.TestCase):
         status, result = self.request(
             "/api/update_repair_order",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "client": client,
@@ -85,7 +88,13 @@ class RepairOrderInputApiTests(unittest.TestCase):
             with self.subTest(alias=alias):
                 status, result = self.request(
                     "/api/replace_repair_order_materials",
-                    {"card_id": card_id, "rows": [{"name": "Synthetic", alias: catalog}]},
+                    {
+                        "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                            "updated_at"
+                        ],
+                        "card_id": card_id,
+                        "rows": [{"name": "Synthetic", alias: catalog}],
+                    },
                 )
                 self.assertEqual(status, 200, result)
                 self.assertEqual(
@@ -94,6 +103,9 @@ class RepairOrderInputApiTests(unittest.TestCase):
         status, result = self.request(
             "/api/replace_repair_order_materials",
             {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "rows": [{"name": "Synthetic", "catalog_number": "", "partNumber": "X" * 161}],
             },
@@ -217,7 +229,15 @@ class RepairOrderInputCompatibilityTests(CardServiceCase):
         original = copy.deepcopy(payload)
         validate_order_input(payload)
         expected = RepairOrder.from_dict(payload)
-        result = self.service.update_repair_order({"card_id": card_id, "repair_order": payload})
+        result = self.service.update_repair_order(
+            {
+                "expected_updated_at": self.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
+                "card_id": card_id,
+                "repair_order": payload,
+            }
+        )
         actual = result["repair_order"]
         self.assertEqual(payload, original)
         self.assertEqual(actual["grand_total"], expected.grand_total_amount())

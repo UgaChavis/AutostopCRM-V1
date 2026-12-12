@@ -29,6 +29,7 @@ _PART_FIELDS = (
     "physical_qty",
     "reserved_qty",
     "available_qty",
+    "price_retail",
     "low_stock",
 )
 

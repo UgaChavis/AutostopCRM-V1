@@ -233,12 +233,22 @@ class ToolPolicyEngineTests(unittest.TestCase):
         with self.assertRaisesRegex(
             PermissionError, "archive_card requires explicit user authority"
         ):
-            executor.execute("archive_card", {"card_id": "card-1"})
+            executor.execute(
+                "archive_card",
+                {
+                    "expected_updated_at": "revision-1",
+                    "card_id": "card-1",
+                },
+            )
         self.assertEqual(
             {"ok": True},
             executor.execute(
                 "archive_card",
-                {"card_id": "card-1", "confirmation": "explicit_user_authority"},
+                {
+                    "expected_updated_at": "revision-1",
+                    "card_id": "card-1",
+                    "confirmation": "explicit_user_authority",
+                },
             ),
         )
         self.assertEqual(
@@ -252,7 +262,11 @@ class ToolPolicyEngineTests(unittest.TestCase):
             {"ok": True},
             executor.execute(
                 "replace_repair_order_works",
-                {"card_id": "card-1", "rows": [{"name": "Диагностика"}]},
+                {
+                    "expected_updated_at": "revision-1",
+                    "card_id": "card-1",
+                    "rows": [{"name": "Диагностика"}],
+                },
             ),
         )
         self.assertEqual(

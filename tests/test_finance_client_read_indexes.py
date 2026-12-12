@@ -272,6 +272,12 @@ class FinanceClientReadIndexTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "injected"):
                 self.service.link_card_to_client(
                     {
+                        "expected_card_updated_at": self.service.get_card({"card_id": card["id"]})[
+                            "card"
+                        ]["updated_at"],
+                        "expected_client_updated_at": self.service.get_client(
+                            {"client_id": client["short_id"]}
+                        )["client"]["updated_at"],
                         "card_id": card["id"],
                         "client_id": client["short_id"],
                         "create_vehicle_from_card": True,

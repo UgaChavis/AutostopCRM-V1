@@ -29,6 +29,7 @@ and installed revisions using [Git parity](../../OPERATIONS_RUNBOOK.md#git-parit
 | `scripts/check_web_assets_js.py` | Generated browser JavaScript parity | R |
 | `scripts/check_automotive_tool_catalog.py [--expected-source-revision SHA] [--manager-root PATH] [--manager-python PATH]` | Offline pinned automotive bundle/hash validation; optional exact sealed Manager revision, Markdown and regenerated registry/native-schema comparison | R |
 | `scripts/check_client_handoff.py --manager-root PATH` | Four cross-repository scenarios: consent/handoff, lost CRM response, failed-turn recovery after an unknown persisted CRM write, and client media; native local handlers, selected Manager HEAD | S; controlled proposals, temporary business storage/media, blocked Internet; failed-turn proof/defer and new-input binding checked; existing POSIX/root test dependencies, as in [MCP guide](../../../MCP_GUIDE.md) |
+| `scripts/audit_store_shipments.py projection.json` | R, offline. Review de-identified shipment references using the [projection fields](../../OPERATIONS_RUNBOOK.md#offline-shipment-review). |
 | `scripts/audit_localization.py` | Localization inventory | R |
 | `scripts/validate_production_env.py --require-production --require-store` | Required flags, URLs and scoped tokens present/valid; no values printed | R; prerequisite, not readiness |
 | `scripts/check_agent_gateway_v2.py --exhaustive --require-store --require-web` | Active 24-tool surface plus bounded official live smoke | R/S/T; only after release preflight, as in [Gateway card](crm_gateway.md) |

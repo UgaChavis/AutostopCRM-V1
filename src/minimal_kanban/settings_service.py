@@ -987,7 +987,10 @@ class SettingsService:
                     "Smoke check skipped move_card because no second column is available."
                 )
 
-            archived = client.archive_card(card_id=card_id)
+            current = moved["data"]["card"] if move_target else card
+            archived = client.archive_card(
+                card_id=card_id, expected_updated_at=current["updated_at"]
+            )
             if not archived.get("ok"):
                 raise RuntimeError(
                     self._extract_error_message(archived, fallback="archive_card вернул ошибку.")

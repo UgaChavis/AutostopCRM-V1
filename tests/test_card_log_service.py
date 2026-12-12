@@ -394,6 +394,10 @@ class CardLogServiceTests(CardServiceCase):
 
         self.service.link_card_to_client(
             {
+                "expected_card_updated_at": self.card_revision(created["id"]),
+                "expected_client_updated_at": self.service.get_client({"client_id": client["id"]})[
+                    "client"
+                ]["updated_at"],
                 "card_id": created["id"],
                 "client_id": client["id"],
                 "create_vehicle_from_card": True,
@@ -425,6 +429,7 @@ class CardLogServiceTests(CardServiceCase):
         card_id = created["card"]["id"]
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",
@@ -437,6 +442,7 @@ class CardLogServiceTests(CardServiceCase):
         )
         self.service.update_card(
             {
+                "expected_updated_at": self.card_revision(card_id),
                 "card_id": card_id,
                 "repair_order": {
                     "client": "Иван",

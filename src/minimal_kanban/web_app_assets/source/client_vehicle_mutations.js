@@ -230,6 +230,7 @@
       try {
         const data = await cardPersistWrite('/api/upsert_client_vehicle', {
           client_id: clientId,
+          expected_client_updated_at: state.clientSuggestions.find(item => item.id === clientId)?.updated_at,
           vehicle: {
             vehicle: vehicle.vehicle || '',
             brand: vehicle.brand || '',
@@ -266,6 +267,7 @@
           const preview = Array.isArray(item.vehicles_preview) ? item.vehicles_preview : [];
           return {
             ...item,
+            updated_at: data.client.updated_at,
             vehicles_preview: preview.map((previewVehicle) => (
               clientSuggestionVehicleKey(previewVehicle) === clientSuggestionVehicleKey(vehicle) ? { ...previewVehicle, ...stableVehicle } : previewVehicle
             )),

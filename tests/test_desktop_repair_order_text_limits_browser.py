@@ -8,6 +8,9 @@ class DesktopRepairOrderTextLimitsBrowserTests(UiBrowserTestCase):
         card_id = self.create_card("SYNTHETIC TEXT LIMIT")
         self.runtime.service.update_repair_order(
             {
+                "expected_updated_at": self.runtime.service.get_card({"card_id": card_id})["card"][
+                    "updated_at"
+                ],
                 "card_id": card_id,
                 "repair_order": {
                     "materials": [{"name": "SYNTHETIC", "catalog_number": "ORIGINAL"}]

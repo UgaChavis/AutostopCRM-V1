@@ -88,38 +88,31 @@ class CardClientLinkRevisionBrowserTests(UiBrowserTestCase):
         self.assertIn("НЕТ ВЕРСИИ КАРТОЧКИ", self.page.locator("#statusLine").inner_text())
         self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC UNSAVED DRAFT")
 
-    def test_link_after_own_card_create_uses_created_revision(self):
+    def test_client_change_before_card_create_refuses_whole_request(self):
+        client = self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"]
         self.load_board()
         self.page.locator("[data-create-in]").first.click()
-        self.page.locator("#cardTitle").fill("SYNTHETIC NEW CARD DRAFT")
-        self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name:'SYNTHETIC CLIENT'})",
-            self.runtime.client_id,
+        title = "SYNTHETIC NEW CARD DRAFT"
+        self.page.locator("#cardTitle").fill(title)
+        self.page.evaluate("client => applyClientSuggestionToVehicleProfile(client)", client)
+        self.runtime.service.update_client(
+            {"client_id": client["id"], "display_name": "SYNTHETIC REMOTE EDIT"}
         )
-        requests = []
-        observed = []
-
-        def concurrent_change(route):
-            body = route.request.post_data_json
-            requests.append(body)
-            saved = self.runtime.service.get_card({"card_id": body["card_id"]})["card"]
-            observed.append(saved["updated_at"])
-            self.runtime.service.update_card(
-                {"card_id": body["card_id"], "title": "SYNTHETIC REMOTE EDIT"}
-            )
-            route.continue_()
-
-        self.page.route("**/api/link_card_to_client", concurrent_change)
-        with self.page.expect_response("**/api/link_card_to_client") as response:
+        with self.page.expect_response("**/api/create_card") as response:
             self.page.locator("#saveCardButton").click()
+        self.finish_save()
         self.assertEqual(response.value.status, 409)
-        self.page.wait_for_function("!state.cardSaveInFlight")
-        self.assertEqual(len(requests), 1)
-        self.assertEqual(requests[0]["expected_card_updated_at"], observed[0])
+        self.assertEqual(response.value.json()["error"]["code"], "client_update_conflict")
+        self.assertEqual(
+            response.value.request.post_data_json["expected_client_updated_at"],
+            client["updated_at"],
+        )
         self.assertEqual(self.writes.count("create_card"), 1)
-        saved_id = requests[0]["card_id"]
-        card = self.stored_card(saved_id)
-        self.assertEqual(card["title"], "SYNTHETIC REMOTE EDIT")
-        self.assertFalse(card["client_id"])
-        self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC NEW CARD DRAFT")
-        self.assertTrue(self.page.locator("#cardModal").is_visible())
+        self.assertNotIn("link_card_to_client", self.writes)
+        self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertNotIn(
+            title, [card["title"] for card in self.runtime.service.get_cards()["cards"]]
+        )
+        self.assertEqual(self.page.locator("#cardTitle").input_value(), title)
+        self.assert_card_open()
+        self.assertIn("Обновите", self.page.locator("#statusLine").inner_text())

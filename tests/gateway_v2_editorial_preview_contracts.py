@@ -11,6 +11,75 @@ from minimal_kanban.mcp.server import create_mcp_server
 
 
 class GatewayV2EditorialPreviewContractsMixin:
+    async def test_unsupported_preview_never_starts_a_run_or_calls_a_writer(self) -> None:
+        from minimal_kanban.mcp import gateway_contract as gc
+        from tests.gateway_v2_board_fixture import FakeBoardApi
+
+        board = FakeBoardApi()
+        server, state = self._create_store_server(board_api=board)
+        item = {"item_id": "i", "expected_updated_at": "v1", "quantity": "1"}
+        card = {"card_id": "c", "expected_card_updated_at": "v2"}
+        cases = {
+            "save_inventory_item": {**item, "name": "Synthetic"},
+            "replenish_inventory_item": item,
+            "write_off_inventory_item": {**item, **card},
+            "return_inventory_movement": {
+                **card,
+                "movement_id": "m",
+                "expected_updated_at": "v1",
+            },
+            "upload_shared_file": {"file_name": "a.txt", "content_base64": "YQ=="},
+            "delete_shared_file": {"file_id": "a", "expected_updated_at": "v1"},
+        }
+        for operation, payload in cases.items():
+            domain = "inventory" if operation in gc.INVENTORY_WORKFLOW_OPERATIONS else "document"
+            tool = server._tool_manager.get_tool(f"agent_{domain}_workflow")
+            for mode, extra in (
+                ("dry_run", {}),
+                (None, {"mode": "dry_run"}),
+                ("apply", {"dry_run": True}),
+            ):
+                with (
+                    self.subTest(operation=operation, mode=mode),
+                    patch.object(board, operation, create=True) as writer,
+                ):
+                    result = await tool.run(
+                        {
+                            "operation": operation,
+                            "payload": {**payload, **extra},
+                            "mode": mode,
+                            "idempotency_key": f"preview-{operation}-{mode}",
+                        },
+                        convert_result=False,
+                    )
+                    writer.assert_not_called()
+                    self.assertFalse(state["calls"])
+                    self.assertEqual("blocked", result.structuredContent["status"])
+                    self.assertIn("preview_not_supported", result.structuredContent["warnings"])
+
+            schema = await server._tool_manager.get_tool("get_raw_capability_schema").run(
+                {"name": operation}, convert_result=False
+            )
+            raw = server._tool_manager.get_tool("call_raw_capability")
+            for flag in ({"dry_run": True}, {"mode": "dry_run"}):
+                with (
+                    self.subTest(operation=operation, raw=flag),
+                    patch.object(board, operation, create=True) as writer,
+                ):
+                    result = await raw.run(
+                        {
+                            "name": operation,
+                            "arguments": payload | flag,
+                            "schema_hash": schema.structuredContent["summary"]["schema_hash"],
+                            "idempotency_key": f"raw-preview-{operation}",
+                        },
+                        convert_result=False,
+                    )
+                    writer.assert_not_called()
+                    self.assertFalse(state["calls"])
+                    self.assertEqual("blocked", result.structuredContent["status"])
+                    self.assertIn("preview_not_supported", result.structuredContent["warnings"])
+
     async def test_editorial_board_preview_preserves_fields_and_warns_if_incomplete(self) -> None:
         state = {"status": "planned"}
 

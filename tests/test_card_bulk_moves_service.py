@@ -34,7 +34,12 @@ class CardServiceBulkMoveTests(CardServiceCase):
                 "deadline": {"hours": 3},
             }
         )
-        self.service.archive_card({"card_id": archived["card"]["id"]})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(archived["card"]["id"]),
+                "card_id": archived["card"]["id"],
+            }
+        )
         moved = self.service.bulk_move_cards(
             {
                 "card_ids": [

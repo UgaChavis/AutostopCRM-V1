@@ -127,11 +127,17 @@ class VehicleDisplayIdentityBrowserTests(UiBrowserTestCase):
             const context = beginCardScopedRequest('cardClientMutationRequest', {allowNew:true});
             try {
                 const module = await ensureBoardModule('card_save');
-                const result = await module.linkActiveCardToClient(args.client, {clientVehicleId: args.vehicle, context});
+                const result = await module.linkActiveCardToClient(args.client, {clientVersion: args.version, clientVehicleId: args.vehicle, context});
                 return {ok: Boolean(result), card: result?.card};
             } finally { finishCardScopedRequest(context); }
         }""",
-            {"client": client["id"], "vehicle": vehicle["id"]},
+            {
+                "client": client["id"],
+                "vehicle": vehicle["id"],
+                "version": self.runtime.service.get_client({"client_id": client["id"]})["client"][
+                    "updated_at"
+                ],
+            },
         )
         self.assertTrue(result["ok"])
         self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC UNSAVED DRAFT")
@@ -166,14 +172,14 @@ class VehicleDisplayIdentityBrowserTests(UiBrowserTestCase):
         saved = self.stored_card(self.page.evaluate("state.mobileCardId"))["vehicle_profile"]
         self.assertEqual((saved["make_display"], saved["model_display"]), ("Honda", "Civic"))
 
-    def test_create_with_name_retries_rejected_client_link_without_second_create(self):
+    def test_create_with_name_retries_definite_rejection_without_duplicate(self):
         self.load_board()
         self.page.locator("[data-create-in]").first.click()
         self.page.locator("#cardTitle").fill("SYNTHETIC CREATE LINK")
         self.page.locator('[data-vehicle-field-input="display_name"]').fill("Honda Civic")
         self.page.evaluate(
-            "id => applyClientSuggestionToVehicleProfile({id, display_name: 'SYNTHETIC CLIENT'})",
-            self.runtime.client_id,
+            "client => applyClientSuggestionToVehicleProfile(client)",
+            self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"],
         )
         count = []
 
@@ -190,16 +196,31 @@ class VehicleDisplayIdentityBrowserTests(UiBrowserTestCase):
             else:
                 route.continue_()
 
-        self.page.route("**/api/link_card_to_client", reject_once)
+        self.page.route("**/api/create_card", reject_once)
         self.page.locator("#saveCardButton").click()
-        self.page.wait_for_function("!state.cardSaveInFlight && !!state.editingId")
+        self.finish_save()
+        self.assert_card_open()
+        self.assertTrue(self.page.evaluate("cardModalHasUnsavedChanges()"))
+        self.assertFalse(self.page.evaluate("state.editingId"))
         self.assertEqual(self.writes.count("create_card"), 1)
-        self.assertFalse(self.page.evaluate("cardModalHasUnsavedChanges()"))
-        self.page.locator("#saveCardButton").click()
-        self.page.wait_for_function("!state.cardSaveInFlight")
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assertNotIn(
+            "SYNTHETIC CREATE LINK", [c["title"] for c in self.runtime.service.get_cards()["cards"]]
+        )
+        with self.page.expect_response("**/api/create_card") as created:
+            self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assertEqual(created.value.status, 200)
+        self.assertFalse(self.page.locator("#cardModal").is_visible())
         self.assertEqual(len(count), 2)
         self.assertEqual(self.writes.count("update_card"), 0)
+        self.assertEqual(self.writes.count("link_card_to_client"), 0)
+        confirmed = [
+            c
+            for c in self.runtime.service.get_cards()["cards"]
+            if c["title"] == "SYNTHETIC CREATE LINK"
+        ]
+        self.assertEqual(len(confirmed), 1)
+        self.assertEqual(confirmed[0]["client_id"], self.runtime.client_id)
 
     def test_make_only_is_preserved_on_desktop_and_mobile(self):
         cards = [

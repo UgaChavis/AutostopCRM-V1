@@ -64,6 +64,9 @@ class CashPaymentCancellationTests(CardServiceCase):
             card = service.create_card({"vehicle": "TEST", "title": "Отмена оплаты"})["card"]
             service.update_repair_order(
                 {
+                    "expected_updated_at": service.get_card({"card_id": card["id"]})["card"][
+                        "updated_at"
+                    ],
                     "card_id": card["id"],
                     "repair_order": {
                         "works": [
@@ -340,6 +343,9 @@ class CashPaymentCancellationTests(CardServiceCase):
                 request = {
                     "card_id": card_id,
                     "operation": "cash_cancellation",
+                    "expected_updated_at": service.get_card({"card_id": card_id})["card"][
+                        "updated_at"
+                    ],
                     "repair_order": {
                         "payments": [
                             {"id": "same", "amount": "100", "cashbox_id": box_id} for _ in range(2)

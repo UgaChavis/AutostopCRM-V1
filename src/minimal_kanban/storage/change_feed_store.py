@@ -12,6 +12,7 @@ import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing, contextmanager
+from copy import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,7 @@ from typing import Any
 from urllib.parse import quote
 from uuid import uuid4
 
+from ..models import Card, normalize_actor_name, parse_datetime
 from .change_feed_projection import (
     ProjectedEntity,
     diff_projected_entities,
@@ -378,6 +380,15 @@ class ChangeFeedStore:
                     sequence INTEGER UNIQUE,
                     FOREIGN KEY(sequence) REFERENCES events(sequence) ON DELETE SET NULL
                 );
+                CREATE TABLE IF NOT EXISTS card_receipts (
+                    viewer TEXT NOT NULL,
+                    card_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    seen_at TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    PRIMARY KEY(viewer, card_id)
+                ) WITHOUT ROWID;
+                CREATE INDEX IF NOT EXISTS card_receipts_revision ON card_receipts(viewer, sequence);
                 CREATE TABLE IF NOT EXISTS consumers (
                     consumer_id TEXT PRIMARY KEY,
                     acked_sequence INTEGER NOT NULL DEFAULT 0 CHECK (acked_sequence >= 0)
@@ -458,6 +469,7 @@ class ChangeFeedStore:
                 );
                 """
             )
+            self._ensure_column(connection, "consumers", "acked_at", "INTEGER")
             self._ensure_column(connection, "events", "correlation_ref", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(connection, "events", "idempotency_ref", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(
@@ -1582,6 +1594,77 @@ class ChangeFeedStore:
             raise RuntimeError("Failed to initialize change-feed consumer.")
         return int(row["acked_sequence"])
 
+    def cards_for_viewer(self, cards: list[Card], viewer: str | None) -> list[Card]:
+        actor = normalize_actor_name(viewer, default="")
+        if not actor or not cards:
+            return cards
+        receipts = self.card_receipts(actor, cards[0].id if len(cards) == 1 else "")
+        if not receipts:
+            return cards
+        visible = list(cards)
+        for index, card in enumerate(cards):
+            seen = receipts.get((card.id, card.created_at))
+            if not seen:
+                continue
+            # Never turn an older state restored separately into a read notification.
+            boundary = parse_datetime(card.notification_updated_at or card.updated_at)
+            legacy = parse_datetime(card.seen_by_users.get(actor))
+            timestamp = parse_datetime(seen)
+            if (
+                timestamp
+                and boundary
+                and timestamp <= boundary
+                and (not legacy or legacy < timestamp)
+            ):
+                visible[index] = copy(card)
+                visible[index].seen_by_users = {**card.seen_by_users, actor: seen}
+        return visible
+
+    def card_receipt_revision(self, viewer: str | None) -> int:
+        if not viewer:
+            return 0
+        with self._transaction(reuse_page_connection=True) as connection:
+            return connection.execute(
+                "SELECT COALESCE(MAX(sequence),0) FROM card_receipts WHERE viewer = ?",
+                (_opaque_ref("viewer", viewer),),
+            ).fetchone()[0]
+
+    def card_receipts(self, viewer: str, card_id: str = "") -> dict[tuple[str, str], str]:
+        sql = "SELECT card_id, created_at, seen_at FROM card_receipts WHERE viewer = ?"
+        params = [_opaque_ref("viewer", viewer)]
+        if card_id:
+            sql += " AND card_id = ?"
+            params.append(card_id)
+        with self._transaction(reuse_page_connection=True) as connection:
+            return {(row[0], row[1]): row[2] for row in connection.execute(sql, params)}
+
+    def mark_card_seen(self, viewer: str, card_id: str, created_at: str, seen_at: str) -> bool:
+        # One private marker and the existing anonymous event share a durable commit.
+        viewer_key = _opaque_ref("viewer", viewer)
+        with self._transaction(immediate=True) as connection:
+            current = connection.execute(
+                "SELECT seen_at FROM card_receipts WHERE viewer=? AND card_id=? AND created_at=?",
+                (viewer_key, card_id, created_at),
+            ).fetchone()
+            if current is not None and current[0] == seen_at:
+                return False
+            event = self._structural_event(
+                state_fingerprint=uuid4().hex,
+                entity_type="card",
+                entity_id=card_id,
+                action="card_updated",
+                change_type="update",
+                tombstone=False,
+            )
+            sequence = self._publish_event(connection, event)
+            connection.execute(
+                """INSERT INTO card_receipts VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(viewer, card_id) DO UPDATE SET created_at=excluded.created_at,
+                   seen_at=excluded.seen_at, sequence=excluded.sequence""",
+                (viewer_key, card_id, created_at, seen_at, sequence),
+            )
+            return True
+
     def readiness(self, consumer_id: object) -> dict[str, Any]:
         """Return technical health without registering or mutating a consumer."""
 
@@ -2175,8 +2258,8 @@ class ChangeFeedStore:
                     "feed_gap", "The durable change feed contains a sequence gap.", 503
                 )
             connection.execute(
-                "UPDATE consumers SET acked_sequence = ? WHERE consumer_id = ?",
-                (through, consumer),
+                "UPDATE consumers SET acked_sequence = ?, acked_at = ? WHERE consumer_id = ?",
+                (through, int(datetime.now(UTC).timestamp()), consumer),
             )
             delivery_complete = through == window
             if delivery_complete:

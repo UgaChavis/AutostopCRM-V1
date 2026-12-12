@@ -183,6 +183,7 @@ class CashboxReceiptMigrationTests(CardServiceCase):
         )
         result = self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card),
                 "card_id": card,
                 "actor_name": "writer",
                 "repair_order": {

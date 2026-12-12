@@ -190,6 +190,7 @@ class CashboxReceiptStorageTests(CardServiceCase):
         card = self.service.create_card({"title": "Synthetic backdated payment"})["card"]["id"]
         self.service.update_repair_order(
             {
+                "expected_updated_at": self.card_revision(card),
                 "card_id": card,
                 "actor_name": "Synthetic other",
                 "repair_order": {
@@ -239,6 +240,7 @@ class CashboxReceiptStorageTests(CardServiceCase):
         card = peer.create_card({"title": "Legacy receipt test"})["card"]["id"]
         peer.update_repair_order(
             {
+                "expected_updated_at": peer.get_card({"card_id": card})["card"]["updated_at"],
                 "card_id": card,
                 "actor_name": "Another operator",
                 "repair_order": {

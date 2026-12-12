@@ -151,7 +151,15 @@ class ClientVehicleSearchTests(CardServiceCase):
             }
         )["card"]
         self.service.link_card_to_client(
-            {"card_id": card["id"], "client_id": linked_client["id"], "sync_fields": False}
+            {
+                "expected_card_updated_at": self.card_revision(card["id"]),
+                "expected_client_updated_at": self.service.get_client(
+                    {"client_id": linked_client["id"]}
+                )["client"]["updated_at"],
+                "card_id": card["id"],
+                "client_id": linked_client["id"],
+                "sync_fields": False,
+            }
         )
 
         search = self.service.search_clients({"query": "89617380111", "limit": 10})

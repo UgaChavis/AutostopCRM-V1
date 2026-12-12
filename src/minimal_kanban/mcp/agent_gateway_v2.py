@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Mapping
-from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -14,7 +13,6 @@ from pydantic import StrictBool, WithJsonSchema
 from .. import repair_order_redaction as _order_redaction
 from ..deployment_security import is_maintenance_mode, load_agent_gateway_security_policy
 from ..models import normalize_actor_name, normalize_text, short_entity_id
-from ..repair_order import repair_order_payment_method_from_cashbox_name
 from . import agent_context_safety as _context_safety
 from . import client_search_wire_safety as _client_search_wire
 from .agent_gateway_support import (
@@ -33,7 +31,6 @@ from .agent_gateway_support import (
     _create_card_outcome_unknown,
     _create_card_requires_reconciliation,
     _cursor_offset,
-    _decimal_text,
     _envelope,
     _error_code,
     _find_mapping,
@@ -44,7 +41,6 @@ from .agent_gateway_support import (
     _maintenance_technical_write_allowed,
     _normalize_limit,
     _policy_error,
-    _positive_decimal,
     _raw_completion_fields,
     _read_annotations,
     _response_data,
@@ -68,6 +64,7 @@ from .create_readback import (
     card_requested_fields,
     client_requested_fields,
     verify_created_client_state,
+    verify_inventory_write,
 )
 from .gateway_contract import (
     BOARD_WORKFLOW_OPERATIONS,
@@ -77,6 +74,7 @@ from .gateway_contract import (
     FINANCE_VIRTUAL_OPERATIONS,
     FINANCE_WORKFLOW_OPERATIONS,
     INVENTORY_WORKFLOW_OPERATIONS,
+    NATIVE_READ_OPERATIONS,
 )
 from .gateway_media import (
     store_vin_photo_image as _store_vin_photo_image,
@@ -87,6 +85,7 @@ from .gateway_media import (
 from .gateway_media import (
     tool_result_with_image as _tool_result_with_image,
 )
+from .gateway_payment import _record_repair_order_payment
 from .gateway_store_context import (
     bootstrap_store_context_requests,
     bootstrap_store_context_summary,
@@ -159,6 +158,7 @@ from .web_gateway import (
     web_research_argument_error,
 )
 from .workflow_guards import (
+    FINANCE_READ_OPERATIONS,
     bind_finance_preview,
     finance_contract_error,
     finance_ledger_verification,
@@ -234,9 +234,6 @@ def _completion_act_dry_run_proof(
     )
 
 
-_GATEWAY_ATTESTATION_RUN_RE = re.compile(r"^AST-GWAT-\d{8}T\d{6}Z$")
-
-
 def _maintenance_release_smoke_headers(
     *,
     technical_allowed: bool,
@@ -285,6 +282,176 @@ def _client_vehicle_link_matches(
             and _canonical_client_vehicle_id(vehicles, result_vehicle_id) == result_vehicle_id
         )
     return True
+
+
+def _completion_request_error(
+    operation: str,
+    payload: dict[str, Any],
+    mode: str | None,
+    idempotency_key: str | None,
+    completion_act_correlation: str,
+    actor: str,
+) -> CallToolResult | None:
+    workflow_id = "document"
+    missing_fields = [
+        field
+        for field in (
+            "card_id",
+            "expected_version",
+            "expected_source_fingerprint",
+            "correlation_id",
+        )
+        if payload.get(field) in (None, "")
+    ]
+    form = payload.get("form")
+    form_data = payload.get("form_data")
+    if operation == "save_completion_act_form" and (
+        (not isinstance(form, dict) and not isinstance(form_data, dict))
+        or (form is not None and form_data is not None)
+    ):
+        missing_fields.append("form")
+    if mode not in {"dry_run", "apply"}:
+        missing_fields.append("mode")
+    if missing_fields:
+        return _tool_result(
+            _envelope(
+                ok=False,
+                status="blocked",
+                warnings=["completion_act_workflow_contract_required"],
+                summary={
+                    "workflow_id": workflow_id,
+                    "operation": operation,
+                    "missing_fields": sorted(set(missing_fields)),
+                },
+            ),
+            label=workflow_id,
+        )
+    if mode == "apply":
+        proof = str(payload.get("dry_run_proof") or "").strip()
+        dry_run_key = str(payload.get("dry_run_idempotency_key") or "").strip()
+        if not proof or not dry_run_key:
+            return _tool_result(
+                _envelope(
+                    ok=False,
+                    status="blocked",
+                    warnings=["completion_act_dry_run_proof_required"],
+                ),
+                label=workflow_id,
+            )
+        if dry_run_key == idempotency_key:
+            return _tool_result(
+                _envelope(
+                    ok=False,
+                    status="blocked",
+                    warnings=["apply_requires_new_idempotency_key"],
+                ),
+                label=workflow_id,
+            )
+        expected_proof = _completion_act_dry_run_proof(
+            operation,
+            payload,
+            correlation_id=completion_act_correlation,
+            dry_run_idempotency_key=dry_run_key,
+        )
+        if proof != expected_proof:
+            return _tool_result(
+                _envelope(
+                    ok=False,
+                    status="blocked",
+                    warnings=["completion_act_dry_run_proof_mismatch"],
+                ),
+                label=workflow_id,
+            )
+    validation_arguments = dict(payload)
+    validation_arguments.pop("correlation_id", None)
+    validation_arguments.pop("dry_run_proof", None)
+    validation_arguments.pop("dry_run_idempotency_key", None)
+    validation_arguments["idempotency_key"] = idempotency_key
+    validation_arguments["actor_name"] = actor
+    validation_arguments["source"] = "mcp_agent_gateway_v2"
+    validation_arguments["dry_run"] = mode == "dry_run"
+    validation_errors = virtual_api_argument_errors(
+        DOCUMENT_VIRTUAL_OPERATIONS[operation], validation_arguments
+    )
+    if validation_errors:
+        return _tool_result(
+            _envelope(
+                ok=False,
+                status="blocked",
+                warnings=["completion_act_schema_validation_failed"],
+                summary={"validation_errors": validation_errors[:20]},
+            ),
+            label=workflow_id,
+        )
+    return None
+
+
+def _card_write_request_error(
+    normalized_name: str, arguments: dict[str, Any], idempotency_key: str
+) -> CallToolResult | None:
+    if _is_create_card_operation(normalized_name):
+        fields = arguments
+        if any(
+            fields.get(k)
+            for k in (
+                "client_id",
+                "client_vehicle_id",
+                "vehicle_id",
+                "create_vehicle_from_card",
+                "expected_client_updated_at",
+            )
+        ) and not all(
+            str(fields.get(k) or "").strip() for k in ("client_id", "expected_client_updated_at")
+        ):
+            return workflow_error_result(
+                "call_raw_capability", "exact_client_and_revision_required"
+            )
+        if (
+            fields.get("idempotency_key") is not None
+            and fields["idempotency_key"] != idempotency_key
+        ):
+            return workflow_error_result(
+                "call_raw_capability", "raw_write_idempotency_key_mismatch"
+            )
+    if normalized_name in {"link_card_to_client", "api:/api/link_card_to_client"}:
+        missing_revisions = [
+            field
+            for field in (
+                "expected_card_updated_at",
+                "expected_client_updated_at",
+            )
+            if not str(arguments.get(field) or "").strip()
+        ]
+        if missing_revisions:
+            return _tool_result(
+                _envelope(
+                    ok=False,
+                    status="blocked",
+                    warnings=[
+                        "card_client_link_expected_revisions_required_reread_exact_targets_first"
+                    ],
+                    summary={"missing_fields": missing_revisions},
+                ),
+                label="call_raw_capability",
+            )
+    if (
+        normalized_name in OPTIMISTIC_WRITE_NAMES
+        and not str(arguments.get("expected_updated_at") or "").strip()
+    ):
+        revision_warning = (
+            "expected_updated_at_required_reread_exact_file_first"
+            if normalized_name == "delete_shared_file"
+            else "expected_updated_at_required_reread_exact_card_first"
+        )
+        return _tool_result(
+            _envelope(
+                ok=False,
+                status="blocked",
+                warnings=[revision_warning],
+            ),
+            label="call_raw_capability",
+        )
+    return None
 
 
 def register_agent_gateway_v2(
@@ -609,223 +776,6 @@ def register_agent_gateway_v2(
         )
         return _tool_result(envelope, label=label)
 
-    async def _record_repair_order_payment(
-        payload: dict[str, Any], *, idempotency_key: str
-    ) -> dict[str, Any]:
-        card_id = str(payload.get("card_id") or "").strip()
-        cashbox_id = str(payload.get("cashbox_id") or "").strip()
-        expected_updated_at = str(payload.get("expected_updated_at") or "").strip()
-        expected_cashbox_updated_at = str(payload.get("expected_cashbox_updated_at") or "").strip()
-        attestation_run_id = str(payload.get("attestation_run_id") or "").strip()
-        payment_method = str(payload.get("payment_method") or "").strip().casefold()
-        amount = _positive_decimal(payload.get("amount"))
-        if amount is None and payload.get("amount_minor") is not None:
-            minor = _positive_decimal(payload.get("amount_minor"))
-            amount = minor / Decimal(100) if minor is not None else None
-        missing = [
-            name
-            for name, value in (
-                ("card_id", card_id),
-                ("cashbox_id", cashbox_id),
-                ("expected_updated_at", expected_updated_at),
-                ("expected_cashbox_updated_at", expected_cashbox_updated_at),
-                ("payment_method", payment_method),
-                ("amount", amount),
-            )
-            if not value
-        ]
-        if missing or payment_method not in {"cash", "cashless", "card"}:
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_preflight_failed",
-                    "message": "missing_or_invalid_payment_fields",
-                    "fields": missing
-                    + (
-                        [] if payment_method in {"cash", "cashless", "card"} else ["payment_method"]
-                    ),
-                },
-            }
-
-        order_read = await _invoke("get_repair_order", {"card_id": card_id})
-        cashbox_read = await _invoke(
-            "get_cashbox", {"cashbox_id": cashbox_id, "transaction_limit": 10}
-        )
-        if not bool(order_read.get("ok")) or not bool(cashbox_read.get("ok")):
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_preflight_read_failed",
-                    "order_ok": bool(order_read.get("ok")),
-                    "cashbox_ok": bool(cashbox_read.get("ok")),
-                },
-            }
-        order_data = order_read.get("data") if isinstance(order_read.get("data"), dict) else {}
-        repair_order = (
-            order_data.get("repair_order")
-            if isinstance(order_data.get("repair_order"), dict)
-            else {}
-        )
-        card = order_data.get("card") if isinstance(order_data.get("card"), dict) else {}
-        cashbox_data = (
-            cashbox_read.get("data") if isinstance(cashbox_read.get("data"), dict) else {}
-        )
-        cashbox = (
-            cashbox_data.get("cashbox") if isinstance(cashbox_data.get("cashbox"), dict) else {}
-        )
-        if attestation_run_id and not (
-            _GATEWAY_ATTESTATION_RUN_RE.fullmatch(attestation_run_id)
-            and str(card.get("title") or "").startswith(attestation_run_id)
-            and str(cashbox.get("name") or "").startswith(f"{attestation_run_id}-")
-            and str(payload.get("note") or "").startswith(attestation_run_id)
-        ):
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_attestation_scope_invalid",
-                    "message": "attestation_card_cashbox_and_note_must_match_the_run",
-                },
-            }
-        resolved_cashbox_method = repair_order_payment_method_from_cashbox_name(
-            cashbox.get("name"),
-            default=payment_method,
-        )
-        if resolved_cashbox_method != payment_method:
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_cashbox_method_mismatch",
-                    "message": "select_a_cashbox_matching_the_requested_payment_method",
-                    "requested_payment_method": payment_method,
-                    "cashbox_payment_method": resolved_cashbox_method,
-                },
-            }
-        current_updated_at = str(card.get("updated_at") or "").strip()
-        if not current_updated_at or current_updated_at != expected_updated_at:
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_revision_conflict",
-                    "message": "reread_the_repair_order_before_retry",
-                },
-            }
-        current_cashbox_updated_at = str(cashbox.get("updated_at") or "").strip()
-        if (
-            not current_cashbox_updated_at
-            or current_cashbox_updated_at != expected_cashbox_updated_at
-        ):
-            return {
-                "ok": False,
-                "error": {
-                    "code": "cashbox_update_conflict",
-                    "message": "reread_the_cashbox_before_retry",
-                },
-            }
-        payment_summary = (
-            repair_order.get("payment_summary")
-            if isinstance(repair_order.get("payment_summary"), dict)
-            else {}
-        )
-        due_key = "noncash_due" if payment_method == "cashless" else "cash_due"
-        outstanding = _positive_decimal(payment_summary.get(due_key))
-        if outstanding is None:
-            return {
-                "ok": False,
-                "error": {"code": "payment_debt_unavailable", "field": due_key},
-            }
-        if amount > outstanding and payload.get("allow_overpayment") is not True:
-            return {
-                "ok": False,
-                "error": {
-                    "code": "payment_overpayment_blocked",
-                    "amount": _decimal_text(amount),
-                    "outstanding": _decimal_text(outstanding),
-                },
-            }
-
-        existing_payments = repair_order.get("payments")
-        payments = (
-            [dict(item) for item in existing_payments if isinstance(item, dict)]
-            if isinstance(existing_payments, list)
-            else []
-        )
-        payment_id = f"agent-payment-{_request_fingerprint({'key': idempotency_key})[:16]}"
-        payment: dict[str, Any] = {
-            "id": payment_id,
-            "amount": _decimal_text(amount),
-            "note": str(payload.get("note") or "").strip(),
-            "payment_method": payment_method,
-            "cashbox_id": cashbox_id,
-        }
-        paid_at = str(payload.get("paid_at") or "").strip()
-        if paid_at:
-            payment["paid_at"] = paid_at
-        payments.append(payment)
-        write_result = await _invoke(
-            "update_repair_order",
-            {
-                "card_id": card_id,
-                "repair_order": {"payments": payments},
-                "expected_updated_at": expected_updated_at,
-                "expected_cashbox_id": cashbox_id,
-                "expected_cashbox_updated_at": expected_cashbox_updated_at,
-                "attestation_run_id": attestation_run_id,
-                "actor_name": _effective_audit_actor(),
-            },
-        )
-        if not bool(write_result.get("ok")):
-            return write_result
-
-        order_readback = await _invoke("get_repair_order", {"card_id": card_id})
-        recorded_payment = _find_mapping(order_readback, "id", payment_id)
-        transaction_id = str((recorded_payment or {}).get("cash_transaction_id") or "").strip()
-        final_cashbox_id = str((recorded_payment or {}).get("cashbox_id") or "").strip()
-        final_payment_method = (
-            str((recorded_payment or {}).get("payment_method") or "").strip().casefold()
-        )
-        cashbox_readback = await _invoke(
-            "get_cashbox", {"cashbox_id": cashbox_id, "transaction_limit": 50}
-        )
-        checks = {
-            "repair_order_reread": bool(order_readback.get("ok")),
-            "cashbox_reread": bool(cashbox_readback.get("ok")),
-            "payment_id_present": recorded_payment is not None,
-            "amount_exact": str((recorded_payment or {}).get("amount") or "")
-            == _decimal_text(amount),
-            "payment_method_exact": final_payment_method == payment_method,
-            "cashbox_exact": final_cashbox_id == cashbox_id,
-            "cash_transaction_linked": bool(transaction_id),
-            "cash_journal_entry_present": bool(transaction_id)
-            and _contains_value(cashbox_readback, "id", transaction_id),
-            "cashbox_revision_changed": str(
-                (
-                    (
-                        cashbox_readback.get("data")
-                        if isinstance(cashbox_readback.get("data"), dict)
-                        else {}
-                    ).get("cashbox")
-                    or {}
-                ).get("updated_at")
-                or ""
-            )
-            != expected_cashbox_updated_at,
-        }
-        return {
-            "ok": all(checks.values()),
-            "executor_applied": True,
-            "data": {
-                "card_id": card_id,
-                "payment_id": payment_id,
-                "cash_transaction_id": transaction_id or None,
-                "amount": _decimal_text(amount),
-                "payment_method": payment_method,
-                "cashbox_id": cashbox_id,
-                "outstanding_before": _decimal_text(outstanding),
-            },
-            "verification": checks,
-            "error": None if all(checks.values()) else {"code": "payment_readback_failed"},
-        }
-
     async def _verify_operation(
         operation: str,
         arguments: dict[str, Any],
@@ -947,6 +897,22 @@ def register_agent_gateway_v2(
                     "persisted_state_exact": _subset_matches(persisted_state, actual),
                     "readback_ok": bool(readback.get("ok")),
                 },
+            }
+        if operation in {"archive_card", "api:/api/archive_card"}:
+            card_id = arguments.get("card_id")
+            readback = await _invoke("get_card", {"card_id": card_id}) if card_id else {}
+            actual = (readback.get("data") or {}).get("card") or {}
+            return {
+                "required": True,
+                "check": "exact_archive_readback",
+                "passed": bool(
+                    result.get("ok")
+                    and card_id
+                    and readback.get("ok")
+                    and actual.get("id") == card_id
+                    and actual.get("archived") is True
+                ),
+                "evidence": {"card_id": card_id, "archived": actual.get("archived")},
             }
         if _is_create_card_operation(operation):
             result_data = result.get("data") if isinstance(result.get("data"), dict) else {}
@@ -1101,10 +1067,7 @@ def register_agent_gateway_v2(
             "write_off_inventory_item",
             "return_inventory_movement",
         }:
-            item_id = arguments.get("item_id") or _find_value(result, frozenset({"item_id"}))
-            if item_id:
-                read_tool = "get_inventory_item"
-                read_arguments = {"item_id": str(item_id)}
+            return await verify_inventory_write(operation, arguments, result, _invoke)
         elif operation == "upload_shared_file":
             file_id = arguments.get("file_id") or _find_value(result, frozenset({"file_id", "id"}))
             if file_id:
@@ -1199,15 +1162,6 @@ def register_agent_gateway_v2(
             passed = bool(read_arguments.get("file_id")) and _contains_value(
                 readback, "id", read_arguments.get("file_id")
             )
-        elif passed and operation in {
-            "save_inventory_item",
-            "replenish_inventory_item",
-            "write_off_inventory_item",
-            "return_inventory_movement",
-        }:
-            passed = bool(read_arguments.get("item_id")) and _contains_value(
-                readback, "id", read_arguments.get("item_id")
-            )
         return {
             "required": True,
             "passed": passed,
@@ -1220,7 +1174,7 @@ def register_agent_gateway_v2(
         workflow_id: str,
         operation: str,
         payload: dict[str, Any],
-        idempotency_key: str,
+        idempotency_key: str | None,
         allowed: frozenset[str],
         mode: str | None = None,
         allow_large_output: bool = False,
@@ -1236,96 +1190,16 @@ def register_agent_gateway_v2(
         completion_act_correlation = ""
         if completion_act_operation:
             completion_act_correlation = str(payload.get("correlation_id") or "").strip()
-            missing_fields = [
-                field
-                for field in (
-                    "card_id",
-                    "expected_version",
-                    "expected_source_fingerprint",
-                    "correlation_id",
-                )
-                if payload.get(field) in {None, ""}
-            ]
-            form = payload.get("form")
-            form_data = payload.get("form_data")
-            if operation == "save_completion_act_form" and (
-                (not isinstance(form, dict) and not isinstance(form_data, dict))
-                or (form is not None and form_data is not None)
-            ):
-                missing_fields.append("form")
-            if mode not in {"dry_run", "apply"}:
-                missing_fields.append("mode")
-            if missing_fields:
-                return _tool_result(
-                    _envelope(
-                        ok=False,
-                        status="blocked",
-                        warnings=["completion_act_workflow_contract_required"],
-                        summary={
-                            "workflow_id": workflow_id,
-                            "operation": operation,
-                            "missing_fields": sorted(set(missing_fields)),
-                        },
-                    ),
-                    label=workflow_id,
-                )
-            if mode == "apply":
-                proof = str(payload.get("dry_run_proof") or "").strip()
-                dry_run_key = str(payload.get("dry_run_idempotency_key") or "").strip()
-                if not proof or not dry_run_key:
-                    return _tool_result(
-                        _envelope(
-                            ok=False,
-                            status="blocked",
-                            warnings=["completion_act_dry_run_proof_required"],
-                        ),
-                        label=workflow_id,
-                    )
-                if dry_run_key == idempotency_key:
-                    return _tool_result(
-                        _envelope(
-                            ok=False,
-                            status="blocked",
-                            warnings=["apply_requires_new_idempotency_key"],
-                        ),
-                        label=workflow_id,
-                    )
-                expected_proof = _completion_act_dry_run_proof(
-                    operation,
-                    payload,
-                    correlation_id=completion_act_correlation,
-                    dry_run_idempotency_key=dry_run_key,
-                )
-                if proof != expected_proof:
-                    return _tool_result(
-                        _envelope(
-                            ok=False,
-                            status="blocked",
-                            warnings=["completion_act_dry_run_proof_mismatch"],
-                        ),
-                        label=workflow_id,
-                    )
-            validation_arguments = dict(payload)
-            validation_arguments.pop("correlation_id", None)
-            validation_arguments.pop("dry_run_proof", None)
-            validation_arguments.pop("dry_run_idempotency_key", None)
-            validation_arguments["idempotency_key"] = idempotency_key
-            validation_arguments["actor_name"] = _effective_audit_actor()
-            validation_arguments["source"] = "mcp_agent_gateway_v2"
-            validation_arguments["dry_run"] = mode == "dry_run"
-            validation_errors = virtual_api_argument_errors(
-                DOCUMENT_VIRTUAL_OPERATIONS[operation], validation_arguments
+            issue = _completion_request_error(
+                operation,
+                payload,
+                mode,
+                idempotency_key,
+                completion_act_correlation,
+                _effective_audit_actor(),
             )
-            if validation_errors:
-                return _tool_result(
-                    _envelope(
-                        ok=False,
-                        status="blocked",
-                        warnings=["completion_act_schema_validation_failed"],
-                        summary={"validation_errors": validation_errors[:20]},
-                    ),
-                    label=workflow_id,
-                )
+            if issue:
+                return issue
         is_store_vin_photo_preview = operation == STORE_VIN_PHOTO_PREVIEW_OPERATION
         if is_store_vin_photo_preview and not allow_large_output:
             return workflow_error_result(
@@ -1333,6 +1207,55 @@ def register_agent_gateway_v2(
                 "allow_large_output_required_for_store_vin_photo",
                 summary={"workflow_id": workflow_id, "operation": operation},
             )
+        if idempotency_key is None and (
+            (workflow_id == "inventory" and operation in NATIVE_READ_OPERATIONS)
+            or (workflow_id == "finance" and operation in FINANCE_READ_OPERATIONS)
+            or (
+                workflow_id == "board"
+                and operation == "list_ready_unpaid_cards"
+                and mode == "dry_run"
+            )
+        ):
+            # Only explicitly classified pure reads can omit the run. Any supplied
+            # key keeps the durable workflow, including its replay contract.
+            board = workflow_id == "board"
+            target = "run_manager_operation" if board else operation
+            raw = raw_tools.get(target)
+            if raw is None or (not board and _tool_risk(raw) != "read"):
+                return workflow_error_result(workflow_id, "read_executor_unavailable")
+            issue = _policy_error(tool_name=operation, risk=_tool_risk(raw), arguments=payload)
+            if issue:
+                return workflow_error_result(workflow_id, issue)
+            read_args = (
+                _board_workflow_arguments(operation, payload, mode, _effective_audit_actor(), "")
+                if board
+                else payload
+            )
+            response = await _invoke(target, read_args)
+            ok = bool(response.get("ok"))
+            return _tool_result(
+                _envelope(
+                    ok=ok,
+                    status="completed" if ok else "failed",
+                    summary={
+                        "workflow_id": workflow_id,
+                        "operation": operation,
+                        "mode": mode or "read",
+                        "executor": target,
+                        "risk": "read",
+                    },
+                    data=_compact_object(response),
+                    verification={"required": False, "passed": ok, "executor_ok": ok},
+                    warnings=[] if ok else ["executor_failed"],
+                    meta={
+                        "ledger_owned_by_named_workflow": False,
+                        "mode": mode or "read",
+                        "dry_run": mode == "dry_run",
+                    },
+                ),
+                label=workflow_id,
+            )
+        idempotency_key = idempotency_key or ""
         store_handling = await handle_store_workflow(
             workflow_id=workflow_id,
             operation=operation,
@@ -1615,7 +1538,12 @@ def register_agent_gateway_v2(
             finance_preview_result(operation, payload, idempotency_key)
             if finance_preview
             else await (
-                _record_repair_order_payment(arguments, idempotency_key=idempotency_key)
+                _record_repair_order_payment(
+                    arguments,
+                    idempotency_key=idempotency_key,
+                    invoke=_invoke,
+                    actor=_effective_audit_actor(),
+                )
                 if logical_payment
                 else _invoke(target_tool, arguments)
             )
@@ -2374,13 +2302,13 @@ def register_agent_gateway_v2(
 
     @server.tool(
         name="agent_board_workflow",
-        description="Execute one named board manager operation with durable idempotency and automatic ledger transitions.",
+        description="Board workflow. Omit key only for list_ready_unpaid_cards dry_run without a run.",
         annotations=_write_annotations("Agent Board Workflow"),
     )
     async def agent_board_workflow(
         operation: BoardWorkflowOperation,
         payload: dict[str, Any] | None,
-        idempotency_key: str,
+        idempotency_key: str | None = None,
         mode: Literal["dry_run", "apply"] = "dry_run",
     ) -> CallToolResult:
         return await _execute_workflow(
@@ -2394,18 +2322,20 @@ def register_agent_gateway_v2(
 
     @server.tool(
         name="agent_finance_workflow",
-        description="Execute finance/cashbox/repair-order work; dry_run previews writes but executes reads.",
+        description="Finance: dry_run previews writes and executes reads. Omit key for reads without a run.",
         annotations=_write_annotations("Agent Finance Workflow", destructive=True),
     )
     async def agent_finance_workflow(
         operation: FinanceWorkflowOperation,
         payload: dict[str, Any] | None,
-        idempotency_key: str,
+        idempotency_key: str | None = None,
         mode: Literal["dry_run", "apply"] | None = None,
         dry_run_proof: str | None = None,
         dry_run_idempotency_key: str | None = None,
     ) -> CallToolResult:
         effective_payload = dict(payload or {})
+        if operation not in FINANCE_READ_OPERATIONS and not (idempotency_key or "").strip():
+            return workflow_error_result("finance", "idempotency_key_required", status="failed")
         request_error = finance_request_error(
             operation,
             effective_payload,
@@ -2446,14 +2376,14 @@ def register_agent_gateway_v2(
         name="agent_inventory_workflow",
         description=(
             "Execute a CRM inventory operation or an allowlisted AutoStop App management "
-            "action. Existing CRM calls default to apply; store calls require explicit mode."
+            "action. Omit key for CRM reads without a run. CRM writes default to apply and reject dry_run. Store requires mode."
         ),
         annotations=_write_annotations("Agent Inventory Workflow"),
     )
     async def agent_inventory_workflow(
         operation: InventoryWorkflowOperation,
         payload: dict[str, Any] | None,
-        idempotency_key: str = "",
+        idempotency_key: str | None = None,
         mode: Literal["dry_run", "apply"] | None = None,
     ) -> CallToolResult:
         if operation == STORE_QUOTE_CONDUCTOR_CAPABILITY_NAME:
@@ -2473,7 +2403,7 @@ def register_agent_gateway_v2(
         name="agent_document_workflow",
         description=(
             "Execute a CRM print/file/dashboard-message operation or retrieve an exact Store "
-            "VIN-photo preview. Dashboard-message writes support dry_run/apply; binary payloads "
+            "VIN-photo preview. File writes reject dry_run. Dashboard and completion acts support preview. Binary data "
             "are returned only when allow_large_output is explicit."
         ),
         annotations=_write_annotations("Agent Document Workflow"),
@@ -2703,6 +2633,13 @@ def register_agent_gateway_v2(
                 ),
                 label="call_raw_capability",
             )
+        # FastMCP can discard unknown arguments. A caller's preview request
+        # must never turn into an ordinary write when the tool has no preview.
+        if any(
+            field in (arguments or {}) and field not in current_schema.get("properties", {})
+            for field in ("dry_run", "mode", "apply_mode")
+        ):
+            return workflow_error_result("call_raw_capability", "preview_not_supported")
         if _order_redaction.invalid_raw_redact_flag(normalized_name, arguments or {}):
             return _tool_result(
                 _envelope(ok=False, status="blocked", warnings=["redact_private_bool_required"]),
@@ -2935,44 +2872,9 @@ def register_agent_gateway_v2(
                     ),
                     label="call_raw_capability",
                 )
-        if normalized_name == "link_card_to_client":
-            missing_revisions = [
-                field
-                for field in (
-                    "expected_card_updated_at",
-                    "expected_client_updated_at",
-                )
-                if not str((arguments or {}).get(field) or "").strip()
-            ]
-            if missing_revisions:
-                return _tool_result(
-                    _envelope(
-                        ok=False,
-                        status="blocked",
-                        warnings=[
-                            "card_client_link_expected_revisions_required_reread_exact_targets_first"
-                        ],
-                        summary={"missing_fields": missing_revisions},
-                    ),
-                    label="call_raw_capability",
-                )
-        if (
-            normalized_name in OPTIMISTIC_WRITE_NAMES
-            and not str((arguments or {}).get("expected_updated_at") or "").strip()
-        ):
-            revision_warning = (
-                "expected_updated_at_required_reread_exact_file_first"
-                if normalized_name == "delete_shared_file"
-                else "expected_updated_at_required_reread_exact_card_first"
-            )
-            return _tool_result(
-                _envelope(
-                    ok=False,
-                    status="blocked",
-                    warnings=[revision_warning],
-                ),
-                label="call_raw_capability",
-            )
+        issue = _card_write_request_error(normalized_name, arguments or {}, idempotency_key)
+        if issue:
+            return issue
         if normalized_name in VERSIONED_WRITE_NAMES:
             expected_version = (arguments or {}).get("expected_version")
             if (
@@ -3168,6 +3070,9 @@ def register_agent_gateway_v2(
                     ),
                     label="call_raw_capability",
                 )
+        if _is_create_card_operation(normalized_name):
+            # Preserve pre-upgrade workflow fingerprints while binding service replay.
+            effective_arguments["idempotency_key"] = idempotency_key
         result = await _invoke(
             normalized_name, effective_arguments, extra_headers=maintenance_headers
         )

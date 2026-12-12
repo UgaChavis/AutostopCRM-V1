@@ -135,11 +135,12 @@ async function openToolDialog(node,focusClose=true){
   $('toolCards').replaceChildren();
   toolCards.clear();
   const automotive=isAutomotiveModule(node.id);
+  const pinned=diagram.catalog_metadata?.project_modules?.includes(node.id);
   $('toolStatusHelp').hidden=!automotive;
-  $('toolDialogScroll').setAttribute('aria-busy',String(automotive));
+  $('toolDialogScroll').setAttribute('aria-busy',String(automotive||Boolean(pinned)));
   if(!$('toolDialog').open)$('toolDialog').showModal();
   if(focusClose)$('closeToolDialog').focus();
-  if(!automotive){
+  if(!automotive&&!pinned){
     const reference=moduleDocumentRef(node.id),metadata=diagram.catalog_metadata;
     $('toolDialogPurpose').textContent=node.description||'';
     if(metadata?.available)instructionMetadata($('toolDialogMeta'),reference,metadata);
@@ -151,6 +152,22 @@ async function openToolDialog(node,focusClose=true){
   try{
     const bundle=await catalogBundle();
     if(intent!==toolDialogIntent)return;
+    if(pinned){
+      const text=bundle.project_instructions?.[node.id],ref=moduleDocumentRef(node.id);
+      if(!text||!ref)throw new Error('В закреплённой версии нет инструкции этого модуля.');
+      $('toolDialogPurpose').textContent=node.description||'';
+      instructionMetadata($('toolDialogMeta'),ref,bundle);
+      const content=$('toolDialogInstruction');
+      instructionLinks(content,text,ref,bundle.source_revision);
+      if(node.instruction&&node.instruction!==text){
+        const note=document.createElement('details'),body=document.createElement('div');
+        note.append(textElement('summary','Заметка из карты CRM'),body);
+        instructionLinks(body,node.instruction,ref,bundle.source_revision);
+        content.append(note);
+      }
+      $('toolDialogScroll').scrollTop=0;
+      return;
+    }
     const module=bundle.modules.find(item=>item.element_id===node.id);
     if(!module){
       toolDialogFailure(new Error('Для этого модуля нет автомобильного каталога.'));

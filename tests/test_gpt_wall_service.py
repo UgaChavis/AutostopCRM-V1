@@ -102,7 +102,12 @@ class GptWallServiceTests(CardServiceCase):
         archived = self.service.create_card(
             {"title": "Synthetic archived card", "deadline": {"hours": 2}}
         )
-        self.service.archive_card({"card_id": archived["card"]["id"]})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(archived["card"]["id"]),
+                "card_id": archived["card"]["id"],
+            }
+        )
         self.service.create_sticky({"text": "Synthetic note", "deadline": {"hours": 1}})
         moment = utc_now()
         with (
@@ -164,7 +169,14 @@ class GptWallServiceTests(CardServiceCase):
             {"card_id": card_id, "column": "in_progress", "actor_name": "МАСТЕР", "source": "api"}
         )
 
-        self.service.archive_card({"card_id": card_id, "actor_name": "MASTER", "source": "api"})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+                "actor_name": "MASTER",
+                "source": "api",
+            }
+        )
         wall = self.service.get_gpt_wall({"include_archived": True, "event_limit": 50})
         searched = self.service.search_cards(
             {"query": card_short_id, "limit": 5, "include_archived": True}
@@ -278,7 +290,14 @@ class GptWallServiceTests(CardServiceCase):
         )
         card_id = created["card"]["id"]
         card_short_id = created["card"]["short_id"]
-        self.service.archive_card({"card_id": card_id, "actor_name": "MASTER", "source": "api"})
+        self.service.archive_card(
+            {
+                "expected_updated_at": self.card_revision(card_id),
+                "card_id": card_id,
+                "actor_name": "MASTER",
+                "source": "api",
+            }
+        )
 
         wall = self.service.get_gpt_wall({})
 

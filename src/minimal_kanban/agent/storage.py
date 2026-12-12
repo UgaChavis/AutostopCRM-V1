@@ -110,6 +110,7 @@ class AgentStorage:
         self._prompt_file = self._base_dir / get_agent_prompt_file().name
         self._memory_file = self._base_dir / get_agent_memory_file().name
         self._tasks_file = self._base_dir / get_agent_tasks_file().name
+        self._idle_tasks_signature: tuple[int, ...] | None = None
         self._schedules_file = self._base_dir / get_agent_schedules_file().name
         self._status_file = self._base_dir / get_agent_status_file().name
         self._runs_file = self._base_dir / get_agent_runs_file().name
@@ -350,6 +351,20 @@ class AgentStorage:
 
     def claim_next_task(self) -> dict[str, Any] | None:
         with self._lock, self._process_lock.acquire():
+            try:
+                info = self._tasks_file.stat()
+                signature = (
+                    info.st_dev,
+                    info.st_ino,
+                    info.st_size,
+                    info.st_mtime_ns,
+                    info.st_ctime_ns,
+                )
+            except FileNotFoundError:
+                signature = None
+            if signature and self._idle_tasks_signature == signature:
+                return None
+            self._idle_tasks_signature = None
             tasks = self._read_tasks_locked()
             pending = [
                 (index, task)
@@ -357,6 +372,7 @@ class AgentStorage:
                 if str(task.get("status", "")).strip() == "pending"
             ]
             if not pending:
+                self._idle_tasks_signature = signature
                 return None
             pending.sort(
                 key=lambda item: (str(item[1].get("created_at", "")), str(item[1].get("id", "")))

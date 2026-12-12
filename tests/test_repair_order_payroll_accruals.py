@@ -59,6 +59,9 @@ class RepairOrderPayrollAccrualTests(unittest.TestCase):
             work["executor_id"] = worker_id
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [work],
@@ -175,6 +178,9 @@ class RepairOrderPayrollAccrualTests(unittest.TestCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [{"name": "Работа", "quantity": "1", "price": "312.63"}],
@@ -299,6 +305,9 @@ class RepairOrderPayrollAccrualTests(unittest.TestCase):
         )["card"]
         self.service.update_card(
             {
+                "expected_updated_at": self.service.get_card({"card_id": card["id"]})["card"][
+                    "updated_at"
+                ],
                 "card_id": card["id"],
                 "repair_order": {
                     "works": [
