@@ -33,13 +33,12 @@ class CardLinkWarningBrowserTests(UiBrowserTestCase):
             stored_client.vehicles[0].id = replacement_id
             stored_client.updated_at = datetime.now(UTC).isoformat()
             self.runtime.state_store.write_bundle(**bundle)
-        vehicles = [{**client["vehicles"][0], "id": replacement_id}]
-        return {**client, "vehicles": vehicles, "vehicles_preview": vehicles}, replacement_id
+        return stored_client.updated_at, replacement_id
 
     def create_stale_link(self):
         card_id, client, original_id = self.create_linked_card()
-        client, replacement_id = self.replace_client_vehicle(card_id, client)
-        return card_id, client, original_id, replacement_id
+        revision, replacement_id = self.replace_client_vehicle(card_id, client)
+        return card_id, client["id"], revision, original_id, replacement_id
 
     def test_reopening_cached_card_rechecks_client_changes_without_card_revision(self):
         card_id, client, original_id = self.create_linked_card()
@@ -75,7 +74,7 @@ class CardLinkWarningBrowserTests(UiBrowserTestCase):
         self.assertNotIn("upsert_client_vehicle", self.writes)
 
     def test_stale_link_warning_survives_ordinary_save_without_rebinding(self):
-        card_id, client, original_id, _replacement_id = self.create_stale_link()
+        card_id, client_id, _, original_id, _replacement_id = self.create_stale_link()
         self.load_board()
         self.open_card(card_id)
         warning = self.page.locator("#cardLinkWarning")
@@ -96,7 +95,7 @@ class CardLinkWarningBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function("!els.cardModal.classList.contains('is-open')")
         self.assert_card_closed()
         saved = self.stored_card(card_id)
-        self.assertEqual(saved["client_id"], client["id"])
+        self.assertEqual(saved["client_id"], client_id)
         self.assertEqual(saved["client_vehicle_id"], original_id)
         self.assertNotIn("link_card_to_client", self.writes)
         self.assertNotIn("upsert_client_vehicle", self.writes)
@@ -145,22 +144,54 @@ class CardLinkWarningBrowserTests(UiBrowserTestCase):
             directory.mkdir(parents=True, exist_ok=True)
             self.page.screenshot(path=str(directory / "stale-link-mobile.png"))
 
-    def test_only_explicit_vehicle_selection_replaces_the_stale_link(self):
-        card_id, client, original_id, replacement_id = self.create_stale_link()
+    def open_replacement_suggestion(self):
+        card_id, client_id, revision, original_id, replacement_id = self.create_stale_link()
         self.load_board()
         self.open_card(card_id)
-        self.assertEqual(self.stored_card(card_id)["client_vehicle_id"], original_id)
+        before = self.stored_card(card_id)
+        self.assertEqual(before["client_vehicle_id"], original_id)
         self.page.evaluate(
-            "client => renderClientSuggestions([client], {query: 'SYNTHETIC LINK', showEmpty: true})",
-            client,
+            """async query => {
+                const clients = await requestClientSuggestionGroup(query);
+                renderClientSuggestions(clients, {query, showEmpty: true});
+            }""",
+            "SYNTHETIC LINK",
         )
-        # The button is an operator choice; loading or ordinary save never chooses it.
-        self.page.locator(
-            '#clientMatchList [data-select-client-vehicle][data-client-id="' + client["id"] + '"]'
-        ).first.click()
+        button = self.page.locator(
+            f'#clientMatchList [data-select-client-vehicle="v:{replacement_id}"]'
+            f'[data-client-id="{client_id}"]'
+        )
+        return before, revision, replacement_id, button
+
+    def test_concurrent_client_edit_rejects_stale_vehicle_suggestion(self):
+        before, revision, _, button = self.open_replacement_suggestion()
+        self.runtime.service.update_client(
+            {"client_id": before["client_id"], "display_name": "SYNTHETIC REMOTE EDIT"}
+        )
+        with self.page.expect_response("**/api/link_card_to_client") as response:
+            button.click()
+        self.assertEqual(response.value.status, 409)
+        self.assertEqual(response.value.json()["error"]["code"], "client_update_conflict")
+        self.assertEqual(
+            response.value.request.post_data_json["expected_client_updated_at"], revision
+        )
+        self.assertEqual(
+            self.stored_card(before["id"])["client_vehicle_id"], before["client_vehicle_id"]
+        )
+        self.assertTrue(self.page.locator("#cardLinkWarning").is_visible())
+        self.assertEqual(self.writes.count("link_card_to_client"), 1)
+
+    def test_only_explicit_vehicle_selection_replaces_the_stale_link(self):
+        before, revision, replacement_id, button = self.open_replacement_suggestion()
+        with self.page.expect_response("**/api/link_card_to_client") as response:
+            button.click()
+        self.assertEqual(response.value.status, 200, response.value.json())
+        payload = response.value.request.post_data_json
+        self.assertEqual(payload["expected_client_updated_at"], revision)
+        self.assertEqual(payload["expected_card_updated_at"], before["updated_at"])
         self.page.wait_for_function(
             "id => state.activeCard?.client_vehicle_id === id", arg=replacement_id
         )
-        self.assertEqual(self.stored_card(card_id)["client_vehicle_id"], replacement_id)
+        self.assertEqual(self.stored_card(before["id"])["client_vehicle_id"], replacement_id)
         self.assertFalse(self.page.locator("#cardLinkWarning").is_visible())
         self.assertEqual(self.writes.count("link_card_to_client"), 1)
