@@ -5385,7 +5385,7 @@
     }
   ],
   "schema_version": "autostop.automotive-tools.bundle.v1",
-  "source_revision": "1ab51f16a40d56461b2e9ac60cbc18f9de8d129f",
+  "source_revision": "923484514387dcaaed03ff87b06576504642ec1b",
   "tools": [
     {
       "also_used_in": [],
