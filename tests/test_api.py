@@ -6017,16 +6017,39 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(updated["data"]["card"]["repair_order"]["client"], "ООО Контрагент")
 
-        status, preview = self.request(
-            "/api/preview_repair_order_print_documents",
+        def preview_invoice():
+            status, preview = self.request(
+                "/api/preview_repair_order_print_documents",
+                {
+                    "card_id": card_id,
+                    "selected_document_ids": ["invoice"],
+                    "active_document_id": "invoice",
+                },
+            )
+            self.assertEqual(status, 200)
+            return preview["data"]["documents"][0]["pages"][0]["html"]
+
+        html = preview_invoice()
+        self.assertIn("Покупатель", html)
+        self.assertIn("ООО Контрагент", html)
+        # Matching payer text and phone are insufficient to infer a legal
+        # entity. The same exact details must resolve once the link is explicit.
+        self.assertNotIn("2468000000", html)
+        self.assertNotIn("246801001", html)
+        self.assertNotIn("660000, г. Красноярск, ул. Тестовая, 1", html)
+        client = client_created["data"]["client"]
+        status, linked = self.request(
+            "/api/link_card_to_client",
             {
                 "card_id": card_id,
-                "selected_document_ids": ["invoice"],
-                "active_document_id": "invoice",
+                "client_id": client["id"],
+                "expected_card_updated_at": updated["data"]["card"]["updated_at"],
+                "expected_client_updated_at": client["updated_at"],
             },
         )
         self.assertEqual(status, 200)
-        html = preview["data"]["documents"][0]["pages"][0]["html"]
+        self.assertEqual(linked["data"]["card"]["client_id"], client["id"])
+        html = preview_invoice()
         self.assertIn("Покупатель", html)
         self.assertIn("ООО Контрагент", html)
         self.assertIn("2468000000", html)
@@ -6035,6 +6058,23 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertNotIn("40702810900000000001", html)
         self.assertNotIn("Тест Банк", html)
         self.assertNotIn("Реквизиты клиента не указаны", html)
+
+        # The linked company's requisites must disappear if another payer
+        # is explicitly named later on the same order.
+        status, _ = self.request(
+            "/api/update_repair_order",
+            {
+                "card_id": card_id,
+                "expected_updated_at": linked["data"]["card"]["updated_at"],
+                "repair_order": {"client": "ООО Другой плательщик"},
+            },
+        )
+        self.assertEqual(status, 200)
+        html = preview_invoice()
+        self.assertIn("ООО Другой плательщик", html)
+        self.assertNotIn("2468000000", html)
+        self.assertNotIn("246801001", html)
+        self.assertNotIn("660000, г. Красноярск, ул. Тестовая, 1", html)
 
     def test_inspection_sheet_form_routes_save_preview_and_autofill(self) -> None:
         status, created = self.request(

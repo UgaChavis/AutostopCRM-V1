@@ -540,7 +540,9 @@ def validate_store_quote_conductor_request(
         return {"passed": False, "warning": "store_quote_conductor_coverage_not_allowed"}
     customer_response = payload.get("customer_response")
     if operation == "publish" and (
-        not isinstance(customer_response, str) or not 1 <= len(customer_response.strip()) <= 500
+        not isinstance(customer_response, str)
+        or not customer_response.strip()
+        or len(customer_response) > 500
     ):
         return {"passed": False, "warning": "store_quote_conductor_customer_response_invalid"}
     if operation != "publish" and customer_response not in (None, ""):

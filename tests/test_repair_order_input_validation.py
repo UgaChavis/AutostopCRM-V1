@@ -32,7 +32,16 @@ class RepairOrderInputApiTests(unittest.TestCase):
         with patch.object(self.service, "_save_bundle") as save:
             for route, payload in cases:
                 with self.subTest(route=route, payload=payload):
-                    status, result = self.request("/api/" + route, {"card_id": card_id, **payload})
+                    status, result = self.request(
+                        "/api/" + route,
+                        {
+                            "expected_updated_at": self.service.get_card({"card_id": card_id})[
+                                "card"
+                            ]["updated_at"],
+                            "card_id": card_id,
+                            **payload,
+                        },
+                    )
                     self.assertEqual(status, 400, result)
                     self.assertEqual(result["error"]["code"], "validation_error")
                     self.assertIn("field", result["error"]["details"])
@@ -120,7 +129,13 @@ class RepairOrderInputApiTests(unittest.TestCase):
                 with self.subTest(section=section, value=repr(value)):
                     status, result = self.request(
                         "/api/replace_repair_order_" + section,
-                        {"card_id": card_id, "rows": [{"name": value}]},
+                        {
+                            "expected_updated_at": self.service.get_card({"card_id": card_id})[
+                                "card"
+                            ]["updated_at"],
+                            "card_id": card_id,
+                            "rows": [{"name": value}],
+                        },
                     )
                     self.assertEqual(status, 200, result)
                     self.assertEqual(

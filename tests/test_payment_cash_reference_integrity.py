@@ -756,9 +756,12 @@ class CashReferenceIntegrityTests(CardServiceCase):
                         self.assertEqual(state_bytes, (root / "state.json").read_bytes())
                         self.assertEqual(feed_dump, self._feed_dump(root))
                         files = self._files(root)
-                        self.assertFalse(
-                            getattr(fresh, method)(payloads[winner])["meta"]["changed"]
-                        )
+                        with self.assertRaises(ServiceError) as stale:
+                            getattr(fresh, method)(payloads[winner])
+                        self.assertEqual(stale.exception.code, "card_update_conflict")
+                        latest = fresh.get_card({"card_id": payloads[winner]["card_id"]})["card"]
+                        replay = payloads[winner] | {"expected_updated_at": latest["updated_at"]}
+                        self.assertFalse(getattr(fresh, method)(replay)["meta"]["changed"])
                         self.assertEqual(files, self._files(root))
 
     def test_transfer_metadata_and_advance_cannot_be_adopted_as_customer_payments(self):

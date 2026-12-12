@@ -166,6 +166,7 @@ from .workflow_guards import (
     finance_request_error,
     finance_revision_preflight,
     invoice_document_guard,
+    unsupported_raw_mode,
     workflow_error_result,
     workflow_request_error,
 )
@@ -2635,10 +2636,7 @@ def register_agent_gateway_v2(
             )
         # FastMCP can discard unknown arguments. A caller's preview request
         # must never turn into an ordinary write when the tool has no preview.
-        if any(
-            field in (arguments or {}) and field not in current_schema.get("properties", {})
-            for field in ("dry_run", "mode", "apply_mode")
-        ):
+        if unsupported_raw_mode(virtual_route, arguments or {}, current_schema):
             return workflow_error_result("call_raw_capability", "preview_not_supported")
         if _order_redaction.invalid_raw_redact_flag(normalized_name, arguments or {}):
             return _tool_result(

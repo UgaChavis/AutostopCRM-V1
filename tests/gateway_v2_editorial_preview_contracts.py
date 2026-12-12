@@ -11,6 +11,26 @@ from minimal_kanban.mcp.server import create_mcp_server
 
 
 class GatewayV2EditorialPreviewContractsMixin:
+    def test_virtual_preview_contracts_remain_available_without_dropping_flags(self):
+        from minimal_kanban.mcp.raw_gateway import virtual_api_schema
+        from minimal_kanban.mcp.workflow_guards import unsupported_raw_mode
+
+        for route, params in (
+            ("/api/finance_audit/apply_safe_fixes", {"dry_run": True}),
+            ("/api/update_board_settings", {"dry_run": False}),
+            ("/api/run_manager_operation", {"mode": "dry_run"}),
+            ("/api/read_card_attachment", {"mode": "preview"}),
+        ):
+            self.assertFalse(unsupported_raw_mode(route, params, virtual_api_schema(route)))
+        for route in (
+            "/api/write_off_inventory_item",
+            "/api/upload_shared_file",
+            "/api/delete_shared_file",
+        ):
+            for params in ({"mode": "dry_run"}, {"dry_run": True}):
+                self.assertTrue(unsupported_raw_mode(route, params, virtual_api_schema(route)))
+        self.assertTrue(unsupported_raw_mode("/api/update_board_settings", {"dry_run": "true"}, {}))
+
     async def test_unsupported_preview_never_starts_a_run_or_calls_a_writer(self) -> None:
         from minimal_kanban.mcp import gateway_contract as gc
         from tests.gateway_v2_board_fixture import FakeBoardApi

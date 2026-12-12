@@ -1664,6 +1664,7 @@ class JsonStore:
         fast_serializer: bool = False,
         trusted_safe: bool = False,
         preserve_posix_metadata: bool = False,
+        require_directory_sync: bool = False,
     ) -> tuple[float, float]:
         self._pending_committed_payload = None
         existing_signature = self._state_signature()
@@ -1765,6 +1766,10 @@ class JsonStore:
             sync_directory(self._state_file.parent)
             written_signature = self._state_signature()
         except OSError as exc:
+            if require_directory_sync:
+                # Offline migration must report a failed durability barrier.
+                self._change_feed_state_signature = self._validated_state_signature = None
+                raise
             self._log_warning("Committed state verification deferred: %s", exc)
             written_signature = None
         self._change_feed_state_signature = written_signature

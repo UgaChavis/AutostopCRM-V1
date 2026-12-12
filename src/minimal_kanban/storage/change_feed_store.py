@@ -11,7 +11,7 @@ import sqlite3
 import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from copy import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -344,6 +344,7 @@ class ChangeFeedStore:
         else:
             connection_scope = closing(self._connect(durable=durable))
         with connection_scope as connection:
+            changes = connection.total_changes
             try:
                 connection.execute("BEGIN IMMEDIATE" if immediate else "BEGIN")
                 yield connection
@@ -351,6 +352,12 @@ class ChangeFeedStore:
             except Exception:
                 connection.rollback()
                 raise
+            if self._wal_anchor is not None and connection.total_changes != changes:
+                # Let the writer advance SQLite's shared WAL read mark. Otherwise
+                # the first read-only card request modifies the -shm file. This
+                # optional read must never turn a committed write into a retry.
+                with suppress(sqlite3.Error):
+                    connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchall()
 
     def _ensure_schema(self) -> None:
         with self._connection() as connection:

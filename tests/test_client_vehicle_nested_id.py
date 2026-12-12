@@ -493,6 +493,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
                 self.service.link_card_to_client,
                 {
                     "card_id": self.card_id,
+                    "expected_card_updated_at": self.card_revision(self.card_id),
+                    "expected_client_updated_at": self.service.get_client(
+                        {"client_id": self.client_id}
+                    )["client"]["updated_at"],
                     "client_id": self.client_id,
                     "create_vehicle_from_card": True,
                 },
@@ -554,6 +558,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
                 self.service.link_card_to_client,
                 {
                     "card_id": other["id"],
+                    "expected_card_updated_at": self.card_revision(other["id"]),
+                    "expected_client_updated_at": self.service.get_client(
+                        {"client_id": self.client_id}
+                    )["client"]["updated_at"],
                     "client_id": self.client_id,
                     "create_vehicle_from_card": True,
                 },
@@ -591,6 +599,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
                 self.service.link_card_to_client,
                 {
                     "card_id": self.card_id,
+                    "expected_card_updated_at": self.card_revision(self.card_id),
+                    "expected_client_updated_at": self.service.get_client(
+                        {"client_id": self.client_id}
+                    )["client"]["updated_at"],
                     "client_id": self.client_id,
                     "create_vehicle_from_card": True,
                 },
@@ -622,6 +634,10 @@ class ClientVehicleNestedIdTests(CardServiceCase):
                 self.service.link_card_to_client,
                 {
                     "card_id": card["id"],
+                    "expected_card_updated_at": self.card_revision(card["id"]),
+                    "expected_client_updated_at": self.service.get_client(
+                        {"client_id": self.client_id}
+                    )["client"]["updated_at"],
                     "client_id": self.client_id,
                     "create_vehicle_from_card": True,
                 },

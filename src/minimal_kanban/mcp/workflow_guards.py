@@ -350,6 +350,29 @@ def board_workflow_mode_error(
     return None
 
 
+def unsupported_raw_mode(
+    route: str | None, arguments: Mapping[str, Any], schema: Mapping[str, Any]
+) -> bool:
+    """Generic virtual schemas omit mode fields handled by their own API routes."""
+    explicit = schema.get("properties", {})
+    for key in ("mode", "apply_mode", "dry_run"):
+        if key not in arguments:
+            continue
+        if key == "dry_run" and not isinstance(arguments[key], bool):
+            return True
+        if key in explicit:
+            continue
+        if key == "dry_run" and route in {
+            "/api/finance_audit/apply_safe_fixes",
+            "/api/update_board_settings",
+        }:
+            continue
+        if key == "mode" and route in {"/api/run_manager_operation", "/api/read_card_attachment"}:
+            continue
+        return True
+    return False
+
+
 def workflow_request_error(
     workflow_id: str,
     operation: str,

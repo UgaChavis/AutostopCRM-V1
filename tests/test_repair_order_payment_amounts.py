@@ -40,6 +40,7 @@ class RepairOrderPaymentAmountTests(CardServiceCase):
                             getattr(self.service, method)(
                                 {
                                     "card_id": self.card_id,
+                                    "expected_updated_at": self.card_revision(self.card_id),
                                     "repair_order": {
                                         "payments": [
                                             {
