@@ -52,20 +52,23 @@ const updateFlow=(()=>{
     return {x:p.a.x+(p.b.x-p.a.x)*t,y:p.a.y+(p.b.y-p.a.y)*t};
   }
 
-  // Small transparent tiles keep paint cost independent of monitor resolution.
-  const tiles=[];
+  // A luminous core and a fading trail follow the same geometry, even in a bend.
+  // Only redraw a tile at bends and endpoints. Translate it on straight runs.
+  const tiles=[],half=72;
   function tileAt(index){
     if(!tiles[index]){
       const canvas=document.createElement('canvas');
+      canvas.style.width=canvas.style.height=2*half+'px';
       layer.append(canvas);
       tiles.push(canvas);
     }
-    const canvas=tiles[index],size=Math.ceil(80*Math.min(2,devicePixelRatio));
+    const canvas=tiles[index],size=Math.ceil(2*half*Math.min(2,devicePixelRatio));
     const ctx=canvas.getContext('2d');
     if(canvas.width!==size){
       canvas.width=canvas.height=size;
       canvas.heading=null;
-      ctx.setTransform(size/80,0,0,size/80,size/2,size/2);
+      const ratio=size/(2*half);
+      ctx.setTransform(ratio,0,0,ratio,size/2,size/2);
     }
     return ctx;
   }
@@ -74,61 +77,78 @@ const updateFlow=(()=>{
     const point=d=>at(route,reverse?route.length-d/scale:d/scale);
     const head=point(distance);
     const x=head.x*scale+offsetX,y=head.y*scale+offsetY;
-    if(x<-40||y<-40||x>width+40||y>height+40)return false;
+    if(x<-half||y<-half||x>width+half||y>height+half)return false;
     const ctx=tileAt(index);
     if(ctx.canvas.hidden)ctx.canvas.hidden=false;
-    ctx.canvas.style.transform='translate3d('+(x-40)+'px,'+(y-40)+'px,0)';
-    // On straight sections move the compositor layer without repainting it.
-    const tail=distance>=36&&point(distance-36);
+    ctx.canvas.style.transform='translate3d('+(x-half)+'px,'+(y-half)+'px,0)';
+    const reach=Math.min(distance,60),tail=point(distance-reach);
+    const dx=(tail.x-head.x)*scale,dy=(tail.y-head.y)*scale;
     const port=Math.min(distance,route.length*scale-distance);
-    const straight=tail&&Math.abs(Math.hypot(head.x-tail.x,head.y-tail.y)*scale-36)<.001;
-    const heading=port>=28&&straight&&(tail.x===head.x||tail.y===head.y)
-      ? tint+':'+Math.sign(head.x-tail.x)+','+Math.sign(head.y-tail.y) : null;
+    const straight=Math.abs(Math.hypot(dx,dy)-reach)<.001;
+    const heading=reach===60&&port>=28&&straight&&(!dx||!dy)
+      ? tint+':'+Math.sign(dx)+','+Math.sign(dy) : null;
     if(heading&&ctx.canvas.heading===heading)return true;
     ctx.canvas.heading=heading;
-    ctx.clearRect(-40,-40,80,80);
-    ctx.strokeStyle=ctx.fillStyle=tint;
-    ctx.lineWidth=3;
-    ctx.lineCap='round';
+    ctx.clearRect(-half,-half,2*half,2*half);
+    ctx.lineCap=ctx.lineJoin='round';
     if(port<28){
-      // Endpoint halo shares the pulse tile and fades into the route.
       const end=point(distance<route.length*scale/2?0:route.length*scale);
-      ctx.globalAlpha=.75*(1-port/28);
-      ctx.lineWidth=1.5;
+      ctx.globalAlpha=.85*(1-port/28);
+      ctx.strokeStyle=tint;
+      ctx.lineWidth=1.6;
       ctx.beginPath();
-      ctx.arc((end.x-head.x)*scale,(end.y-head.y)*scale,7+port*.16,0,Math.PI*2);
+      ctx.arc((end.x-head.x)*scale,(end.y-head.y)*scale,7+port*.24,0,Math.PI*2);
       ctx.stroke();
     }
-    let previous=head;
-    for(let i=1;i<=18&&distance>2*(i-1);i++){
-      const p=point(Math.max(0,distance-i*2));
-      const strength=(19-i)/18;
-      ctx.globalAlpha=strength*strength;
-      ctx.lineWidth=1+strength*3.2;
+    if(reach>0){
       ctx.beginPath();
-      ctx.moveTo((previous.x-head.x)*scale,(previous.y-head.y)*scale);
-      ctx.lineTo((p.x-head.x)*scale,(p.y-head.y)*scale);
-      ctx.stroke();
-      previous=p;
+      ctx.moveTo(0,0);
+      if(!straight){
+        for(let i=2;i<reach;i+=2){
+          const p=point(distance-i);
+          ctx.lineTo((p.x-head.x)*scale,(p.y-head.y)*scale);
+        }
+      }
+      ctx.lineTo(dx,dy);
+      const trail=ctx.createLinearGradient(0,0,dx,dy);
+      trail.addColorStop(0,'#f1ffff');
+      trail.addColorStop(.2,tint);
+      trail.addColorStop(.6,tint+'98');
+      trail.addColorStop(1,tint+'00');
+      ctx.strokeStyle=trail;
+      for(const [size,alpha] of [[13,.12],[7,.32],[3.5,1]]){
+        ctx.globalAlpha=alpha;
+        ctx.lineWidth=size;
+        ctx.stroke();
+      }
+      if(straight&&reach>1){
+        // A tapered white centre makes direction readable even in a still frame.
+        const k=1.8/Math.hypot(dx,dy);
+        ctx.beginPath();
+        ctx.moveTo(-dy*k,dx*k);
+        ctx.lineTo(dx*.62,dy*.62);
+        ctx.lineTo(dy*k,-dx*k);
+        ctx.fillStyle='#ecffffd6';
+        ctx.fill();
+      }
     }
-    const halo=ctx.createRadialGradient(0,0,2,0,0,16);
-    halo.addColorStop(0,tint);
+    const halo=ctx.createRadialGradient(0,0,0,0,0,23);
+    halo.addColorStop(0,'#ffffff');
+    halo.addColorStop(.13,'#ffffff');
+    halo.addColorStop(.22,tint);
+    halo.addColorStop(.38,tint+'75');
+    halo.addColorStop(.68,tint+'23');
     halo.addColorStop(1,tint+'00');
-    ctx.globalAlpha=.48;
+    ctx.globalAlpha=1;
     ctx.fillStyle=halo;
-    ctx.fillRect(-16,-16,32,32);
-    ctx.fillStyle=tint;
-    for(const r of [6,4,2]){
-      ctx.globalAlpha=r===6 ? .3 : 1;
-      if(r===2)ctx.fillStyle='#fff';
-      ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
-    }
+    ctx.fillRect(-23,-23,46,46);
     return true;
   }
   function paint(now){
     frame=0;
     const dt=last?now-last:0;
     last=now;
+    const previous=elapsed;
     elapsed+=Math.min(dt,80)*.2;
     if(replies.length&&elapsed>=replies[0].end){
       const {tint}=replies.shift();
@@ -149,8 +169,21 @@ const updateFlow=(()=>{
       const t=tracks[(start+i)%tracks.length];
       const length=t.route.length*scale;
       if(elapsed<t.begin){again=true;continue}
-      const distance=t.once?(elapsed-t.begin)*(t.timed?length/t.budget:Math.max(1,length/t.budget)):(elapsed-t.begin+t.phase*length)%length;
-      if(distance>length)continue;
+      const age=elapsed-t.begin;
+      let distance;
+      if(t.period){
+        // Relay each pulse through Q1 on the same clock, even after a poll.
+        const leg=age%t.period;
+        const arrival=elapsed-leg+t.budget;
+        if(previous<arrival&&arrival<=elapsed)receiveSignal(t.target,t.tint);
+        again=true;
+        if(leg>t.budget)continue;
+        distance=length*leg/t.budget;
+      }else if(t.once){
+        if(t.target&&previous<t.begin+t.budget&&age>=t.budget)receiveSignal(t.target,t.tint);
+        distance=age*(t.timed?length/t.budget:Math.max(1,length/t.budget));
+        if(distance>length)continue;
+      }else distance=(age+t.phase*length)%length;
       again=true;
       if(pulse(t,count,distance))count++;
     }
@@ -158,14 +191,14 @@ const updateFlow=(()=>{
     if(again)frame=requestAnimationFrame(paint);
     else last=0;
   }
-  function add(path,direction,tint,once=false,anchor=null,begin=started,budget=244){
+  function add(path,direction,tint,once=false,anchor=null,begin=started,budget=244,target=null,period=0){
     if(!path||direction==='none')return;
     const route=geometry(path,anchor);
     if(!route.length||!route.pieces.some(({a,b})=>
       Math.max(a.x,b.x)*scale+offsetX>=0&&Math.min(a.x,b.x)*scale+offsetX<=width&&
       Math.max(a.y,b.y)*scale+offsetY>=0&&Math.min(a.y,b.y)*scale+offsetY<=height))return;
     const phase=(tracks.length*.38197)%1;
-    const track={route,tint,once,phase:anchor?0:phase,begin,budget,timed:Boolean(anchor)};
+    const track={route,tint,once,phase:anchor?0:phase,begin,budget,target,period,timed:Boolean(anchor)};
     if(direction!=='reverse')tracks.push({...track,reverse:false});
     if(direction!=='forward')tracks.push({...track,reverse:true,phase:anchor?0:(phase+.47)%1,
       begin:direction==='reverse'?begin:begin+24});
@@ -194,17 +227,21 @@ const updateFlow=(()=>{
           const [agent,worker]=q.querySelectorAll('.q-flow');
           const tint=demo?'#ffc65c':'#77ddff';
           if(demo||live){
-            add(agent,'reverse',tint,false,anchor,demo?0:sentAt);
-            add(worker,'forward',tint,false,anchor,demo?0:sentAt+(anchor.top-anchor.y-qCard.height)*scale);
+            const start=demo?0:sentAt;
+            const transit=Math.max(148,Math.min(244,(anchor.top-anchor.y-qCard.height)*scale));
+            const handoff=Math.max(80,Math.min(128,qCard.gap*scale));
+            const period=transit+20;
+            add(agent,'reverse',tint,false,anchor,start,transit,'Q1',period);
+            add(worker,'forward',tint,false,anchor,start+transit,handoff,'Q2',period);
           }
           if(reply){
             const {begin,brief,tint}=reply;
             if(brief){
-              add(agent,'reverse','#7edaff',true,anchor,begin,88);
-              add(worker,'forward','#7edaff',true,anchor,begin+88,52);
+              add(agent,'reverse','#7edaff',true,anchor,begin,88,'Q1');
+              add(worker,'forward','#7edaff',true,anchor,begin+88,52,'Q2');
             }
             const back=begin+(brief?140:0);
-            add(worker,'reverse',tint,true,anchor,back,52);
+            add(worker,'reverse',tint,true,anchor,back,52,'Q1');
             add(agent,'forward',tint,true,anchor,back+52,88);
           }
         }

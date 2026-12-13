@@ -48,8 +48,10 @@ function paintSignals(){
     if(!bar){
       bar=S('rect',{class:key,x,y,height:6,rx:3});
       const rail=S('rect',{x,y,width:158,height:6,rx:3});
-      rail.style.fill='#44616b';
-      panel.append(rail,bar);
+      rail.style.fill='#375966';
+      const divisions=S('path',{d:Array.from({length:9},(_,i)=>'M'+(x+15.8*(i+1))+' '+y+'v6').join(''),
+        stroke:'#071b2a','stroke-opacity':.65,'stroke-width':1.2});
+      panel.append(rail,bar,divisions);
     }
     bar.style.fill=tint;
     bar.setAttribute('width',158*Math.min(1,Math.max(0,ratio)));
@@ -109,6 +111,12 @@ function paintSignals(){
   title.textContent='Qwen · локальная модель — '+(valid?'VRAM '+gpu.used_mib+' / '+gpu.total_mib+' МиБ':'Нет данных VRAM');
 }
 
+// Only a pulse that reached its destination lights up the receiving icon.
+function receiveSignal(target,tint){
+  const mark=$(target+'Info')?.parentElement.querySelector('.signal-echo');
+  mapTween(mark,[{stroke:tint,opacity:.95,transform:'scale(.52)'},
+    {stroke:tint,opacity:0,transform:'scale(1.55)'}],{duration:440,easing:'ease-out'});
+}
 function activitySignal(source,kind,brief){
   if(!desktopMedia.matches||!cleanView()||document.hidden||mapMotion.moving||motionOff()||
     $('flowMode').value!=='live'||!diagramSession||diagramSession!==sessionIdentity())return;

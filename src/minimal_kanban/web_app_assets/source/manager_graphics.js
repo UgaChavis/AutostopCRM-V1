@@ -34,20 +34,74 @@ const itemMarks={
   E2:'E1',E3:'J1',E4:'A4',E5:'F1',E6:'C2',E7:'M2',E8:'D3',E9:'F2',E10:'G1',
   E11:'H1',E12:'A5',E13:'H1',E14:'D2'
 };
+// Shared vector finishes. No per-card blur buffers or bitmap textures.
+function mapFinishes(defs){
+  function paint(id,stops,radial=false,attrs={}){
+    const gradient=S(radial?'radialGradient':'linearGradient',
+      {id,...(radial?{}:{x2:1,y2:1}),...attrs});
+    for(const [offset,color,opacity=1] of stops){
+      gradient.append(S('stop',{offset,'stop-color':color,'stop-opacity':opacity}));
+    }
+    defs.append(gradient);
+  }
+  paint('cardShade',[[0,'#203e59'],[.4,'#152c44'],[1,'#0c1b2f']]);
+  paint('hubShade',[[0,'#116158'],[.47,'#0b4147'],[1,'#06232e']]);
+  paint('modelShade',[[0,'#144743'],[.45,'#10343a'],[1,'#091f2c']]);
+  paint('rowShade',[[0,'#1e3b53'],[1,'#142b40']],false,{y2:0});
+  paint('glass',[[0,'#fff',.18],[.48,'#d3f7ff',.035],[1,'#010e20',.21]],false,{x2:0});
+  paint('rim',[[0,'#fff',.48],[.38,'#d4f5ff',.14],[1,'#c1eeff',.02]],false,{y2:0});
+  paint('aura',[[0,'#5affdf',.48],[.32,'#08deb4',.14],[1,'#0af6db',0]],true);
+  paint('energy',[[0,'#fff'],[.22,'#d3fffa'],[.48,'#53ffdc'],[.82,'#0bbca9'],[1,'#086166']],true,
+    {cx:'.48',cy:'.46',fx:'.33',fy:'.24',r:'.56'});
+  paint('trace',[[0,'#3eeacd',0],[.58,'#45e8cd',.5],[1,'#e2ffff']],false,{x2:0});
+}
 function moduleMark(node,tone,size,x,y){
   const [original,path]=mapMarks[node.id]||[];
   const glyph=node.icon&&node.icon!==original&&icons[node.icon]||path||icons[node.icon]||icons.box;
   const mark=S('g',{class:'module-mark',transform:'translate('+x+' '+y+')'});
-  mark.append(S('rect',{width:size,height:size,rx:size*.28,fill:tone,'fill-opacity':.105,stroke:tone,'stroke-opacity':.23}),
-    S('path',{d:glyph,transform:'translate('+size*.18+' '+size*.18+') scale('+size*.64/28+')',
-      stroke:tone,'stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'}));
+  const frame={width:size,height:size,rx:size*.29};
+  const symbol=S('g',{transform:'translate('+size*.18+' '+size*.18+') scale('+size*.64/28+')'});
+  symbol.append(S('path',{class:'glyph',d:glyph,stroke:tone,'stroke-width':1.85,
+    'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'}));
+  mark.append(S('rect',{...frame,fill:'#071928',y:2}),
+    S('rect',{...frame,fill:tone,'fill-opacity':.21,stroke:tone,'stroke-opacity':.48}),
+    S('rect',{...frame,fill:'url(#glass)',stroke:'url(#rim)'}),symbol);
   return mark;
 }
 function cardDepth(g,width,height){
   const face=g.querySelector('rect');
-  face.before(S('path',{class:'card-shadow',d:'M18 '+height+' H'+(width-18),stroke:'#010811',
-    'stroke-width':10,'stroke-linecap':'round',opacity:.45}));
-  face.after(S('path',{class:'bevel',d:'M2 18 Q2 2 18 2 H'+(width-18)+' Q'+(width-2)+' 2 '+(width-2)+' 18'}));
+  // Round the lower lip to meet the existing face without moving the ports.
+  face.before(S('path',{class:'card-shadow',d:'M3 '+(height-16)+' q0 17 14 17 h'+(width-34)+' q14 0 14 -17',
+    stroke:'#010913','stroke-width':7,'stroke-linecap':'round',fill:'none',opacity:.68}));
+  face.after(S('path',{class:'bevel',stroke:'url(#rim)',
+    d:'M1.5 19 Q1.5 1.5 18 1.5 H'+(width-18)+' Q'+(width-1.5)+' 1.5 '+(width-1.5)+' 19'}));
+}
+function hubInstrument(){
+  const orbit=S('g',{transform:'translate(374 92)',class:'hub-orbit',fill:'none'});
+  orbit.append(S('circle',{r:77,fill:'url(#aura)'}),
+    S('circle',{r:67,fill:'#031d29','fill-opacity':.6,stroke:'#76dfdb','stroke-opacity':.3}),
+    S('circle',{r:66,stroke:'url(#glass)','stroke-width':3}),
+    S('circle',{r:61,stroke:'#93ffe8','stroke-opacity':.44,'stroke-width':4,
+      pathLength:120,'stroke-dasharray':'0.4 1.6'}),
+    S('circle',{r:61,stroke:'#b6fff4','stroke-width':6,pathLength:120,'stroke-dasharray':'0.5 9.5'}));
+  for(const r of [53,38,24]){
+    orbit.append(S('circle',{r,stroke:'#67e8d6','stroke-opacity':.33}));
+  }
+  const outer=S('g',{class:'outer-dots'}),inner=S('g',{class:'inner-dots'});
+  for(const [r,angle] of [[53,0],[53,180],[38,60],[38,240],[24,120],[24,300]]){
+    const particle=S('g',{transform:'rotate('+angle+') scale(1 '+(r===53?1:-1)+')'});
+    // Each streak ends tangentially at the moving bead, including reverse orbits.
+    particle.append(S('path',{d:'M0 -'+r+' A'+r+' '+r+' 0 0 1 '+r+' 0',
+      stroke:'url(#trace)','stroke-width':r===53?2:1.5}),
+      S('circle',{cx:r,r:10,fill:'url(#aura)'}),
+      S('circle',{cx:r,r:r===53?3.2:2.4,fill:'#f2fffe',stroke:'#5effd6'}));
+    (r===53?outer:inner).append(particle);
+  }
+  orbit.append(outer,inner,S('circle',{r:36,fill:'url(#aura)'}),
+    S('circle',{r:16,stroke:'#73fff0','stroke-opacity':.45}),
+    S('circle',{class:'core',r:11,fill:'url(#energy)'}),
+    S('circle',{class:'hub-wave',r:69,stroke:'#61f0d2','stroke-width':2,opacity:0}));
+  return orbit;
 }
 
 // Wrap by measured advances. Keep each word intact whenever it fits a line.

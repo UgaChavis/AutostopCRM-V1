@@ -142,21 +142,7 @@ function decorateWide(g,n){
   const top=hub?89:shell?55:(lines.length>1?55:64)+inset;
   mapTitle(title,n.title,x,top,room,size,weight,22);
   if(sub)mapTitle(sub,n.lines[0],18,hub?145:107,n.width-36,14.5,450,17);
-  if(hub){
-    const orbit=S('g',{transform:'translate(374 90)',class:'hub-orbit'});
-    for(const r of [25,43,62])orbit.append(S('circle',{r,stroke:tone,'stroke-opacity':.34,fill:'none'}));
-    const outer=S('g',{class:'outer-dots'}),inner=S('g',{class:'inner-dots'});
-    for(let i=0;i<6;i++){
-      const a=i*Math.PI/3,r=[62,43,25][i%3];
-      const particle=S('g',{transform:'rotate('+(a*180/Math.PI)+')'});
-      for(let j=5;j>=0;j--)particle.append(S('circle',{cx:r,cy:0,r:j?2.2-j*.27:3.4,
-        transform:'rotate('+(j*(r===62?-4:6))+')',opacity:j ? .48-j*.08 : 1,fill:j?tone:'#acfff0'}));
-      (r===62?outer:inner).append(particle);
-    }
-    orbit.append(outer,inner,S('circle',{class:'core',r:10,fill:'url(#energy)'}),
-      S('circle',{class:'hub-wave',r:64,fill:'none',stroke:tone,'stroke-width':2,opacity:0}));
-    g.append(orbit);
-  }
+  if(hub)g.append(hubInstrument());
   if(n.id==='E1'){
     for(const [x,y,text] of [[20,94,'01   Автомобиль и подбор'],[20,276,'02   Замены и обслуживание'],[548,94,'03   Предложения и цены'],[548,276,'04   Работы и диагностика']]){
       g.append(S('text',{x,y,class:'section-caption'},text));

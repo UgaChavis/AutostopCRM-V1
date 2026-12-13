@@ -311,7 +311,7 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
 #diagram .node[data-id=A2] .code-badge{fill:none}
 #diagram .node .code-big,#diagram .node .code-small{font-family:ui-monospace,monospace}
 #diagram .node .code-small{font-size:13.6px}
-#diagram .node[data-id=Q1] rect,#diagram .node[data-id=Q2] rect{fill:#143332}
+#diagram .node[data-id=Q1]>rect:first-of-type,#diagram .node[data-id=Q2]>rect:first-of-type{fill:#143332}
 #diagram .edge.control .wire{stroke-dasharray:10 4 2 4}
 #diagram .edge.info .wire{stroke-dasharray:2 5}
 #diagram .edge.inspected.no-arrow .wire{stroke-dasharray:none}
@@ -402,8 +402,9 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
  #viewOptions #flowControl{display:flex}
  body.clean #flowDemo:not([hidden]){display:block;position:absolute;bottom:20px;left:50%;transform:translateX(-50%);color:#ffdf99;background:#3c2b15;border:1px solid #b38846;font-weight:600;z-index:3}
  body.clean #flowLayer{display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden;contain:strict}
- #flowLayer canvas{position:absolute;top:0;left:0;width:80px;height:80px;will-change:transform}
+ #flowLayer canvas{position:absolute;top:0;left:0;will-change:transform}
  #qBranch.running .q-flow,#diagram .edge.inspected .wire{animation:none}
+ #qBranch.running .q-flow{stroke-dasharray:none}
  body.clean #diagram .flow-neighbor{opacity:1}
  body.clean #diagram .node.flow-neighbor>.body{stroke:#94fbe7;stroke-width:3}
  body.clean #diagram .edge.flow-neighbor .wire{stroke:#94fbe7;stroke-width:3;opacity:1}
@@ -487,7 +488,8 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
 @media(max-width:1279px){.desktop-keys,#viewOptions .desktop-setting{display:none}}
 #cameraLayer{width:100%;height:100%;transform-origin:0 0}
 @media(min-width:1280px){
- body.clean #cameraLayer{will-change:transform}
+ body.clean #cameraLayer{position:relative}
+ body.clean #cameraLayer.previewing{will-change:transform}
  body.clean #cameraLayer #diagram{overflow:visible}
  body.clean #stage{will-change:auto}
 }
@@ -505,7 +507,7 @@ body.panoramic #viewport{background:var(--bg)}
 body.clean #viewport:has(#cameraLayer.previewing)::before{display:none}
 body.clean #viewport.grid-plane::before{content:"";position:absolute;inset:-64px;pointer-events:none;will-change:transform;
   transform:translate(var(--grid-x),var(--grid-y));background:radial-gradient(circle,#5d8bb648 .9px,transparent 1px) 0 0 / var(--grid) var(--grid)}
-#dragPreview{position:absolute;pointer-events:none;image-rendering:pixelated}
+#dragPreview{position:absolute;pointer-events:none;image-rendering:auto}
 #cameraLayer.previewing #stage{visibility:hidden;pointer-events:painted}
 .panoramic #diagram .node>.body{fill:#112438;stroke-width:1.35;stroke-opacity:.74}
 .panoramic #diagram .node.has-shell>.body{fill:#101f31}
@@ -576,21 +578,30 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
 #sourceStrip [data-tone=bad] b{color:#ff929b}
 body.clean #diagram .edge:not(.force-label,.inspected,:hover,:focus-within) :is(text,rect){visibility:hidden}
 body.clean #diagram .edge .wire{stroke-linejoin:round;stroke-linecap:round}
-body.clean #diagram .edge:not(:hover,.related,.inspected,.nearby) .wire{opacity:.68}
+body.clean #diagram .edge:not(:hover,.related,.inspected,.nearby) .wire{opacity:.77}
 body.clean #diagram .node>.body{rx:14px}
 body.clean #diagram .node[data-id=Q2][data-busy]>rect:first-of-type{stroke:#7edaff}
 body.clean:not(.map-still) #diagram .node[data-id=Q2][data-busy]>circle{animation:jobPulse 1.5s ease-in-out infinite}
-body.clean #diagram .q-port{fill:#9df8dd;stroke:#144f4a;stroke-width:2}
 body.clean #diagram .node:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#cardShade) #112437}
 body.clean #diagram .node[data-id=A2]:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#hubShade) #104943}
-body.clean #diagram .node.in-shell:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:#183046}
 body.clean #diagram .node.in-shell>.body{rx:7px}
-body.clean #diagram .node[data-id=A2]>.body{filter:drop-shadow(0 0 10px #30eabc33)}
-body.clean #diagram .hub-orbit{filter:drop-shadow(0 0 4px #46ffd888)}
-body.clean #diagram #qBranch.running .q-flow{stroke:#65ffda;filter:drop-shadow(0 0 4px #37ffd8aa)}
+body.clean #diagram #qBranch.running .q-flow{stroke:#5ee8da;filter:drop-shadow(0 0 4px #37ffd898)}
+body.clean #diagram #qBranch .q-flow{stroke-width:2.5;stroke-linecap:round}
+body.clean #diagram.no-links :is(.q-flow,.q-port){display:none}
+body.clean #stage.spotlight #qBranch:not(:has(.nearby)) :is(.q-flow,.q-port){opacity:.36}
+body.clean #diagram .q-port{stroke:#11514f;stroke-width:2.3;fill:#91f7d5}
+body.clean #diagram .signal-echo{transform-box:fill-box;transform-origin:center}
+body.clean #diagram .node[data-signal=active] .module-mark{filter:drop-shadow(0 0 7px #47ffcd48)}
+@media(prefers-reduced-motion:no-preference){
+  body.clean:not(.map-still) #diagram .node[data-id=G1][data-signal=active] .glyph{
+    transform-box:fill-box;transform-origin:center;animation:jobSpin 2.6s linear infinite
+  }
+}
+@keyframes jobSpin{to{transform:rotate(360deg)}}
 body.clean #diagram .nearby>.body,body.clean #diagram .nearby>.wire{stroke:#7cebdc;stroke-width:2.6}
 body.clean #stage.spotlight :is(.node,.edge):not(.nearby,.inspected,.related){opacity:.38}
 body.clean #diagram .node[data-id=G1][data-off] .body{opacity:.6}
+body.clean #diagram .node[data-id=G1][data-signal=active]>.body{fill:url(#modelShade)}
 #diagram .job-wave{transform-box:fill-box;transform-origin:center;pointer-events:none}
 @media(prefers-reduced-motion:no-preference){
  body.clean:not(.map-still) #stage :is(.node,.edge){transition:opacity .15s}
@@ -598,37 +609,51 @@ body.clean #diagram .node[data-id=G1][data-off] .body{opacity:.6}
 }
 @keyframes jobPulse{50%{opacity:.4}}
 
-/* V5 surfaces and typography. Shared by the desktop map and its tools. */
+/* V6 surfaces and typography. Shared by the desktop map and its tools. */
 :root,body.panoramic{
   --bg:#070f1b;--panel:#0c1929;--panel2:#14283d;--line:#2b455e;--ink:#edf5ff;
   --muted:#a9bdd0;--accent:#45e8cd;--float:#0e2032fa;--shadow:0 16px 46px #01081280;
-  --v5-face:Inter,"Segoe UI",Arial,sans-serif;--digits:"JetBrains Mono",monospace
+  --map-face:Inter,"Segoe UI",Arial,sans-serif;--digits:"JetBrains Mono",monospace
 }
 body,button,input,select,textarea,#diagram .node text,#diagram .node :is(.title-main,.title-small),
-body.clean #diagram #qBranch text,.panoramic .zone-title{font-family:var(--v5-face)}
+body.clean #diagram #qBranch text,.panoramic .zone-title{font-family:var(--map-face)}
 #diagram .node :is(.code-big,.code-small),body.clean #diagram #qBranch .q-code,#mapScale,.edge text{
   font-family:var(--digits);font-variant-numeric:tabular-nums
 }
 body.clean #viewport.grid-plane{
-  background:radial-gradient(ellipse at 47% 44%,#10334a70,transparent 59%),
-    radial-gradient(ellipse,#0c1929 15%,var(--bg) 87%)
+  background:radial-gradient(ellipse at 47% 42%,#12475a66,transparent 59%),
+    radial-gradient(ellipse,#0a192a 15%,#060e19 87%)
 }
 body.clean #viewport.grid-plane::before{
   opacity:var(--grid-fade,.72);
-  background:radial-gradient(circle,#6190b857 1px,transparent 1.35px) 0 0 / var(--grid) var(--grid),
-    linear-gradient(#689fc90c 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid)),
-    linear-gradient(90deg,#689fc90c 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid))
+  background:radial-gradient(circle,#6190b846 1px,transparent 1.35px) 0 0 / var(--grid) var(--grid),
+    linear-gradient(#689fc911 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid)),
+    linear-gradient(90deg,#689fc911 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid))
 }
-body.clean #diagram .node:not(.in-shell)>.body{rx:16px;stroke-width:1.3;stroke-opacity:.64}
+body.clean #diagram .node:not(.in-shell)>.body{rx:16px;stroke-width:1.3;stroke-opacity:.72}
 body.clean #diagram .node:is(.nearby,.related,.inspected,:hover,:focus-visible)>.body{stroke-width:2.4;stroke-opacity:1}
 body.clean #diagram .node[data-id=A2]>.body{stroke-width:2.5;stroke-opacity:1;filter:drop-shadow(0 4px 15px #22d8bd38)}
 #diagram .bevel,#diagram .card-shadow,#diagram .module-mark{pointer-events:none}
-#diagram .bevel{stroke:#e7ffff;stroke-opacity:.16;fill:none}
-#diagram .module-mark{transition:filter .14s}
-#diagram .node:is(.nearby,.inspected,:hover) .module-mark{filter:drop-shadow(0 0 6px var(--tone))}
-body.clean #diagram #qBranch .node>rect:first-of-type{fill:url(#modelShade);rx:16px}
-body.clean #diagram .hub-orbit .core{filter:drop-shadow(0 0 8px #58ffe6)}
-body.clean #diagram .node .sub{fill:var(--muted);font-weight:450}
+#diagram .bevel{fill:none;stroke-width:1.1}
+#diagram .module-mark .glyph{transition:stroke .17s;stroke:color-mix(in srgb,var(--tone) 78%,white)}
+#diagram .node:is(.nearby,.inspected,:hover,:focus-visible,[data-signal=active]) .module-mark .glyph{
+  stroke:#f7fffe;filter:drop-shadow(0 0 3px var(--tone))
+}
+body.panoramic #diagram .node .code-badge{stroke:var(--tone);stroke-opacity:.26;fill:#091a2a}
+body.clean #diagram .node.in-shell:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible,.nearby)>.body{
+  fill:url(#rowShade);stroke:#caeeff15;stroke-width:1
+}
+body.clean #diagram #qBranch .node>rect:first-of-type{fill:url(#modelShade);rx:16px;stroke-opacity:.86}
+body.clean #diagram #qBranch .node:is(.nearby,:hover,:focus-visible)>rect:first-of-type{
+  stroke:#affff0;stroke-width:2.6;stroke-opacity:1
+}
+body.clean #diagram #qBranch .node>circle{stroke:#dfffff9c;stroke-width:1.5}
+body.clean #diagram #qBranch .node[data-signal=active]>circle{filter:drop-shadow(0 0 5px #31f9bf)}
+body.clean #diagram .hub-orbit .core{filter:drop-shadow(0 0 5px #58ffe6)}
+body.clean #diagram .node[data-signal=active] .hub-orbit .core{filter:drop-shadow(0 0 9px #a1fff0)}
+body.clean #diagram .node:is(.nearby,.related,.inspected,:focus-visible)>.bevel{stroke:#b2fff3;opacity:.6}
+body.clean #diagram .node[data-id=A2]:is(.nearby,:hover,:focus-visible,.inspected)>.body{fill:url(#hubShade)}
+body.clean #diagram .node .sub{fill:#b4cbdc;font-weight:450}
 #diagram .node .title-main,#diagram .node .title-small{fill:var(--ink)}
 .panoramic #diagram .zone-title{font-weight:600;letter-spacing:1.6px;font-size:14px;fill:#a8c8db}
 body :is(#mapMonitor .monitor-panel,#mapInspector,#viewOptions,#mapLegend,#mapMatches,#toolDialog,#miniMap,#mapTools,#mapNavigation,.panel){
@@ -637,11 +662,19 @@ body :is(#mapMonitor .monitor-panel,#mapInspector,#viewOptions,#mapLegend,#mapMa
 body :is(#mapTools,#mapNavigation,#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting){
   background:linear-gradient(165deg,#193147,#102034);border:1px solid #304a61;border-radius:12px
 }
-body.clean .mode-toggle{background:linear-gradient(140deg,#82f3d8,#42d8be);color:#052729;border-radius:12px}
+body.clean .mode-toggle{background:linear-gradient(140deg,#82f3d8,#42d8be);color:#052729;border-radius:12px;
+  border-color:#89ffe3;box-shadow:inset 0 1px #ffffff70,0 3px #145852,0 6px 20px #0cc9a020}
+body.clean .mode-toggle:hover{background:#9effe8}
+body.clean :is(#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting,#mapNavigation,#mapTools){
+  box-shadow:inset 0 1px #e1faff12,0 6px 14px #02081060
+}
+body.clean :is(#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting):is(:focus-visible,:hover){
+  border-color:#69e7d6
+}
 #diagram .link-port{pointer-events:none;stroke:#0c1a28;stroke-width:1;opacity:.82}
 #diagram .edge:is(:hover,.inspected,.related,.nearby) .link-port{r:5;stroke:#96ffed;opacity:1}
 #diagram .edge .wire,#qBranch .q-flow{vector-effect:non-scaling-stroke;stroke-linejoin:round}
-#diagram .item-mark{opacity:.85;pointer-events:none}
+#diagram .item-mark{pointer-events:none}
 #diagram .node.in-shell:is(:hover,:focus-visible,.nearby,.inspected)>.body{fill:#25465d;stroke:var(--tone);stroke-width:1.5}
 #diagram .node .signals .agent-task{font-size:15px}
 #diagram .signals :is(.memory,.util){font-family:var(--digits);font-weight:550}
@@ -650,7 +683,7 @@ body.clean .mode-toggle{background:linear-gradient(140deg,#82f3d8,#42d8be);color
 #diagram[data-detail=overview] #qBranch .node>text:nth-of-type(2){transform:translate(-50px,42px)}
 .panoramic #diagram[data-detail=full] .node .technical{display:block}
 .panoramic #diagram[data-detail=structure] .node .sub{display:none}
-body.clean #diagram .edge .wire{stroke-width:1.7}
+body.clean #diagram .edge .wire{stroke-width:1.8}
 body.clean #diagram .edge:is(:hover,.nearby,.inspected,.related) .wire{stroke-width:2.6}
 @media(prefers-reduced-motion:no-preference){
   body:not(.map-still) :is(#mapMonitor[open] .monitor-panel,#mapInspector:not([hidden])){animation-duration:.22s}
@@ -712,7 +745,7 @@ body.map-still #diagram *{animation:none!important;transition:none!important}
   <button id="fullView" title="Полный экран (Shift + F)"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
 </nav>
 <section id="viewOptions" hidden aria-label="Отображение карты">
-  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама V5</option><option value="original">Исходная схема</option></select></label>
+  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама V6</option><option value="original">Исходная схема</option></select></label>
   <label>Детализация<select id="viewDetail"><option value="auto">По масштабу</option><option value="overview">Обзор</option><option value="structure">Структура</option><option value="work">Рабочая</option><option value="full">Показать всё</option></select></label>
   <label>Группа<select id="viewGroup"><option value="">Все группы</option></select></label>
   <label>Состояние<select id="viewStatus"><option value="">Все состояния</option><option value="green">Работает</option><option value="yellow">Внимание</option><option value="red">Ошибка</option><option value="off">Отключено</option><option value="unknown">Нет данных</option><option value="none">Без индикатора</option></select></label>
@@ -910,19 +943,7 @@ function bridgePaths(relations){
   return bridges
 }
 function render(){if(!diagram)return;stopCamera();prepareDesktop();const model=displayGraph();const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of model.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
-if(cleanView()){
-  const defs=S('defs',{});
-  for(const [id,top,bottom] of [['cardShade','#193149','#0d1c30'],['hubShade','#105053','#092c39'],['modelShade','#123a3c','#0b222c']]){
-    const gradient=S('linearGradient',{id,x1:0,y1:0,x2:1,y2:1});
-    gradient.append(S('stop',{offset:0,'stop-color':top}),S('stop',{offset:1,'stop-color':bottom}));
-    defs.append(gradient);
-  }
-  const core=S('radialGradient',{id:'energy',cx:'.4',cy:'.35'});
-  for(const [offset,ink] of [[0,'#fff'],[.32,'#a1fff0'],[.68,'#45e8cd'],[1,'#139c95']])
-    core.append(S('stop',{offset,'stop-color':ink}));
-  defs.append(core);
-  stage.append(defs);
-}
+if(cleanView())mapFinishes(defs);
 if(wideGraph)decorateZones(stage);
 const bridges=bridgePaths(wideGraph?model.relations.filter(e=>!(e.from.startsWith('E')&&e.to.startsWith('E'))):model.relations);model.relations.forEach((edge,i)=>{const c=color(edge),g=S('g',{class:`edge ${selection?.type==='relation'&&selection.id===edge.id?'selected':''}`,'data-type':'relation','data-id':edge.id,tabindex:0,role:'button','aria-label':`${edge.id}: ${edge.from} ${edge.direction==='both'?'↔':edge.direction==='reverse'?'←':edge.direction==='none'?'—':'→'} ${edge.to} ${edge.label||''}`});g.append(S('title',{},`${edge.id} · ${edge.label||edge.from+' → '+edge.to}`));g.append(S('path',{class:'hit',d:edge.path}));const attrs={class:'wire',d:edge.path,stroke:c};if(edge.direction==='forward'||edge.direction==='both')attrs['marker-end']=`url(#arrow-${i})`;if(edge.direction==='reverse'||edge.direction==='both')attrs['marker-start']=`url(#arrow-${i})`;if(edge.kind==='event')attrs['stroke-dasharray']='6 6';g.append(S('path',attrs));if(edge.show_label!==false&&!edge.auto_hidden_label){const label=edge.id,width=Math.max(38,Math.min(edge.label_max_width||220,label.length*7.1+16));g.append(S('rect',{class:'edge-label',x:edge.label_x-width/2,y:edge.label_y-14,width,height:28,rx:5}));g.append(S('text',{x:edge.label_x-width/2+8,y:edge.label_y+5},label))}g.setAttribute('aria-describedby','relationTooltip');g.addEventListener('mouseenter',()=>showRelationTooltip(edge));g.addEventListener('focus',()=>showRelationTooltip(edge));const dismiss=()=>{if(selection?.type!=='relation'||selection.id!==edge.id)$('relationTooltip').hidden=true};g.addEventListener('mouseleave',dismiss);g.addEventListener('blur',dismiss);stage.append(g)});for(const [id,items] of bridges){const edge=model.relations.find(item=>item.id===id);for(const item of items){const dx=item.b.x-item.a.x,dy=item.b.y-item.a.y,length=Math.hypot(dx,dy),radius=Math.min(6,length*.32);if(radius<2)continue;const nx=-dy/length,ny=dx/length,from={x:item.x-dx/length*radius,y:item.y-dy/length*radius},to={x:item.x+dx/length*radius,y:item.y+dy/length*radius},control={x:item.x+nx*radius*1.8,y:item.y+ny*radius*1.8};stage.append(S('circle',{class:'bridge-mask',cx:item.x,cy:item.y,r:4.5}));stage.append(S('path',{class:'bridge',d:`M${from.x} ${from.y} Q${control.x} ${control.y} ${to.x} ${to.y}`,stroke:color(edge)}))}}
 const nodes=[...model.elements.filter(n=>!n.parent),...model.elements.filter(n=>n.parent)];

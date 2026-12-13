@@ -125,7 +125,8 @@ function previewNeighbors(node){
       viewNodes.get(byId.get(key)?.parent)?.classList.add('nearby');
     }
   }
-  for(const key of ({A2:['Q1'],Q1:['Q1','A2','Q2'],Q2:['Q1','Q2']})[id]||[]){
+  // The model branch is one relay. Keep the entire path legible from either end.
+  if(['A2','Q1','Q2'].includes(id))for(const key of ['A2','Q1','Q2']){
     stage.querySelector('.node[data-id="'+key+'"]')?.classList.add('nearby');
   }
 }

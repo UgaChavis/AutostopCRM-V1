@@ -71,6 +71,17 @@ class ManagerDesktopTests(unittest.TestCase):
           return pairs;
         }""")
         self.assertEqual(overlaps, [])
+        self.assertTrue(
+            stage.evaluate("""stage=>{
+              const svg=stage.ownerSVGElement,previous=svg.dataset.detail;
+              svg.dataset.detail='full';
+              const hub=stage.querySelector('.node[data-id=A2]');
+              const count=hub.querySelector('.technical').getBoundingClientRect();
+              const orbit=hub.querySelector('.hub-orbit').getBoundingClientRect();
+              svg.dataset.detail=previous;
+              return count.width>0&&orbit.width>0&&count.right<orbit.left;
+            }""")
+        )
         bad_labels = stage.evaluate("""stage=>[...stage.querySelectorAll(
           '.title-main,.title-small,.sub,.code-big,.code-small'
         )].filter(t=>{
@@ -105,6 +116,7 @@ class ManagerDesktopTests(unittest.TestCase):
             self.assertAlmostEqual(first.bounding_box()["y"], second.bounding_box()["y"])
         stage.locator(".node[data-id=A2]").hover()
         stage.locator(".node.nearby[data-id=Q1]").wait_for()
+        self.assertTrue(stage.locator(".node.nearby[data-id=Q2]").is_visible())
         self.assertFalse(stage.locator(".node[data-id=F2].nearby").count())
         page.mouse.move(10, 10)
         self.assertEqual(self.read(), before)

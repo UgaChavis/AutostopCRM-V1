@@ -48,6 +48,18 @@ class ManagerFlowTests(unittest.TestCase):
         page.locator(".edge[data-id=L29]").focus()
         self.assertIn("A2 ↔ H1", page.locator("#relationTooltip").inner_text())
         self.assertEqual(page.locator(".node.flow-neighbor").count(), 2)
+        # Polling the same job must not restart the transfer or desynchronise
+        # the longer A2–Q1 segment and the short Q1–Q2 segment.
+        page.evaluate("""() => {
+          window.arrivals=[];
+          for(const echo of document.querySelectorAll('#qBranch .signal-echo')){
+            const animate=echo.animate.bind(echo);
+            echo.animate=(...args)=>{
+              arrivals.push(echo.closest('.node').dataset.id);
+              return animate(...args);
+            };
+          }
+        }""")
         status.update(state="running", current={"id": "sample", "seconds": 2})
         page.wait_for_function(
             "()=>document.querySelectorAll('#flowLayer canvas:not([hidden])').length===2",
@@ -55,6 +67,18 @@ class ManagerFlowTests(unittest.TestCase):
         )
         page.wait_for_function("""()=>document.querySelector('.outer-dots')
           .getAnimations()[0].playbackRate===1.5""")
+        page.wait_for_function("()=>arrivals.length>=4", timeout=10000)
+        self.assertEqual(page.evaluate("arrivals.slice(0,4)"), ["Q1", "Q2", "Q1", "Q2"])
+        page.locator("#viewSettings").click()
+        links = page.locator("#viewLinks")
+        links.uncheck()
+        self.assertTrue(page.locator("#qBranch .q-flow").first.is_hidden())
+        self.assertTrue(page.locator("#qBranch .q-port").first.is_hidden())
+        self.assertTrue(page.locator("#Q2Info").is_visible())
+        self.assertEqual(pulses.count(), 0)
+        links.check()
+        page.locator("#viewSettings").click()
+        pulses.first.wait_for()
         status.update(state="ready", current=None)
         pulses.first.wait_for(state="hidden", timeout=7000)
         settings = page.locator("#viewSettings")

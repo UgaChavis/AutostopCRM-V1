@@ -37,6 +37,7 @@ function drawQwen(){
     }
     for(const [id,title,left] of [['Q1','Делегирование',0],['Q2','Qwen · локальная модель',next]]){
       const g=S('g',{class:'node','data-id':id,role:'button',tabindex:0,'aria-label':id+' '+title,transform:'translate('+left+' 0)'});
+      g.style.setProperty('--tone','#65e6ae');
       g.append(S('rect',{width,height,rx:16,fill:'#1e343d',stroke:'#78d5b1','stroke-width':2}),
         S('text',{x:78,y:31,class:"q-code",fill:'#78d5b1','font-size':17},id),
         S('text',{x:78,y:60,fill:'#eef4f7','font-size':21,'font-weight':700},title),
@@ -44,7 +45,9 @@ function drawQwen(){
         S('circle',{cx:359,cy:26,r:7}));
       g.append(S('title',{},id+' · '+title));
       cardDepth(g,width,height);
-      g.append(moduleMark({id},'#65e6ae',46,16,15));
+      const mark=moduleMark({id},'#65e6ae',46,16,15);
+      mark.append(S('circle',{class:'signal-echo',cx:23,cy:23,r:23,fill:'none',opacity:0,'stroke-width':2}));
+      g.append(mark);
       g.addEventListener('click',e=>{
         e.stopPropagation();
         if(!pan?.moved && qwenAnchor()){ $('qwenPanel').showModal();drawQwen() }
@@ -58,7 +61,7 @@ function drawQwen(){
   }
   const {state,current,gpu,completed,errors,history,at}=qData;
   const label=qStates[state] || qStates.unknown;
-  branch.classList.toggle('running',state==='running');
+  branch.classList.toggle('running',Boolean(state==='running'&&current));
   const tone=({running:'#6fe4bb',ready:'#6fe4bb',offline:'#ff958e',unknown:'#a6b5be'})[state]||'#edbd73';
   $('Q2Info').parentElement.toggleAttribute('data-busy',state==='busy');
   branch.querySelectorAll('.node>circle').forEach(c=>{

@@ -88,7 +88,8 @@ function rebuildView(){
     if(n.height>=105&&!families.has(id)){
       const count=displayGraph().relations.filter(e=>e.from===id||e.to===id).length;
       const code=g.querySelector('.code-big');
-      const position=wideGraph?{x:n.width-42,y:Number(code.getAttribute('y'))}:{x:12,y:n.height-10};
+      const inset=id==='A2'?180:42; // Keep full-detail counts clear of the orbit.
+      const position=wideGraph?{x:n.width-inset,y:Number(code.getAttribute('y'))}:{x:12,y:n.height-10};
       g.append(S('text',{class:'technical',...position},'Связей · '+count));
     }
     g.classList.toggle('has-shell',families.has(id));
@@ -272,6 +273,7 @@ function syncView(force=false){
   const qstate=({ready:'green',running:'green',offline:'red',unknown:'unknown',disabled:'off'})[qData.state]||'yellow';
   $('qBranch')?.classList.toggle('is-hidden',Boolean((category&&category!=='Q')||(status&&qstate!==status)));
   const links=editing||$('viewLinks').checked;
+  board.classList.toggle('no-links',!links);
   const bundles=new Map();
   for(const edge of displayGraph().relations){
     const g=viewEdges.get(edge.id),a=viewRoot(edge.from),b=viewRoot(edge.to);
