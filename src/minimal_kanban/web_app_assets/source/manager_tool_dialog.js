@@ -80,6 +80,15 @@ function closeToolDialog(){
 }
 $('closeToolDialog').addEventListener('click',closeToolDialog);$('toolDialog').addEventListener('cancel',event=>{event.preventDefault();closeToolDialog()});
 $('toolDialog').addEventListener('focusin',()=>{toolDialogFocusRevision++});
+// A catalog refresh removes the focused select. Tab then targets the document
+// until the modal receives focus again. Preserve this user action on readback.
+document.addEventListener('keydown',event=>{
+  const dialog=$('toolDialog');
+  if(event.key!=='Tab'||!dialog.open||dialog.contains(document.activeElement))return;
+  event.preventDefault();
+  toolDialogFocusRevision++;
+  $('closeToolDialog').focus({preventScroll:true});
+},true);
 $('toolDialog').addEventListener('keydown',event=>{if(event.key==='Tab')toolDialogFocusRevision++});
 $('toolDialog').addEventListener('pointerdown',()=>{toolDialogFocusRevision++});
 $('toolDialog').addEventListener('keydown',event=>{if(event.key!=='Tab')return;const controls=[...$('toolDialog').querySelectorAll('a[href],button:not(:disabled),input:not(:disabled),select:not(:disabled),summary,[tabindex="0"]')].filter(element=>!element.hidden&&element.getClientRects().length),first=controls[0],last=controls.at(-1);if(!first)return;if(event.shiftKey&&(document.activeElement===first||!controls.includes(document.activeElement))){event.preventDefault();last.focus()}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus()}});
