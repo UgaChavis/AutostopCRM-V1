@@ -34,6 +34,7 @@ function visitMonitorTarget(id){
 }
 function refreshMonitor(){
   if(!diagram||!document.body.classList.contains('clean'))return;
+  updateSummary();
   if(inspected?.type==='element')updateSheetStatus(byId.get(inspected.id));
   const automatic=diagram.elements.filter(node=>modeFor(node)==='automation').map(node=>node.id);
   const sources=[];
@@ -107,3 +108,80 @@ document.addEventListener('pointerdown',event=>{
   if(desktopMedia.matches&&monitor.open&&!monitor.contains(event.target))monitor.open=false;
 });
 $('diagram').addEventListener('maprender',refreshMonitor);
+
+// Consume the existing two polls, without keeping job payloads in the DOM.
+let lastAutomation=0,lastQwen=0,offlineKey='';
+const offline=$('monitorOffline'),offlineList=offline.lastElementChild;
+offline.firstElementChild.onclick=()=>{
+  offlineList.hidden=!offlineList.hidden;
+  offline.firstElementChild.setAttribute('aria-expanded',String(!offlineList.hidden));
+};
+function listUnmonitored(){
+  const nodes=diagram.elements.filter(n=>modeFor(n)==='none');
+  const key=JSON.stringify(nodes.map(n=>[n.id,n.title]));
+  if(key===offlineKey)return;
+  offlineKey=key;
+  offline.hidden=!nodes.length;
+  offline.firstElementChild.textContent='Без телеметрии · '+nodes.length;
+  offlineList.replaceChildren(...nodes.map(n=>{
+    const button=textElement('button',n.id);
+    button.title=n.title;
+    button.setAttribute('aria-label',n.id+' · '+n.title);
+    button.onclick=()=>visitMonitorTarget(n.id);
+    return button;
+  }));
+}
+function resetTelemetry(){
+  automationRequest?.abort();
+  automationRequest=null;
+  lastAutomation=lastQwen=0;
+  mapActivity.reset();
+  setAutomation('unknown');
+  clearQwen();
+  $('sourceStrip').hidden=true;
+  monitor.open=false;
+}
+for(const id of ['sourceQwen','sourceGPU','sourceErrors'])$(id).onclick=()=>visitMonitorTarget('Q2');
+$('sourceStamp').onclick=()=>{monitor.open=true};
+$('sourceJobs').onclick=()=>{
+  const targets=diagram.elements.filter(n=>modeFor(n)==='automation');
+  const id=targets.find(n=>n.id==='G1')?.id||targets[0]?.id;
+  if(id)visitMonitorTarget(id);
+  else monitor.open=true;
+};
+function updateSummary(){
+  if(!desktopMedia.matches)return;
+  const owner=Boolean(qwenAnchor());
+  const current=diagramSession===sessionIdentity();
+  $('sourceStrip').hidden=!current;
+  if(!current)return;
+  const stat=(id,value,tone='',visible=true)=>{
+    const button=$(id),label=button.lastElementChild;
+    button.hidden=!visible;
+    const text=String(value??'—');
+    if(label.textContent!==text)label.textContent=text;
+    button.dataset.tone=value==null?'none':tone;
+  };
+  const {state,gpu,errors,current:job}=qData;
+  const known=owner&&state!=='unknown';
+  const label=state==='running'&&job?'Задание '+duration(job.seconds):qStates[state];
+  stat('sourceQwen',known?label:null,['running','ready'].includes(state)?'good':state==='offline'?'bad':'warn',owner);
+  stat('sourceGPU',known&&Number.isFinite(gpu?.util_pct)?gpu.util_pct+'%':null,'',owner);
+  stat('sourceErrors',known?errors:null,errors?'bad':'good',owner);
+  const jobs=mapActivity.summary;
+  const running=jobs.running>0;
+  const color={green:'good',yellow:'warn',red:'bad',off:'warn'}[automationState];
+  const text=running&&automationState==='green'?'В работе · '+jobs.running:
+    ({green:'Включены',yellow:'Применение',red:'Ошибка',off:'Отключены'})[automationState];
+  stat('sourceJobs',text,color);
+  const stamp=Math.max(lastAutomation,owner?lastQwen:0);
+  stat('sourceStamp',stamp?new Date(stamp).toLocaleTimeString('ru-RU',{timeZone:'Asia/Krasnoyarsk'}):null);
+  const details=[['Включено',jobs.enabled],['Выполняется',jobs.running],['Таймеров',jobs.timers],
+    ['Ошибок',jobs.errors],['Последний запуск',jobs.last],['Следующий запуск',jobs.next]];
+  const info=automationState==='unknown'?'':details.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k+' '+v).join(' · ');
+  const summary=info?'Автоматизации · '+info:'';
+  if($('monitorDetail').textContent!==summary)$('monitorDetail').textContent=summary;
+  paintSignals();
+}
+$('diagram').addEventListener('maprender',()=>{mapActivity.sync();if(cleanView())listUnmonitored()});
+desktopMedia.addEventListener('change',()=>{mapActivity.sync();refreshMonitor()});

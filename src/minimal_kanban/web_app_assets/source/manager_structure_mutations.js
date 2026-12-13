@@ -75,7 +75,7 @@ function syncEditorState(){
     if(!item){editorInternal(()=>close(true));notice('Выбранный объект удалён после внешней правки.',true)}
   }
 }
-function invalidateEditorAccess(){editorAccessDenied=true;if(diagram){diagram.can_edit=false;diagram.can_edit_tool_status=false}syncEditorControls();refreshToolStatuses()}
+function invalidateEditorAccess(){editorAccessDenied=true;if(diagram){diagram.can_edit=false;diagram.can_edit_tool_status=false}resetTelemetry();syncEditorControls();refreshToolStatuses()}
 function acceptEditorAccess(){editorAccessDenied=false;syncEditorState()}
 function validateEditorDiagram(value){
   if(!value||!Number.isInteger(value.version)||value.version<0||value.schema_version!=='autostopcrm.manager-structure.v1'||typeof value.can_edit!=='boolean'||!Number.isFinite(value.canvas?.width)||!Number.isFinite(value.canvas?.height)||!Array.isArray(value.elements)||!Array.isArray(value.relations)||!value.elements.every(item=>item&&typeof item.id==='string'&&['x','y','width','height'].every(field=>Number.isFinite(item[field])))||!value.relations.every(item=>item&&typeof item.id==='string'&&typeof item.from==='string'&&typeof item.to==='string'&&typeof item.path==='string'&&Number.isFinite(item.label_x)&&Number.isFinite(item.label_y)))throw new Error('Получена неполная схема. Предыдущее состояние сохранено.');

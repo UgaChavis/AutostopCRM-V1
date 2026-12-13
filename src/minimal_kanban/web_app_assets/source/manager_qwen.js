@@ -101,7 +101,9 @@ async function refreshQwen(){
       const ttl=(next?.fresh_for_ms??10000)-(performance.now()-started);
       const fresh=ttl>0&&token===sessionIdentity()&&!document.hidden&&qwenAnchor()&&next?.state;
       qData=fresh?next:{state:'unknown'};
-      if(fresh)qExpiry=setTimeout(()=>{qData={state:'unknown'};drawQwen()},ttl);
+      if(fresh&&next.state!=='unknown')lastQwen=Date.now();
+      mapActivity.qwen(qData);
+      if(fresh)qExpiry=setTimeout(()=>{qData={state:'unknown'};mapActivity.qwen(qData);drawQwen()},ttl);
       drawQwen();
     }
   }
@@ -110,11 +112,12 @@ function clearQwen(){
   qPending?.abort();qPending=null;
   clearTimeout(qExpiry);
   qData={state:'unknown'};
+  mapActivity.qwen(qData);
   $('qwenPanel').close();
   $('qMetrics').replaceChildren();
   $('qLog').textContent=$('qStamp').textContent='';
   drawQwen();
 }
-window.addEventListener('storage',e=>{if(!e.key || e.key==='kanban-operator-session') clearQwen()});
+window.addEventListener('storage',e=>{if(!e.key || e.key==='kanban-operator-session')resetTelemetry()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden) clearQwen();else refreshQwen()});
 setInterval(refreshQwen,2000);

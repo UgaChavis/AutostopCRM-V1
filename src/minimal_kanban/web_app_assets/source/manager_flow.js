@@ -21,6 +21,7 @@ const updateFlow=(()=>{
   layer.setAttribute('aria-hidden','true');
   $('viewport').append(layer,hint);
   const paths=new WeakMap();
+  let reply=null;
   let width=0,height=0,tracks=[],frame=0,last=0,elapsed=0,lastInspection=null,started=0;
   let highlighted=[],slow=0,limit=64;
 
@@ -77,7 +78,8 @@ const updateFlow=(()=>{
     ctx.canvas.style.transform='translate3d('+(x-40)+'px,'+(y-40)+'px,0)';
     // On straight sections move the compositor layer without repainting it.
     const tail=distance>=30&&point(distance-30);
-    const heading=tail&&(tail.x===head.x||tail.y===head.y)
+    const port=Math.min(distance,route.length*scale-distance);
+    const heading=port>=28&&tail&&(tail.x===head.x||tail.y===head.y)
       ? tint+':'+Math.sign(head.x-tail.x)+','+Math.sign(head.y-tail.y) : null;
     if(heading&&ctx.canvas.heading===heading)return true;
     ctx.canvas.heading=heading;
@@ -85,10 +87,21 @@ const updateFlow=(()=>{
     ctx.strokeStyle=ctx.fillStyle=tint;
     ctx.lineWidth=3;
     ctx.lineCap='round';
+    if(port<28){
+      // Endpoint halo shares the pulse tile and fades into the route.
+      const end=point(distance<route.length*scale/2?0:route.length*scale);
+      ctx.globalAlpha=.75*(1-port/28);
+      ctx.lineWidth=1.5;
+      ctx.beginPath();
+      ctx.arc((end.x-head.x)*scale,(end.y-head.y)*scale,7+port*.16,0,Math.PI*2);
+      ctx.stroke();
+    }
     let previous=head;
     for(let i=1;i<=10&&distance>3*(i-1);i++){
       const p=point(Math.max(0,distance-i*3));
-      ctx.globalAlpha=(11-i)/11;
+      const strength=(11-i)/10;
+      ctx.globalAlpha=strength*strength;
+      ctx.lineWidth=1+strength*2.5;
       ctx.beginPath();
       ctx.moveTo((previous.x-head.x)*scale,(previous.y-head.y)*scale);
       ctx.lineTo((p.x-head.x)*scale,(p.y-head.y)*scale);
@@ -114,7 +127,8 @@ const updateFlow=(()=>{
     for(let i=0;i<tracks.length&&count<limit;i++){
       const t=tracks[(start+i)%tracks.length];
       const length=t.route.length*scale;
-      const distance=t.once?(elapsed-started)*Math.max(1,length/270):(elapsed+t.phase*length)%length;
+      if(t.once&&elapsed<t.begin){again=true;continue}
+      const distance=t.once?(elapsed-t.begin)*Math.max(1,length/t.budget):(elapsed+t.phase*length)%length;
       if(distance>length)continue;
       again=true;
       if(pulse(t,count,distance))count++;
@@ -123,20 +137,26 @@ const updateFlow=(()=>{
     if(again)frame=requestAnimationFrame(paint);
     else last=0;
   }
-  function add(path,direction,tint,once=false,anchor=null){
+  function add(path,direction,tint,once=false,anchor=null,begin=started,budget=244){
     if(!path||direction==='none')return;
     const route=geometry(path,anchor);
     if(!route.length||!route.pieces.some(({a,b})=>
       Math.max(a.x,b.x)*scale+offsetX>=0&&Math.min(a.x,b.x)*scale+offsetX<=width&&
       Math.max(a.y,b.y)*scale+offsetY>=0&&Math.min(a.y,b.y)*scale+offsetY<=height))return;
     const phase=(tracks.length*.38197)%1;
-    if(direction!=='reverse')tracks.push({route,tint,once,phase,reverse:false});
-    if(direction!=='forward')tracks.push({route,tint,once,phase,reverse:true});
+    const track={route,tint,once,phase,begin,budget};
+    if(direction!=='reverse')tracks.push({...track,reverse:false});
+    if(direction!=='forward')tracks.push({...track,reverse:true,phase:(phase+.47)%1,
+      begin:direction==='reverse'?begin:begin+24});
   }
   function update(){
     const selected=inspected?.type==='relation'?inspected.id:null;
     const live=mode.value==='live'&&qData.state==='running'&&qData.current;
-    if(!selected&&!live&&mode.value!=='demo'&&hint.hidden&&!frame&&!tracks.length)return;
+    if(reply&&(mode.value!=='live'||document.hidden||mapMotion.moving||reduced.matches||
+       !cleanView()||!desktop.matches||!$('viewLinks').checked||!diagram?.can_edit||
+       diagramSession!==sessionIdentity()||reply.session!==diagramSession||
+       performance.now()>reply.until||qData.state==='unknown'))reply=null;
+    if(!reply&&!selected&&!live&&mode.value!=='demo'&&hint.hidden&&!frame&&!tracks.length)return;
     const enabled=desktop.matches&&cleanView()&&!document.hidden&&!reduced.matches&&
       mode.value!=='static'&&diagram&&diagramSession===sessionIdentity()&&$('viewLinks').checked;
     const demo=enabled&&mode.value==='demo';
@@ -145,13 +165,20 @@ const updateFlow=(()=>{
     if(enabled&&!mapMotion.moving){
       if(lastInspection!==inspected){lastInspection=inspected;started=elapsed}
       const q=$('qBranch');
-      if(q&&!q.classList.contains('is-hidden')&&(demo||live)){
+      if(q&&!q.classList.contains('is-hidden')&&(demo||live||reply)){
         const anchor=qwenAnchor();
         if(anchor){
           const [agent,worker]=q.querySelectorAll('.q-flow');
           const tint=demo?'#ffc65c':'#56ffd0';
-          add(agent,'reverse',tint,false,anchor);
-          add(worker,'forward',tint,false,anchor);
+          if(demo||live){
+            add(agent,'reverse',tint,false,anchor);
+            add(worker,'forward',tint,false,anchor);
+          }
+          if(reply){
+            // Same animation clock, Q2 → Q1 followed by Q1 → A2 in at most 1.2 s.
+            add(worker,'reverse',reply.tint,true,anchor,reply.begin,72);
+            add(agent,'forward',reply.tint,true,anchor,reply.begin+72,108);
+          }
         }
       }
       if(selected||demo){
@@ -190,5 +217,9 @@ const updateFlow=(()=>{
   }).observe($('viewport'));
   for(const query of [desktop,reduced])query.addEventListener('change',update);
   document.addEventListener('visibilitychange',update);
+  update.reply=tint=>{
+    reply={begin:elapsed,until:performance.now()+1200,tint,session:diagramSession};
+    update();
+  };
   return update;
 })();
