@@ -114,7 +114,7 @@ const updateFlow=(()=>{
     for(let i=0;i<tracks.length&&count<limit;i++){
       const t=tracks[(start+i)%tracks.length];
       const length=t.route.length*scale;
-      const distance=t.once?elapsed-started:(elapsed+t.phase*length)%length;
+      const distance=t.once?(elapsed-started)*Math.max(1,length/270):(elapsed+t.phase*length)%length;
       if(distance>length)continue;
       again=true;
       if(pulse(t,count,distance))count++;
@@ -142,7 +142,7 @@ const updateFlow=(()=>{
     const demo=enabled&&mode.value==='demo';
     if(hint.hidden===demo)hint.hidden=!demo;
     tracks=[];
-    if(enabled){
+    if(enabled&&!mapMotion.moving){
       if(lastInspection!==inspected){lastInspection=inspected;started=elapsed}
       const q=$('qBranch');
       if(q&&!q.classList.contains('is-hidden')&&(demo||live)){

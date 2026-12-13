@@ -92,7 +92,7 @@ function foldControl(g,node,children){
 }
 function rebuildView(){
   const stage=$('stage');
-  if(viewUser!==diagramSession&&cleanView())restoreView();
+  if(viewUser!==diagramSession&&cleanView())restoreView().finally(mapMotion.open);
   viewStamp='';
   families=new Map();
   byId=new Map(displayGraph().elements.map(n=>[n.id,n]));
@@ -254,7 +254,10 @@ function syncView(force=false){
     if(!hide)visible.add(id);
     const revealed=!hide&&g.classList.contains('is-hidden');
     g.classList.toggle('is-hidden',hide);
-    if(revealed&&wideGraph&&n.parent&&!motionOff())g.animate([{opacity:0},{opacity:1}],{duration:220,easing:'ease-out'});
+    if(revealed&&wideGraph&&n.parent){
+      const index=families.get(n.parent).indexOf(n);
+      mapTween(g,[{opacity:0},{}],{duration:170,delay:Math.min(12,index)*14,fill:'backwards',easing:'ease-out'});
+    }
     g.classList.toggle('folded',fold);
     if(children.length){
       const button=g.querySelector('.fold');
@@ -485,7 +488,7 @@ document.addEventListener('pointerdown',e=>{
 });
 for(const field of viewFields)$(field).onchange=()=>{
   if(field==='viewMini')manualMini=$('viewMini').checked;
-  if(field==='flowMode'){updateMotionLabel();rememberView();updateFlow();return}
+  if(field==='flowMode'){mapMotion.sync();updateMotionLabel();rememberView();updateFlow();return}
   if(field==='desktopLayout'){clearInspector();render();fit();rememberView();return}
   clearInspector();
   if(field==='viewDetail'){

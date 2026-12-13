@@ -544,8 +544,13 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
 .panoramic #miniMap{right:32px;width:238px;height:108px}
 .panoramic #mapTools,.panoramic #mapNavigation{bottom:18px;border-radius:var(--pc-radius)}
 .panoramic #mapScale{color:var(--accent)}
-@media(prefers-reduced-motion:no-preference){
- .panoramic:not(:has(#flowMode option[value=static]:checked)) #diagram:not(.dragging) .node>.body{transition:fill .12s,stroke-opacity .12s}
+@media(min-width:1280px){
+ body.map-still :is(#diagram,#mapInspector,#toolDialog,#mapMonitor),
+ body.map-still #diagram *{animation:none!important;transition:none!important}
+ body.clean:not(.map-still) #diagram:not(.dragging) .node>.body{
+   transition:fill .12s,stroke .12s,stroke-opacity .12s}
+ body.clean:not(.map-still) #diagram .edge .wire{transition:stroke .12s,opacity .12s}
+ body.clean #diagram .node:is(:hover,:focus-visible)>.body{stroke:#adffed;stroke-opacity:1}
 }
 </style>
 </head>
@@ -958,7 +963,7 @@ function paintStatus(lamp,node,state){
   const text=source+' · '+label;
   if(lamp.getAttribute('fill')!==fill&&lamp.hasAttribute('fill')&&wideGraph){
     cameraPreview.schedule();
-    if(!motionOff())lamp.animate([{opacity:.4},{opacity:1}],{duration:600});
+    mapTween(lamp,[{opacity:.4},{opacity:1}],{duration:600});
   }
   lamp.setAttribute('fill',fill);
   lamp.querySelector('title').textContent=text;
@@ -1044,6 +1049,7 @@ $('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClic
     // @include manager_editor_tools.js
     // @include manager_explorer.js
     // @include manager_flow.js
+    // @include manager_motion.js
     // @include manager_view.js
     // @include manager_camera_cache.js
     // @include manager_canvas_navigation.js

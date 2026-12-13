@@ -66,10 +66,17 @@ hides when the map fits. During navigation on wide screens a cached
 preview can replace the SVG until the gesture ends.
 
 **Вид → Потоки** controls direction cues. In live mode a selected link
-gets a brief indication of direction. Continuous live motion requires
+gets a brief indication of direction. Continuous live link motion requires
 an active Qwen job reported by the monitor. Inspection repeats the
 selected direction. Amber demo motion illustrates the topology only.
-Choose **Без движения** to stop pulses. Reduced motion is respected.
+The rotating points in A2 are decorative. They speed up during a
+confirmed Qwen job. The opening sequence runs once and stops on input.
+During camera motion the hub and link pulses pause. The editor marks
+the endpoint of an accepted connection preview until the gesture ends.
+
+Choose **Без движения** to stop desktop effects. The browser remembers
+this choice with the other view settings. The system reduced-motion
+preference takes priority over every mode, including demo.
 
 ## Drafts and recovery
 

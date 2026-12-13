@@ -221,6 +221,37 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
         p.locator("#undoMap:disabled").wait_for(timeout=8500)
         self.assertTrue(p.locator("#redoMap").is_disabled())
 
+    def test_connection_port_marks_accepted_preview_once_and_clears_on_cancel(self):
+        page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        page.locator("#fit").click()
+        before = self.read()
+        page.locator("#diagram").evaluate("""svg => svg.addEventListener("pointerdown",
+            e => window.probePointerId = e.pointerId, {once:true})""")
+        page.locator('.node[data-id="T1"] .connect-handle').hover()
+        page.mouse.down()
+        body = page.locator('.node[data-id="T2"] .body').bounding_box()
+        x, y = body["x"] + 32, body["y"] + 35
+        page.mouse.move(x, y, steps=4)
+        port = page.locator("#previewPort")
+        port.wait_for(timeout=5000)
+        self.assertEqual(port.evaluate("ring=>ring.getAnimations().length"), 0)
+        self.assertTrue(
+            port.evaluate("""ring=>{
+            const wire=document.querySelector(".edge .wire");
+            const end=wire.getPointAtLength(wire.getTotalLength());
+            return ring.cx.baseVal.value===end.x && ring.cy.baseVal.value===end.y;
+        }""")
+        )
+        port.evaluate("ring=>ring.dataset.probe='first'")
+        page.mouse.move(x + 10, y)
+        self.assertEqual(port.get_attribute("data-probe"), "first")
+        page.locator("#diagram").evaluate("""svg => svg.dispatchEvent(new PointerEvent(
+            "pointercancel", {bubbles:true,pointerId:window.probePointerId,pointerType:"mouse"}))""")
+        page.mouse.up()
+        self.assertEqual(port.count(), 0)
+        self.assertEqual(self.read(), before)
+
     def test_desktop_measurements_follow_drag_without_editing_saved_route(self):
         page = self.page
         self.write(

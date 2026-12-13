@@ -143,11 +143,13 @@ function decorateWide(g,n){
   if(hub){
     const orbit=S('g',{transform:'translate(350 78)',class:'hub-orbit'});
     for(const r of [23,38,54])orbit.append(S('circle',{r,stroke:tone,'stroke-opacity':.34,fill:'none'}));
+    const outer=S('g',{class:'outer-dots'}),inner=S('g',{class:'inner-dots'});
     for(let i=0;i<6;i++){
       const a=i*Math.PI/3,r=[54,38,23][i%3];
-      orbit.append(S('circle',{cx:r*Math.cos(a),cy:r*Math.sin(a),r:3,fill:tone}));
+      (r===54?outer:inner).append(S('circle',{cx:r*Math.cos(a),cy:r*Math.sin(a),r:3,fill:tone}));
     }
-    orbit.append(S('circle',{r:7,fill:tone}));
+    orbit.append(outer,inner,S('circle',{class:'core',r:7,fill:tone}),
+      S('circle',{class:'hub-wave',r:56,fill:'none',stroke:tone,'stroke-width':2,opacity:0}));
     g.append(orbit);
   }
   if(n.id==='E1'){
@@ -244,11 +246,12 @@ function paintStage(moving){
   const stage=$('stage'),layer=$('cameraLayer');
   clearTimeout(settleTimer);
   if(!stage)return;
+  mapMotion.travel(moving);
+  if(moving&&desktopMedia.matches&&cleanView())settleTimer=setTimeout(()=>transform(),160);
   if(moving&&cleanView()&&panoramicMedia.matches&&painted?.stage===stage){
     cameraPreview.show(painted);
     const ratio=scale/painted.k;
     layer.style.transform='translate3d('+(offsetX-painted.x*ratio)+'px,'+(offsetY-painted.y*ratio)+'px,0) scale('+ratio+')';
-    settleTimer=setTimeout(()=>transform(),160);
     return;
   }
   cameraPreview.hide();
@@ -264,6 +267,7 @@ function paintStage(moving){
     vp.style.setProperty('--grid-y',((offsetY-grid/2+64)%grid)+'px');
   }
   if(cleanView())syncMiniVisibility();
+  if(!moving)mapMotion.flash();
 }
 $('motionSetting').onclick=()=>{
   settingsOpen(true);

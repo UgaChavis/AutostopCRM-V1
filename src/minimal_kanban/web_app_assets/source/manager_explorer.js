@@ -98,6 +98,7 @@ function inspectItem(type,id,center=false){
     if(cleanView()&&innerWidth<650){offsetY-=innerHeight*.17;transform()}
     inspector.querySelector('button').focus({preventScroll:true});
   }
+  if(type==='element')mapMotion.select();
 }
 function refreshInspector(){
   drawInspector();

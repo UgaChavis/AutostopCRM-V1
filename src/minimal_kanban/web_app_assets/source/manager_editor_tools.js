@@ -542,8 +542,22 @@ function showDragMeasurements(node,other){
 function markConnectionTarget(id,rejected=false){
   if(!desktopMedia.matches)return;
   const stage=$('stage');
-  stage?.querySelectorAll('.link-target,.link-rejected,.link-pending').forEach(g=>g.classList.remove('link-target','link-rejected','link-pending'));
-  if(!id)return;
+  const node=viewNodes.get(id);
   const state=rejected||gesture.rejected?'link-rejected':gesture.validPreview?'link-target':'link-pending';
-  viewNodes.get(id)?.classList.add(state);
+  if(node?.classList.contains(state))return;
+  stage?.querySelectorAll('.link-target,.link-rejected,.link-pending').forEach(g=>g.classList.remove('link-target','link-rejected','link-pending'));
+  $('previewPort')?.remove();
+  if(!node)return;
+  node.classList.add(state);
+  if(state!=='link-target')return;
+  // Only the accepted preview knows which side of the target receives the wire.
+  const known=new Set(gesture.original.relations.map(e=>e.id));
+  const edge=diagram.relations.find(e=>e.to===id&&
+    (gesture.kind==='reconnect'?e.id===gesture.id:!known.has(e.id)));
+  const end=routeSegments(edge?.path).at(-1)?.[1];
+  if(!end)return;
+  const ring=S('circle',{id:'previewPort',cx:end.x,cy:end.y,r:9/scale,fill:'none',
+    stroke:'#8af8cc','stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'});
+  stage.append(ring);
+  if(!motionOff()&&!document.hidden)mapTween(ring,[{opacity:.25},{opacity:1}],{duration:180});
 }

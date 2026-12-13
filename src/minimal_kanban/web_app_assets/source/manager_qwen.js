@@ -52,7 +52,11 @@ function drawQwen(){
   const label=qStates[state] || qStates.unknown;
   branch.classList.toggle('running',state==='running');
   const tone=({running:'#6fe4bb',ready:'#6fe4bb',offline:'#ff958e',unknown:'#a6b5be'})[state]||'#edbd73';
-  branch.querySelectorAll('circle').forEach(c=>c.setAttribute('fill',tone));
+  branch.querySelectorAll('circle').forEach(c=>{
+    if(c.hasAttribute('fill')&&c.getAttribute('fill')!==tone)mapTween(c,[{opacity:.35},{opacity:1}],{duration:480});
+    c.setAttribute('fill',tone);
+  });
+  mapMotion.sync();
   const previousLabel=$('Q2Info').textContent;
   $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
   $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');

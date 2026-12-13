@@ -38,6 +38,11 @@ class ManagerFlowTests(unittest.TestCase):
         page.reload()
         page.locator("#mapFit:enabled").click()
         page.locator("#Q2Info", has_text="Свободна").wait_for()
+        hub = page.locator(".hub-orbit")
+        durations = """g=>g.getAnimations({subtree:true}).filter(
+          a=>a.effect.getTiming().iterations===Infinity
+        ).map(a=>a.effect.getTiming().duration).sort((a,b)=>a-b)"""
+        self.assertEqual(hub.evaluate(durations), [4000, 16000, 24000])
         pulses = page.locator("#flowLayer canvas:not([hidden])")
         self.assertEqual(pulses.count(), 0)
         page.locator(".edge[data-id=L29]").focus()
@@ -48,6 +53,8 @@ class ManagerFlowTests(unittest.TestCase):
             "()=>document.querySelectorAll('#flowLayer canvas:not([hidden])').length===2",
             timeout=7000,
         )
+        page.wait_for_function("""()=>document.querySelector('.outer-dots')
+          .getAnimations()[0].playbackRate===1.5""")
         status.update(state="ready", current=None)
         pulses.first.wait_for(state="hidden", timeout=7000)
         settings = page.locator("#viewSettings")
@@ -61,6 +68,7 @@ class ManagerFlowTests(unittest.TestCase):
         pulses.nth(1).wait_for()
         page.emulate_media(reduced_motion="reduce")
         pulses.first.wait_for(state="hidden")
+        self.assertEqual(hub.evaluate(durations), [])
         page.emulate_media(reduced_motion="no-preference")
         pulses.first.wait_for()
         page.keyboard.press("Escape")
@@ -72,6 +80,18 @@ class ManagerFlowTests(unittest.TestCase):
         page.locator("#flowDemo").click()
         pulses.first.wait_for(state="hidden")
         self.assertEqual(mode.input_value(), "live")
+        settings.click()
+        mode.select_option("static")
+        self.assertEqual(hub.evaluate(durations), [])
+        page.wait_for_function("""()=>Object.keys(localStorage).some(k=>
+          k.startsWith("map.view.2.pc.")&&JSON.parse(localStorage[k]).flowMode==="static")""")
+        page.reload()
+        page.wait_for_function("()=>document.querySelector('#flowMode').value==='static'")
+        page.locator(".hub-orbit").wait_for()
+        self.assertEqual(hub.evaluate(durations), [])
+        self.assertEqual(
+            page.locator("#diagram").evaluate("svg=>svg.getAnimations({subtree:true}).length"), 0
+        )
         page.set_viewport_size({"width": 820, "height": 1180})
         settings.click()
         self.assertTrue(mode.is_hidden())
