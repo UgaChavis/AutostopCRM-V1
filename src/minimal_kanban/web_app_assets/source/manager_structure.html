@@ -262,7 +262,7 @@ body:not(.clean) #mapNavigation{display:none}
 #diagram .adaptive .code-big{letter-spacing:.4px}
 #diagram .adaptive .code-badge{fill:transparent}
 #diagram .adaptive .fold text{font-size:19px}
-#diagram .node[data-id=A2] .body{fill:#104844!important}
+#diagram .node[data-id=A2] .body{fill:#104844}
 #diagram .node[data-id=A2] .mini-title{fill:#c3fff2}
 #diagram .node[data-id=A2] .code-big{fill:#6ff8d7}
 #diagram .node[data-id=A2] .title-main{font-size:22px}
@@ -495,7 +495,7 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
 @media(min-width:2000px) and (min-aspect-ratio:2/1){body.clean #viewport{background:var(--bg)}}
 body.panoramic #viewport{background:var(--bg)}
 #panoramaBar{display:none}
-@media(min-width:2000px){
+@media(min-width:1850px){
  .panoramic #panoramaBar{position:fixed;display:flex;align-items:center;left:50%;top:18px;transform:translateX(-50%);z-index:4;gap:14px;color:#a5bed0;font-size:14px;letter-spacing:.3px}
  #panoramaBar button{display:flex;align-items:center;gap:9px;height:42px;padding:0 14px;border-color:#264054;color:#bfe9eb;background:#0f2030;border-radius:10px}
  #panoramaBar button:hover{background:#193047}
@@ -515,7 +515,7 @@ body.clean #viewport.grid-plane::before{content:"";position:absolute;inset:-64px
 .panoramic #diagram .node .sub{fill:#b2cadc;font-size:14px}
 .panoramic #diagram .node .title-small{font-size:15px;fill:#e3edf9;font-weight:550}
 .panoramic #diagram .node .code-big{font-size:16px;letter-spacing:.35px}
-.panoramic #diagram .node .code-small{font-size:14px}
+.panoramic #diagram .node .code-small{font-size:14.5px}
 .panoramic #diagram .node .technical{font-size:13px;text-anchor:end;transform:translateX(0);display:none}
 .panoramic #diagram .node .code-badge{fill:#0b1b2c}
 .panoramic #diagram .node:is(:hover,:focus-visible,.related,.inspected,.monitor-match)>.body{stroke:var(--tone);stroke-opacity:1;stroke-width:2.4;fill:#203952}
@@ -638,7 +638,26 @@ body :is(#mapTools,#mapNavigation,#mapQuery,#legendToggle,#mapMonitor summary,#m
   background:linear-gradient(165deg,#193147,#102034);border:1px solid #304a61;border-radius:12px
 }
 body.clean .mode-toggle{background:linear-gradient(140deg,#82f3d8,#42d8be);color:#052729;border-radius:12px}
-body:not(.map-still) #mapMonitor[open] .monitor-panel{animation-duration:.22s}
+#diagram .link-port{pointer-events:none;stroke:#0c1a28;stroke-width:1;opacity:.82}
+#diagram .edge:is(:hover,.inspected,.related,.nearby) .link-port{r:5;stroke:#96ffed;opacity:1}
+#diagram .edge .wire,#qBranch .q-flow{vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#diagram .item-mark{opacity:.85;pointer-events:none}
+#diagram .node.in-shell:is(:hover,:focus-visible,.nearby,.inspected)>.body{fill:#25465d;stroke:var(--tone);stroke-width:1.5}
+#diagram .node .signals .agent-task{font-size:15px}
+#diagram .signals :is(.memory,.util){font-family:var(--digits);font-weight:550}
+#diagram.compact-overview :is(.zone-title,.regions path,.module-mark,.signals,.item-mark){display:none}
+#diagram[data-detail=overview] #qBranch .node text:nth-of-type(2){font-size:21px}
+#diagram[data-detail=overview] #qBranch .node>text:nth-of-type(2){transform:translate(-50px,42px)}
+.panoramic #diagram[data-detail=full] .node .technical{display:block}
+.panoramic #diagram[data-detail=structure] .node .sub{display:none}
+body.clean #diagram .edge .wire{stroke-width:1.7}
+body.clean #diagram .edge:is(:hover,.nearby,.inspected,.related) .wire{stroke-width:2.6}
+@media(prefers-reduced-motion:no-preference){
+  body:not(.map-still) :is(#mapMonitor[open] .monitor-panel,#mapInspector:not([hidden])){animation-duration:.22s}
+  body:not(.map-still) #diagram .signals :is(.gpu-load,.gpu-memory){transition:width .32s ease-out}
+  body:not(.map-still) #diagram .edge .link-port{transition:r .14s,stroke .14s}
+}
+body.map-still #diagram *{animation:none!important;transition:none!important}
 </style>
 </head>
 <body class="clean">
@@ -693,7 +712,7 @@ body:not(.map-still) #mapMonitor[open] .monitor-panel{animation-duration:.22s}
   <button id="fullView" title="Полный экран (Shift + F)"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
 </nav>
 <section id="viewOptions" hidden aria-label="Отображение карты">
-  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама</option><option value="aligned">Панорама · предпросмотр</option><option value="original">Исходная схема</option></select></label>
+  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама V5</option><option value="original">Исходная схема</option></select></label>
   <label>Детализация<select id="viewDetail"><option value="auto">По масштабу</option><option value="overview">Обзор</option><option value="structure">Структура</option><option value="work">Рабочая</option><option value="full">Показать всё</option></select></label>
   <label>Группа<select id="viewGroup"><option value="">Все группы</option></select></label>
   <label>Состояние<select id="viewStatus"><option value="">Все состояния</option><option value="green">Работает</option><option value="yellow">Внимание</option><option value="red">Ошибка</option><option value="off">Отключено</option><option value="unknown">Нет данных</option><option value="none">Без индикатора</option></select></label>
@@ -809,7 +828,7 @@ body:not(.map-still) #mapMonitor[open] .monitor-panel{animation-duration:.22s}
 <script>
 (()=>{'use strict';
 const $=id=>document.getElementById(id),svgNS='http://www.w3.org/2000/svg';let diagram=null,selection=null,draft=null,scale=1,offsetX=0,offsetY=0,pan=null,requesting=false,gesture=null,dirty=false,editingVersion=null,previewSeq=0,automationState='unknown',ignoreNextClick=false,anchorTouched=false;
-const palette={A:'#79b9d9',agent:'#5ecde9',B:'#73c4e8',C:'#dfb461',D:'#b497de',E:'#ec8492',F:'#8ed6ad',G:'#68dba8',H:'#d99bc9',J:'#7adbb1',N:'#a2c2d5',I:'#e9a4b5'};
+const palette={A:'#79b9d9',agent:'#45e8cd',B:'#65c8ff',C:'#eabb63',D:'#b79af5',E:'#f18f9b',F:'#65d8ab',G:'#65e6ae',H:'#d99bc9',J:'#7adbb1',N:'#a2c2d5',I:'#e9a4b5'};
 const icons={terminal:'M3 6 L10 12 L3 18 M14 19 H23',document:'M5 2 H16 L23 9 V26 H5 Z M16 2 V9 H23 M9 14 H19',telegram:'M2 12 L26 3 L20 26 L13 18 L8 23 L9 15 L22 7 L13 18',person:'M19 8 A5 5 0 1 1 9 8 A5 5 0 1 1 19 8 M4 27 V24 C4 14 24 14 24 24 V27 Z',people:'M15 7 A4 4 0 1 1 7 7 A4 4 0 1 1 15 7 M3 26 V23 C3 14 19 14 19 23 V26 Z',bell:'M5 21 H23 L21 17 V11 C21 2 7 2 7 11 V17 Z',gateway:'M2 3 H26 V21 H20 V27 H8 V21 H2 Z M8 21 V14 H20 V21',gear:'M10 2 H18 L19 7 L24 9 L28 14 L24 19 L19 21 L18 26 H10 L9 21 L4 19 L0 14 L4 9 L9 7 Z M19 14 A5 5 0 1 1 9 14 A5 5 0 1 1 19 14',book:'M14 5 Q5 0 2 5 V25 Q8 21 14 26 Q20 21 26 25 V5 Q22 0 14 5 V26',database:'M3 6 C3 0 25 0 25 6 C25 12 3 12 3 6 V22 C3 29 25 29 25 22 V6',car:'M3 14 L7 4 H21 L25 14 V25 H21 V21 H7 V25 H3 Z',cloud:'M7 23 C-2 23 -1 10 7 10 C8 -2 25 0 24 12 C33 13 29 25 22 23 Z',globe:'M14 2 A12 12 0 1 1 14 26 A12 12 0 1 1 14 2 M2 14 H26',camera:'M4 6 H9 L11 3 H20 L22 6 H26 V24 H2 V6 Z',plug:'M8 2 V10 M20 2 V10 M4 10 H24 V16 C24 22 20 25 14 25 C8 25 4 22 4 16 Z',cart:'M1 3 H5 L9 19 H24 L28 8 H7',box:'M2 8 L14 1 L26 8 V22 L14 29 L2 22 Z',check:'M3 14 L11 22 L25 4',chart:'M3 25 V13 H8 V25 M11 25 V3 H16 V25 M19 25 V9 H24 V25',message:'M2 3 H26 V21 H11 L5 27 V21 H2 Z',folder:'M2 5 H11 L14 8 H26 V25 H2 Z',spark:'M14 1 L17 11 L27 14 L17 17 L14 27 L11 17 L1 14 L11 11 Z',mail:'M2 5 H26 V23 H2 Z M2 6 L14 16 L26 6',clock:'M14 2 A12 12 0 1 1 14 26 A12 12 0 1 1 14 2 M14 7 V14 L20 18',photo:'M2 4 H26 V24 H2 Z M5 20 L11 13 L15 17 L20 10 L26 20',audio:'M3 11 H8 L15 5 V23 L8 17 H3 Z M19 9 Q25 14 19 19',video:'M2 5 H21 V23 H2 Z M21 10 L27 6 V22 L21 18',brain:'M10 4 C2 0 0 8 4 13 C0 18 3 26 12 25 V4 M18 4 C26 0 28 8 24 13 C28 18 25 26 16 25 V4',decision:'M14 1 L27 14 L14 27 L1 14 Z',note:'M2 2 H26 V26 H2 Z M6 8 H22 M6 14 H20 M6 20 H17'};
 const E=$('editor').elements;for(const name of ['',...Object.keys(icons)])E.icon.add(new Option(name||'Без иконки',name));
 function headers(json=false){const h={Accept:'application/json'};try{const token=localStorage.getItem('kanban-operator-session');if(token)h['X-Operator-Session']=token;}catch(_error){}if(json)h['Content-Type']='application/json';return h}

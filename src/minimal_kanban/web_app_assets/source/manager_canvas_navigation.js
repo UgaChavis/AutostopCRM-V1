@@ -161,7 +161,7 @@ window.addEventListener('resize', () => {
     if(wasWide!==shouldBeWide)render();
     if(shouldBeWide){
       if(inspected)desktopPanelChanged();
-      else if(wasWide&&Math.abs(scale-Math.min((previous.w-128)/3088,(previous.h-204)/1200,1.02))>.002){
+      else if(wasWide&&Math.abs(scale-wideFitScale(previous.w,previous.h))>.002){
         stopCamera();
         offsetX+=(innerWidth-previous.w)/2;offsetY+=(innerHeight-previous.h)/2;
         transform();rememberView();

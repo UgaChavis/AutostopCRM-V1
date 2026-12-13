@@ -1,27 +1,5 @@
 // Read-only projection. No presentation state is written to the graph or the editor.
 const groupNames={A:'Агент',B:'Telegram',C:'CRM',D:'Знания',E:'Автомобильные данные',F:'Магазин',G:'Автоматизации',H:'Соцсети',I:'Почта',J:'Исследования',K:'Сайт',M:'Управление',Q:'Qwen'};
-const shortNames=new Map([
-  ['Полный указатель инструкций','Указатель'],
-  ['Терминал / CLI','Терминал'],
-  ['Telegram-мост','Telegram'],
-  ['Рабочий аккаунт','Рабочий'],
-  ['Личный аккаунт','Личный'],
-  ['Запуск по событию','События'],
-  ['CRM MCP-коннектор','API CRM'],
-  ['AutoStopManager MCP','Manager MCP'],
-  ['Знания и память','Знания'],
-  ['SQLite + файлы','Хранилище'],
-  ['Автомобильные данные, запчасти и работы','Автомобили'],
-  ['Адаптер Store','API Store'],
-  ['Магазин запчастей','Магазин'],
-  ['Центр автоматизаций','Задания'],
-  ['Windsor.ai','Windsor'],
-  ['Instagram AutoStop','Instagram'],
-  ['Gmail-коннектор','API Gmail'],
-  ['Интернет-исследования','Поиск в сети'],
-  ['Сайт автосервиса','Автосервис'],
-  ['Технический инженер','Инженер']
-]);
 const viewFields=['desktopLayout','flowMode','viewDetail','viewGroup','viewStatus','viewLinks','viewLabels','viewMini'];
 let foldChoices=new Map(),viewNodes=new Map(),viewEdges=new Map(),families=new Map(),byId=new Map();
 let viewStamp='',viewBounds,saveTimer,viewUser='',viewKey='',expandedTrail=false;
@@ -35,7 +13,7 @@ function stateFor(n){
 function level(){
   if(!cleanView())return 'edit';
   const detail=$('viewDetail').value;
-  return detail!=='auto'?detail:scale<.55?'overview':scale<.85?'structure':'full';
+  return detail!=='auto'?detail:scale<.55?'overview':scale<.8?'structure':scale<=1.1?'work':'full';
 }
 function folded(id){
   if(!cleanView()||!families.has(id))return false;
@@ -109,7 +87,9 @@ function rebuildView(){
     g.style.setProperty('--tone',n.id==='A2'?'#69efd5':color(n));
     if(n.height>=105&&!families.has(id)){
       const count=displayGraph().relations.filter(e=>e.from===id||e.to===id).length;
-      g.append(S('text',{class:'technical',x:12,y:n.height-10},'Связей · '+count));
+      const code=g.querySelector('.code-big');
+      const position=wideGraph?{x:n.width-42,y:Number(code.getAttribute('y'))}:{x:12,y:n.height-10};
+      g.append(S('text',{class:'technical',...position},'Связей · '+count));
     }
     g.classList.toggle('has-shell',families.has(id));
     if(parent&&n.x>=parent.x&&n.y>=parent.y&&n.x+n.width<=parent.x+parent.width&&n.y+n.height<=parent.y+parent.height){
@@ -137,6 +117,12 @@ function rebuildView(){
     const g=viewEdges.get(edge.id);
     const wire=g.querySelector('.wire');
     wire.setAttribute('d',smoothWire(edge));
+    if(wideGraph&&!(edge.from.startsWith('E')&&edge.to.startsWith('E'))&&!g.querySelector('.link-port')){
+      const segments=routeSegments(edge.path);
+      for(const point of [segments[0][0],segments.at(-1)[1]]){
+        g.append(S('circle',{class:'link-port',cx:point.x,cy:point.y,r:3.5,fill:color(edge)}));
+      }
+    }
     g.classList.add(({reverse:'reverse',both:'bidirectional',none:'no-arrow'})[edge.direction]||'forward');
     if(edge.kind!=='event'){
       g.classList.toggle('control',['R1','R2','K1R1','L26'].includes(edge.id));
@@ -173,7 +159,7 @@ function smoothWire(edge){
   for(let i=1;i<lines.length;i++){
     const [a,b]=lines[i-1],c=lines[i][1];
     const len=(p)=>Math.hypot(p.x-b.x,p.y-b.y);
-    const radius=Math.min(9,len(a)/3,len(c)/3);
+    const radius=Math.min(14,len(a)/3,len(c)/3);
     if(!radius)continue;
     const trim=p=>(b.x+(p.x-b.x)*radius/len(p))+' '+(b.y+(p.y-b.y)*radius/len(p));
     d+=' L'+trim(a)+' Q'+b.x+' '+b.y+' '+trim(c);
@@ -184,21 +170,30 @@ function smoothWire(edge){
 function adaptTitle(g,n,detail){
   const mini=g.querySelector('.mini-title');
   if(!mini)return;
-  const terse=detail==='overview'||detail==='structure';
-  if(!terse){g.classList.remove('adaptive');return}
-  const name=shortNames.get(n.title)||n.title;
-  const size=Math.max(n.id==='A2'?24:18,12/Math.max(scale,.1));
+  const terse=detail==='overview'||(!wideGraph&&detail==='structure');
+  if(!terse){
+    if(g.classList.contains('adaptive')){
+      for(const el of g.querySelectorAll('[data-rest-y]'))el.setAttribute('y',el.dataset.restY);
+      g.classList.remove('adaptive','short-card','only-id');
+    }
+    return;
+  }
+  if(wideGraph){
+    const code=g.querySelector('.code-big'),chip=g.querySelector('.code-badge');
+    for(const el of [code,chip])if(el)el.dataset.restY??=el.getAttribute('y');
+    code?.setAttribute('y',30);
+    chip?.setAttribute('y',12);
+  }
   const topRow=n.height>=65;
-  const width=n.width-(topRow?18:modeFor(n)==='none'?16:52);
-  if(!topRow&&modeFor(n)!=='none')mini.setAttribute('x',n.width/2-12);
-  const limit=Math.max(1,width);
-  const fits=str=>labelWidth(str,size)<=limit;
-  const candidate=scale<.24?n.id:fits(n.title)?n.title:fits(name)?name:n.id;
-  mini.textContent=candidate;
-  mini.style.fontSize=size+'px';
-  mini.setAttribute('y',scale<.24?Math.min(n.height,n.height/2+size*.34):Math.min(n.height-8,topRow?Math.max(56,size+31):n.height/2+size*.34));
-  if(labelWidth(candidate,size)>limit){mini.setAttribute('textLength',limit);mini.setAttribute('lengthAdjust','spacingAndGlyphs')}
-  else mini.removeAttribute('textLength');
+  const limit=Math.max(1,n.width-(topRow?20:modeFor(n)==='none'?16:52));
+  const onlyCode=scale<.35;
+  const size=onlyCode?Math.min(54,n.height*.55):n.id==='A2'?26:20;
+  const candidate=onlyCode?n.id:n.title;
+  const lines=mapLines(candidate,limit,size,650);
+  const group=g.classList.contains('folded')&&n.height>=160;
+  const center=group&&!onlyCode?58:n.height/2+size*.34;
+  const first=onlyCode?center:Math.max(topRow?46:16,center-(lines.length-1)*11);
+  mapTitle(mini,candidate,n.width/2,first,limit,size,650,22);
   g.classList.toggle('adaptive',terse&&n.kind!=='item');
   g.classList.toggle('short-card',!topRow);
   g.classList.toggle('only-id',candidate===n.id);
@@ -220,7 +215,7 @@ function syncView(force=false){
   updateMotionLabel();
   const detail=level(),editing=detail==='edit';
   // Pan and continuous zoom should not rebuild bundles or remeasure SVG text.
-  const compact=cleanView()&&scale<.24;
+  const compact=cleanView()&&scale<.35;
   $('diagram').classList.toggle('compact-overview',compact);
   if(!force&&viewStamp===detail){
     if(lastViewScale!==scale){
@@ -256,7 +251,7 @@ function syncView(force=false){
     g.classList.toggle('is-hidden',hide);
     if(revealed&&wideGraph&&n.parent){
       const index=families.get(n.parent).indexOf(n);
-      mapTween(g,[{opacity:0},{}],{duration:170,delay:Math.min(12,index)*14,fill:'backwards',easing:'ease-out'});
+      mapTween(g,[{opacity:0},{}],{duration:240,delay:Math.min(12,index)*14,fill:'backwards',easing:'ease-out'});
     }
     g.classList.toggle('folded',fold);
     if(children.length){
@@ -419,7 +414,7 @@ function rememberView(){
   saveTimer=setTimeout(()=>{
     if(key!==viewKey||!cleanView()||viewUser!==sessionIdentity())return;
     const pose=wideGraph&&previousCamera||cameraPose();
-    const settings={panoramic:Boolean(wideGraph),folds:[...foldChoices].filter(([id])=>families.has(id)),scale:pose.k,
+    const settings={projection:5,panoramic:Boolean(wideGraph),folds:[...foldChoices].filter(([id])=>families.has(id)),scale:pose.k,
       x:($('viewport').clientWidth/2-pose.x)/pose.k,y:($('viewport').clientHeight/2-pose.y)/pose.k};
     for(const field of viewFields)settings[field]=$(field).type==='checkbox'?$(field).checked:$(field).value;
     try{localStorage.setItem(key,JSON.stringify(settings))}catch{}
@@ -435,13 +430,13 @@ async function restoreView(){
     const stored=JSON.parse(localStorage.getItem(viewKey));
     if(!stored||!cleanView())return;
     for(const field of viewFields){
-      const el=$(field),v=stored[field];
+      const el=$(field),v=field==='desktopLayout'&&stored[field]==='aligned'?'wide':stored[field];
       if(el.type==='checkbox')el.checked=v===true;
       else if([...el.options].some(o=>o.value===v))el.value=v;
     }
     for(const [key,v] of stored.folds)if(families.has(key)&&typeof v==='boolean')foldChoices.set(key,v);
     if(standardMap&&Boolean(wideGraph)!==wantsPanorama()){render();fit()}
-    if(Boolean(stored.panoramic)===Boolean(wideGraph)&&viewBounds&&Number.isFinite(stored.x)&&Number.isFinite(stored.y)&&stored.scale>=.1&&stored.scale<=4){
+    if((!wideGraph||stored.projection===5)&&Boolean(stored.panoramic)===Boolean(wideGraph)&&viewBounds&&Number.isFinite(stored.x)&&Number.isFinite(stored.y)&&stored.scale>=.1&&stored.scale<=4){
       scale=Number(stored.scale);
       offsetX=$('viewport').clientWidth/2-stored.x*scale;
       offsetY=$('viewport').clientHeight/2-stored.y*scale;

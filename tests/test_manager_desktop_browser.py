@@ -41,8 +41,36 @@ class ManagerDesktopTests(unittest.TestCase):
         self.assertEqual(stage.locator(".node[data-type]:visible").count(), 48)
         self.assertEqual(stage.locator(".edge").count(), 38)
         self.assertLessEqual(stage.locator(".bridge").count(), 2)
-        self.assertEqual(page.locator("#mapScale").inner_text(), "102%")
+        self.assertEqual(page.locator("#mapScale").inner_text(), "98%")
         self.assertTrue(0.82 <= stage.bounding_box()["width"] / 3440 <= 0.92)
+        titles = stage.evaluate("""stage=>Object.fromEntries(
+          [...stage.querySelectorAll('.node[data-type]')].map(node=>[
+            node.dataset.id,
+            [...node.querySelectorAll('.title-main,.title-small')].map(t=>t.textContent).join(' ')
+          ]))""")
+        self.assertEqual(titles, {n["id"]: n["title"] for n in graph["elements"]})
+        self.assertEqual(
+            stage.locator(".title-main[textLength],.title-small[textLength]").count(), 0
+        )
+        self.assertTrue(
+            page.evaluate("""()=>['Inter','JetBrains Mono'].every(
+          family=>[...document.fonts].filter(f=>f.family.includes(family)&&f.status==='loaded').length>=2
+        )""")
+        )
+        overlaps = stage.evaluate("""stage=>{
+          const cards=[...stage.querySelectorAll('.node:not(.in-shell)')];
+          const pairs=[];
+          for(const [index,node] of cards.entries()){
+            const a=node.querySelector('rect').getBoundingClientRect();
+            for(const other of cards.slice(index+1)){
+              const b=other.querySelector('rect').getBoundingClientRect();
+              if(a.left<b.right&&b.left<a.right&&a.top<b.bottom&&b.top<a.bottom)
+                pairs.push([node.dataset.id,other.dataset.id]);
+            }
+          }
+          return pairs;
+        }""")
+        self.assertEqual(overlaps, [])
         bad_labels = stage.evaluate("""stage=>[...stage.querySelectorAll(
           '.title-main,.title-small,.sub,.code-big,.code-small'
         )].filter(t=>{
@@ -70,7 +98,7 @@ class ManagerDesktopTests(unittest.TestCase):
         )
         setting = page.locator("#desktopLayout")
         page.locator("#viewSettings").click()
-        setting.select_option("aligned")
+        setting.select_option("wide")
         page.locator("#viewSettings").click()
         for pair in (("H1", "H2"), ("I1", "I2")):
             first, second = (stage.locator(f".node[data-id={key}]") for key in pair)
