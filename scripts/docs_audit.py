@@ -42,6 +42,8 @@ CRM_CANONICAL_DOCS = (
 )
 
 CRM_DOCUMENTATION_MANIFESTS = (
+    "src/minimal_kanban/web_app_assets/source/fonts/inter-OFL.txt",
+    "src/minimal_kanban/web_app_assets/source/fonts/jetbrains-mono-OFL.txt",
     ".github/release-rehearsal-constraints.txt",
     "requirements-common.txt",
     "requirements.txt",
@@ -66,6 +68,7 @@ DOCUMENTATION_SUFFIXES = (".md", ".txt", ".rst", ".adoc")
 
 REPOSITORY_SKILL = "tools/codex/skills/autostopcrm-maintain"
 ACTIVE_DOC_GLOBS = (
+    "docs/manager-map-v7/README.md",
     "docs/MANAGER_MAP_UPGRADE.md",
     "docs/PRINTING_MONEY_POLICY.md",
     "docs/maintenance-backlog.md",
