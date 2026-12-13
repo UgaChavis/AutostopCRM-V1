@@ -4,6 +4,10 @@ tinycss2==1.4.0
 cssselect2==0.8.0
 webencodings==0.6.1
 mcp==1.28.1
+# Reviewed together by McpServerRuntime.backup_workers_idle.
+uvicorn==0.56.0
+starlette==1.10.0
+anyio==4.16.0
 httpx==0.28.1
 markdown-it-py==4.2.0
 cryptography==48.0.1

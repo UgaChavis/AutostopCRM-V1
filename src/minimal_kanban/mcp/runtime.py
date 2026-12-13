@@ -270,9 +270,9 @@ class McpServerRuntime:
         try:
             expected = {
                 "mcp": "1.28.1",
-                "uvicorn": "0.54.0",
+                "uvicorn": "0.56.0",
                 "starlette": "1.10.0",
-                "anyio": "4.15.1",
+                "anyio": "4.16.0",
             }
             if any(
                 version(package) != expected_version

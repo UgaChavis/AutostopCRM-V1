@@ -29,9 +29,9 @@ from minimal_kanban.mcp.server import create_mcp_server
 
 REVIEWED_VERSIONS = {
     "mcp": "1.28.1",
-    "uvicorn": "0.54.0",
+    "uvicorn": "0.56.0",
     "starlette": "1.10.0",
-    "anyio": "4.15.1",
+    "anyio": "4.16.0",
 }
 LINUX_CONTROL_REASON = "Linux CRM backup control requires /proc and POSIX signals"
 linux_control_only = unittest.skipUnless(sys.platform.startswith("linux"), LINUX_CONTROL_REASON)
@@ -263,10 +263,8 @@ class BackupPredrainTests(unittest.TestCase):
         runtime._backup_tool_fingerprint = McpAdmission(runtime._backup_app).wrap_tools(server)
         installed = {name: installed_version(name) for name in REVIEWED_VERSIONS}
         try:
-            if installed == REVIEWED_VERSIONS:
-                self.assertTrue(runtime.backup_workers_idle())
-            else:
-                self.assertFalse(runtime.backup_workers_idle())
+            self.assertEqual(installed, REVIEWED_VERSIONS)
+            self.assertTrue(runtime.backup_workers_idle())
         finally:
             runtime._backup_executor.shutdown(wait=True)
 
