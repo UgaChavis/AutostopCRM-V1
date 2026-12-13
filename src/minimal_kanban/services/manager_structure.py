@@ -16,6 +16,7 @@ from typing import Any
 from ..config import get_telegram_behavior_owner_login
 from ..storage.file_lock import ProcessFileLock
 from .errors import ServiceError
+from .manager_batch_layout import preview_batch
 from .manager_structure_routing import (
     RouteUnavailable,
     RoutingTimeout,
@@ -657,6 +658,9 @@ class ManagerStructureService:
         key = payload.get("idempotency_key")
         operation = payload.get("operation")
         preview = payload.get("preview", False)
+        batch = payload.get("layout_batch", False)
+        if type(batch) is not bool or batch and (operation != "replace" or preview is not True):
+            _bad("Групповая проверка доступна только для предпросмотра замены схемы.")
         if not isinstance(preview, bool):
             _bad("Некорректный режим предварительного просмотра.")
         if (
@@ -695,6 +699,8 @@ class ManagerStructureService:
         }
         if preview:
             request["preview"] = True
+        if batch:
+            request["layout_batch"] = True
         digest = hashlib.sha256(
             json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
@@ -794,11 +800,15 @@ class ManagerStructureService:
             _validate(next_data, check_attachment=False)
             if not status_operation and operation != "replace" and not text_only:
                 self._prepare_manual_routes(next_data)
-            _validate(next_data)
+            if not batch:
+                _validate(next_data)
             adjusted = False
-            if operation == "reroute":
+            if operation == "reroute" or batch:
                 try:
-                    route_diagram(next_data)
+                    if batch:
+                        preview_batch(next_data, data)
+                    else:
+                        route_diagram(next_data)
                     _validate(next_data)
                 except (RouteUnavailable, RoutingTimeout) as error:
                     raise ServiceError(

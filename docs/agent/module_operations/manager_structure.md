@@ -23,6 +23,31 @@ canvas has keyboard focus, `+`/`-` zoom and `0` or Home fits the schema. Zooming
 waits until an active drag finishes; release, cancellation or capture loss ends
 the pointer gesture.
 
+## Reading the map
+
+**Вид** selects automatic detail or a fixed level. Automatic mode groups
+children below 50%, shows structure from 50%, switches to working detail
+at 80% and adds link counts at 120%. At phone overview scale a code stands
+in for the title. Search by code or use **A2** to zoom to the agent.
+Click the percentage for 100%. Drag the miniature to change the center.
+The view settings, center, scale and collapsed groups are stored locally
+under a session-specific key when Web Crypto and browser storage are
+available. **Сбросить настройки** restores automatic detail and fits the map.
+
+Open a group via its count or use **Структура** for the list of modules
+and internal links. Numbered bundles open the original links. Inspecting a
+link reveals its endpoints. The inspector shows direction and protocol,
+and the arrow buttons revisit up to 50 selections in the current page.
+Filters affect the view only. Opening a search result clears group and
+status filters. The editor always uses the expanded source graph.
+
+**Мониторинг** counts live sources separately from manual marks. Select
+a total to highlight matching cards, or a row to go to its source.
+In an instruction use the outline, search results, related modules and
+expanded reading mode. Reading position is kept in memory for the session.
+
+## Drafts and recovery
+
 Changing a selected module, closing properties or creating another element asks
 before discarding unsaved edits. **Отмена** explicitly discards the current draft.
 A lost or incomplete save response keeps the original body and idempotency key;
@@ -296,3 +321,40 @@ in the scheduler runtime directory. No task text, output or customer data is
 collected. Stopping the monitor leaves Qwen running. The panel drops stale data
 after ten seconds. Counts use the completion day in Krasnoyarsk and exclude
 declined runs from errors. GPU readings are machine-wide.
+
+## Editing and local history
+
+Select a card in the editor to navigate its six property sections. The tabs
+scroll one form so invalid fields remain reachable. **Инструкции** opens the
+pinned Manager text on demand. The CRM text below it belongs to the card.
+Editing it leaves the Manager source untouched. **Оформление** includes the
+icon picker. **Связи** opens incident relations. The save and cancel buttons
+stay at the bottom of the panel. Switching to clean view and back retains
+the draft, including on a phone.
+
+For a group, hold Shift or Ctrl while selecting cards, or enable **Выделить**
+and drag a rectangle on empty canvas around the complete cards. Drag a selected
+card to move the group, or use arrow keys outside text fields. Shift with an
+arrow moves ten units. **Сетка** snaps drags to ten units. Guides show aligned
+edges and centers. The group bar offers edge and center alignment, equal gaps
+for three or more independent cards, and duplication. Moving a parent also
+moves its children.
+
+Right-click a card to open its properties, change the selection, copy or
+duplicate it. Right-click the canvas to paste at that point. Ctrl+C, Ctrl+V
+and Ctrl+D use a page-local selection and clipboard. Copies get fresh IDs,
+keep internal links, and omit monitoring assignments and service bindings.
+The overlay previews the proposed layout. **Применить** saves it, and
+**Отмена** discards it.
+
+The owner browser requests a validated group preview with operation
+`replace`, `preview: true` and `layout_batch: true`. The final request uses
+ordinary `replace` with the previewed portable fields, the same expected version
+and a new idempotency key. The server keeps operational marks and receipts
+outside that projection. A conflict requires a fresh read and preview.
+
+Ctrl+Z and Ctrl+Shift+Z outside inputs undo and redo confirmed structural
+changes. The browser keeps up to 50 operations in memory after receipt and
+readback. Undo and redo run through preview, version checks and readback as
+well. Another writer changing the map, a session change or a page reload
+resets the history. Operational tool marks remain independent.

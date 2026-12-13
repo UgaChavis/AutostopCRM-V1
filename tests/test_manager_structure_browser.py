@@ -181,11 +181,9 @@ class ManagerStructureBrowserTests(unittest.TestCase):
         module = next(item for item in bundle["modules"] if item["element_id"] == "E2")
         self.assertEqual(self.page.locator(".tool-card").count(), len(module["tool_ids"]))
         self.assertEqual(
-            self.page.locator("#toolDialogInstruction")
-            .get_by_role("heading", level=1)
-            .inner_text(),
-            module["instruction_text"].splitlines()[0].removeprefix("# "),
+            self.page.locator("#toolDialogTitle").inner_text(), f"E2 · {module['title']}"
         )
+        self.assertEqual(self.page.locator("#toolDialogInstruction > h1").count(), 0)
         card = self.page.locator(".tool-card").first
         ident = card.get_attribute("data-tool-id")
         select = card.locator("select")

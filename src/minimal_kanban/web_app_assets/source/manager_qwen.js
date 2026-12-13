@@ -22,6 +22,7 @@ function drawQwen(){
   if(!anchor || !stage){
     $('qBranch')?.remove();
     $('qwenPanel').close();
+    refreshMonitor();
     return;
   }
   const {x,y,top}=anchor;
@@ -51,6 +52,7 @@ function drawQwen(){
   branch.querySelectorAll('circle').forEach(c=>c.setAttribute('fill',tone));
   $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
   $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');
+  refreshMonitor();
   if(!$('qwenPanel').open)return;
   const metrics=$('qMetrics');
   metrics.replaceChildren();

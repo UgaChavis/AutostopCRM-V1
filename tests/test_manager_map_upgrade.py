@@ -14,7 +14,7 @@ ensure_source_path()
 prepend_scripts_path()
 
 from manager_structure_template import portable
-from preview_manager_map_upgrade import checked_template, prepare_upgrade
+from preview_manager_map_upgrade import LAYOUT_V1, checked_template, prepare_upgrade
 
 from minimal_kanban.services.errors import ServiceError
 from minimal_kanban.services.manager_structure import ManagerStructureService
@@ -47,6 +47,12 @@ class MapUpgradeTests(unittest.TestCase):
 
     @patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "admin"})
     def test_upgrade_preview_apply_replay_and_rollback(self):
+        layout = json.loads(LAYOUT_V1.read_text(encoding="utf-8"))
+        for row in self.graph["elements"] + self.graph["relations"]:
+            row.update(layout[row["id"]])
+        first = prepare_upgrade(self.graph)
+        self.assertEqual(first["apply"]["diagram"], checked_template())
+        self.assertEqual(first["rollback"]["diagram"], portable(self.graph))
         self.nodes["H2"]["y"] = 1113
         self.edges["L30"].update(
             path="M862.667 1042 V1097 H891.667 V1058 H901 V1113", label_y=1069.5

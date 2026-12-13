@@ -822,7 +822,7 @@ def _port_candidates(node, other, edge, endpoint, side, assigned):
     )
 
 
-def _route_pass(diagram, order, assigned, preferred, deadline, retained=None):
+def _route_pass(diagram, order, assigned, preferred, deadline, retained=None, *, keep_labels=False):
     nodes = {node["id"]: node for node in diagram["elements"]}
     routed = dict(retained or {})
     occupied = [segment for points in routed.values() for segment in _segments(points)]
@@ -838,7 +838,10 @@ def _route_pass(diagram, order, assigned, preferred, deadline, retained=None):
                 occupied.extend(_segments(points))
                 routed[edge["id"]] = points
             if edge.get("show_label", True):
-                if edge.get("label_mode", "auto") == "manual":
+                if keep_labels and edge["id"] in (retained or {}):
+                    if not edge.get("auto_hidden_label"):
+                        placed.append(_label_box(edge))
+                elif edge.get("label_mode", "auto") == "manual":
                     placed.append(_label_box(edge))
                 else:
                     edge["label_x"], edge["label_y"], visible = _label(

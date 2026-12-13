@@ -158,8 +158,18 @@ mutation returns the new `version` and `deduplicated`. Repeating the same key
 and body returns the prior version; reusing the key for different content or
 writing from a stale version returns HTTP 409. Removing a module with children
 or attached relations is rejected. Read again to verify exact saved text and
-geometry. `replace` is intended for an explicitly reviewed template; it never
-executes module instructions. `layout_element` and `layout_relation` calculate
+geometry. `replace` accepts an explicitly reviewed portable diagram and never
+executes module instructions.
+
+For a compound translation or copy, use `replace` with `preview: true` and
+`layout_batch: true`. Keep existing paths unchanged in the input and include
+translated paths for newly copied internal links. The owner preview checks
+overlapping cards, moves internal paths with their cards and calculates routes
+for affected connections. Confirm the returned portable diagram with a fresh key
+and ordinary `replace` at the same version. The batch flag is preview-only.
+History and template restores use ordinary `replace` without route calculation.
+
+`layout_element` and `layout_relation` calculate
 orthogonal paths for the complete diagram. A request with `preview: true`
 returns the candidate diagram without writing; it still requires owner access
 and the current version. `layout_element` may adjust x/y to a nearby free,

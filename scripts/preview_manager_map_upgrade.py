@@ -1,4 +1,4 @@
-"""Prepare a reversible, versioned upgrade for the retained 281 map. No API access."""
+"""Prepare a reversible, versioned upgrade for retained maps. No API access."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ from minimal_kanban.services.manager_structure import (  # noqa: E402
 from minimal_kanban.services.manager_structure_routing import route_conflicts  # noqa: E402
 from minimal_kanban.services.manager_tool_catalog import load_bundle  # noqa: E402
 
+LAYOUT_V1 = DEFAULT_TEMPLATE.with_name("manager_structure_layout_v1.json")
 BASELINE = DEFAULT_TEMPLATE.with_name("manager_structure_281.sha256.json")
 
 
@@ -60,6 +61,7 @@ def prepare_upgrade(source):
         raise ValueError("Expected saved version")
     target = checked_template()
     rules = json.loads(BASELINE.read_text(encoding="utf-8"))
+    layout = json.loads(LAYOUT_V1.read_text(encoding="utf-8"))
     before = portable(source)
     result = copy.deepcopy(before)
     changed, notes = [], []
@@ -74,11 +76,16 @@ def prepare_upgrade(source):
                 item.get(k) != canonical.get(k) for k in ("from", "to", "direction")
             ):
                 raise ValueError(f"Changed endpoints or direction for {ident}")
-            for key, known in rules.get(ident, {}).items():
+            for key in ("parent", "route_mode", "label_mode", "from_anchor", "to_anchor"):
+                if item.get(key) != canonical.get(key):
+                    raise ValueError(f"Review custom field {ident}.{key}")
+            fields = rules.get(ident, {})
+            for key in sorted(fields.keys() | layout[ident].keys()):
                 value = item.get(key)
                 if value == canonical[key]:
                     continue
-                if digest(value) not in known:
+                historical = key in layout[ident] and value == layout[ident][key]
+                if not historical and digest(value) not in fields.get(key, ()):
                     if key == "instruction":
                         continue
                     raise ValueError(f"Review custom field {ident}.{key}")

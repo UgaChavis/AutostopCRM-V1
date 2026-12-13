@@ -21,7 +21,7 @@ function fit() {
   }
   const width=Math.max(1,maxX-minX),height=Math.max(1,maxY-minY),clean=document.body.classList.contains('clean');
   const top=clean?Math.max(0,$('modeToggle').getBoundingClientRect().bottom-box.top+8):0;
-  const bottom=clean?Math.max(0,box.bottom-$('mapNavigation').getBoundingClientRect().top+8):0;
+  const bottom=clean?Math.max(0,box.bottom-$('mapNavigation').getBoundingClientRect().top+8,box.bottom-$('mapTools').getBoundingClientRect().top+8):0;
   const availableHeight=Math.max(1,box.height-top-bottom);
   scale=Math.min(Math.max(1,box.width-42)/width,Math.max(1,availableHeight-42)/height,2.2);
   offsetX=(box.width-width*scale)/2-minX*scale;
@@ -31,7 +31,8 @@ function fit() {
 
 function updateCanvasNavigation() {
   const busy = !diagram || Boolean(gesture || pan);
-  $('mapScale').textContent = `${Math.round(scale * 100)}%`;
+  const label = `${Math.round(scale * 100)}%`;
+  if ($('mapScale').textContent !== label) $('mapScale').textContent = label;
   $('mapZoomOut').disabled = busy || scale <= .12;
   $('mapZoomIn').disabled = busy || scale >= 4;
   $('mapFit').disabled = busy;
@@ -74,6 +75,7 @@ function finishPan(event, suppressClick = false) {
   if (!pan || pan.id !== event.pointerId) return;
   const active = pan;
   pan = null;
+  if(active.moved)rememberView();
   $('diagram').classList.remove('dragging');
   updateCanvasNavigation();
   if (suppressClick && active.moved) {
@@ -91,7 +93,7 @@ $('diagram').addEventListener('wheel', event => {
 }, {passive: false});
 
 $('diagram').addEventListener('pointerdown', event => {
-  if (event.button !== 0 || gesture || pan || event.target.closest('[data-id],[data-action]')) return;
+  if (event.button !== 0 || gesture || pan || event.target.closest('[data-id],[data-action],.bundle')) return;
   pan = {id: event.pointerId, x: event.clientX, y: event.clientY, ox: offsetX, oy: offsetY, moved: false};
   updateCanvasNavigation();
   $('diagram').setPointerCapture(event.pointerId);
@@ -144,4 +146,4 @@ window.addEventListener('resize', () => {
   const obj = (selection?.type === 'element' ? diagram.elements : diagram.relations).find(item => item.id === selection?.id);
   if (obj) focusItem(selection.type, obj); else fit();
 });
-load(true).then(refreshQwen);
+load(true).then(()=>refreshQwen());

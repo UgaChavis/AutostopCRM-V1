@@ -66,6 +66,7 @@ DOCUMENTATION_SUFFIXES = (".md", ".txt", ".rst", ".adoc")
 
 REPOSITORY_SKILL = "tools/codex/skills/autostopcrm-maintain"
 ACTIVE_DOC_GLOBS = (
+    "docs/MANAGER_MAP_UPGRADE.md",
     "docs/PRINTING_MONEY_POLICY.md",
     "docs/maintenance-backlog.md",
     "docs/agent/module_operations/*.md",

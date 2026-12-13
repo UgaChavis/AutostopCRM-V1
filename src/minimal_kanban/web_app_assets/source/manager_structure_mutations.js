@@ -34,12 +34,13 @@ function editorMaySelect(type,id,created=false){
 }
 function editorMayClose(discard=false){const allowed=editorDiscardAllowed(discard);if(!allowed)$('jump').value=draft?'':selection?`${selection.type}:${selection.id}`:'';return allowed}
 function editorDidSelect(){
+  clearBatch();configureSections();
   clearRoutePreview();
   editorBaseline=fullEditorChange();
   describeInstructionSource();
   $('panel').querySelector('.panel-scroll').scrollTop=0;
   dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
-function editorDidClose(){clearRoutePreview();editorBaseline=null;dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
+function editorDidClose(){clearBatch();configureSections();clearRoutePreview();editorBaseline=null;dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
 function syncEditorControls(){
   const allowed=editorAllowed(),attempt=editorAttempt(),busy=Boolean(requesting||attempt),pending=Boolean(attempt&&!attempt.running);
   document.querySelectorAll('[data-create]').forEach(button=>button.disabled=!allowed||busy);
@@ -54,6 +55,7 @@ function syncEditorControls(){
   if(selection)$('panelHint').textContent=allowed?'Изменения сохраняются после нажатия «Сохранить»':'Доступен просмотр свойств';
   else if(attempt)$('panelHint').textContent='Проверьте результат записи исходного запроса.';
   for(const field of E){if(!field.matches('input,select,textarea'))continue;field.disabled=!allowed||!selection||busy||Boolean(field.closest('#nodeFields')?.hidden)||Boolean(field.closest('#edgeFields')?.hidden)}
+  refreshMapTools();
   if(diagram)$('mode').textContent=editorAccessDenied?'Нет доступа':allowed?'Владелец · редактирование':'Просмотр';
 }
 function syncEditorState(){
@@ -106,16 +108,17 @@ function editorReadbackMatches(attempt){
   if(change.relation){const actual=diagram.relations.find(item=>item.id===change.relation.id);return editorEqual(actual,receipt.accepted_relation)}
   if(change.operation==='remove_element')return !diagram.elements.some(item=>item.id===change.id);
   if(change.operation==='remove_relation')return !diagram.relations.some(item=>item.id===change.id);
+  if(change.operation==='replace')return editorEqual(change.diagram,portableMap(diagram));
   if(change.operation==='set_canvas')return editorEqual(diagram.canvas,change.canvas);
   return false;
 }
-async function mutate(change){
+async function mutate(change,historyAction=null){
   syncEditorState();if(requesting||!editorAllowed())return false;
   const token=sessionIdentity();let attempt=editorAttempts.get(token);
   if(!attempt){
     if(draft&&change.element&&diagram.elements.concat(diagram.relations).some(item=>item.id===change.element.id)){notice('Такой ID уже существует. Выберите новый ID для нового модуля.',true);return false}
     if(draft&&change.relation&&diagram.elements.concat(diagram.relations).some(item=>item.id===change.relation.id)){notice('Такой ID уже существует. Выберите новый ID для новой связи.',true);return false}
-    attempt={token,intent:editorIntent,body:structuredClone({...change,expected_version:dirty?editingVersion:diagram.version,idempotency_key:crypto.randomUUID()}),receipt:null,running:false};editorAttempts.set(token,attempt);
+    attempt={token,intent:editorIntent,historyAction,historyGeneration,before:portableMap(diagram),body:structuredClone({...change,expected_version:dirty?editingVersion:diagram.version,idempotency_key:crypto.randomUUID()}),receipt:null,running:false};editorAttempts.set(token,attempt);
   }
   requesting=true;attempt.running=true;syncEditorControls();let phase=attempt.receipt?'read':'apply';
   try{
@@ -125,6 +128,7 @@ async function mutate(change){
     const matched=editorReadbackMatches(attempt);if(matched===null)throw new Error('Не удалось перечитать запись. Исходный запрос сохранён.');
     editorAttempts.delete(token);
     if(!matched){if(selection)dirty=true;notice('Запись подтверждена, но объект уже изменён после неё. Ваш текст оставлен; перечитайте свойства перед новой правкой.',true);$('reloadSchema').hidden=false;render();populateJump();return false}
+    rememberMapChange(attempt);
     if(attempt.intent!==editorIntent)return true;
     dirty=false;draft=null;const id=attempt.body.element?.id||attempt.body.relation?.id;
     populateJump();render();refreshToolStatuses();

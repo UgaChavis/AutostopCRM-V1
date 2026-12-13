@@ -140,6 +140,137 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
             data={"username": username, "password": "viewer-password-001"},
         ).json()["data"]["session"]["token"]
 
+    def test_mobile_m2_editor_survives_mode_switch(self):
+        p = self.page
+        self.write(
+            operation="upsert_element",
+            element={
+                "id": "M2",
+                "title": "Engineer",
+                "kind": "module",
+                "x": 120,
+                "y": 300,
+                "width": 190,
+                "height": 95,
+            },
+        )
+        p.set_viewport_size({"width": 390, "height": 844})
+        p.reload()
+        p.locator("#modeToggle").click()
+        p.locator("#jump").select_option("element:M2")
+        p.locator('[name="title"]').fill("Draft on mobile")
+        p.locator("#modeToggle").click()
+        self.assertTrue(p.locator("#panel").is_hidden())
+        p.locator("#modeToggle").click()
+        self.assertTrue(p.locator("#panel").is_visible())
+        self.assertEqual(p.locator('[name="title"]').input_value(), "Draft on mobile")
+        self.assertTrue(p.locator("#save").is_enabled())
+        p.locator("#propertyTabs").get_by_text("Инструкции").click()
+        p.locator("#canonicalText").wait_for()
+        p.locator("#cancel").click()
+        self.assertEqual(self.read()["elements"][-1]["title"], "Engineer")
+
+    def test_group_copy_preview_history_and_external_reset(self):
+        p = self.page
+        self.write(operation="upsert_element", element={"id": "T1", "indicator_mode": "automation"})
+        self.write(
+            operation="layout_relation",
+            relation={
+                "id": "R1",
+                "from": "T1",
+                "to": "T2",
+                "kind": "exchange",
+                "direction": "both",
+            },
+        )
+        p.reload()
+        p.locator("#modeToggle").click()
+        p.locator('.node[data-id="T1"]').click()
+        self.assertEqual(p.locator("#propertyTabs button").count(), 6)
+        p.locator("#propertyTabs").get_by_text("Инструкции").click()
+        p.locator("#canonicalText").wait_for()
+        p.locator("#propertyTabs").get_by_text("Оформление").click()
+        p.locator("#editorIcons button").first.click()
+        self.assertTrue(p.locator('[name="icon"]').input_value())
+        p.locator("#cancel").click()
+        original = self.read()
+        for ident in ("T1", "T2"):
+            p.locator(f'.node[data-id="{ident}"]').click(modifiers=["Shift"])
+        p.locator("#duplicateMap").click()
+        p.locator("#applyBatch").wait_for(timeout=6000)
+        self.assertEqual(self.read(), original)
+        self.assertEqual(p.locator("#batchOverlay rect").count(), 2)
+        p.locator("#applyBatch").click()
+        p.locator("#undoMap:enabled").wait_for()
+        copied = self.read()
+        self.assertEqual(copied["version"], original["version"] + 1)
+        self.assertEqual(len(copied["elements"]), 4)
+        self.assertEqual(len(copied["relations"]), 2)
+        ids = {n["id"] for n in copied["elements"][2:]}
+        self.assertEqual(ids, {copied["relations"][1][k] for k in ("from", "to")})
+        for node in copied["elements"][2:]:
+            self.assertNotIn("indicator_mode", node)
+        p.locator("#diagram").focus()
+        p.keyboard.press("Control+z")
+        p.locator("#redoMap:enabled").wait_for()
+        self.assertEqual(self.read()["elements"], original["elements"])
+        p.keyboard.press("Control+Shift+z")
+        p.locator("#undoMap:enabled").wait_for()
+        self.assertEqual(self.read()["relations"], copied["relations"])
+        self.write(operation="upsert_element", element={"id": "T2", "title": "External"})
+        p.locator("#undoMap:disabled").wait_for(timeout=8500)
+        self.assertTrue(p.locator("#redoMap").is_disabled())
+
+    def test_group_rectangle_drag_and_snap(self):
+        p = self.page
+        p.locator("#cancel").click()
+        p.locator("#fit").click()
+        p.locator("#snapMap").check()
+        first = p.locator('.node[data-id="T1"] .body').bounding_box()
+        last = p.locator('.node[data-id="T2"] .body').bounding_box()
+        p.keyboard.down("Shift")
+        p.mouse.move(first["x"] - 8, first["y"] - 8)
+        p.mouse.down()
+        p.mouse.move(last["x"] + last["width"] + 8, last["y"] + last["height"] + 8, steps=5)
+        p.mouse.up()
+        p.keyboard.up("Shift")
+        self.assertEqual(p.locator(".batch-selected").count(), 2)
+        original = self.read()
+        x, y = first["x"] + 40, first["y"] + 30
+        p.mouse.move(x, y)
+        p.mouse.down()
+        p.mouse.move(x + 22, y + 45, steps=9)
+        p.mouse.up()
+        p.locator("#applyBatch").wait_for(timeout=6000)
+        self.assertEqual(original, self.read())
+        p.locator("#applyBatch").click()
+        p.locator("#undoMap:enabled").wait_for()
+        after = self.read()["elements"]
+        self.assertGreater(after[0]["y"], 60)
+        self.assertEqual(after[0]["y"] % 10, 0)
+        self.assertEqual(after[0]["y"], after[1]["y"])
+        self.assertEqual(after[1]["x"] - after[0]["x"], 340)
+
+    def test_group_move_keys_context_and_preview_rejection(self):
+        p = self.page
+        original = self.read()
+        for ident in ("T1", "T2"):
+            p.locator(f'.node[data-id="{ident}"]').click(modifiers=["Shift"])
+        p.locator("#alignMap").select_option("left")
+        p.locator("#batchHint").get_by_text("пересекаются", exact=False).wait_for(timeout=5000)
+        self.assertEqual(self.read(), original)
+        p.locator("#diagram").focus()
+        p.keyboard.press("ArrowDown")
+        p.locator("#applyBatch").wait_for()
+        p.locator("#applyBatch").click()
+        p.locator("#undoMap:enabled").wait_for()
+        self.assertEqual([n["y"] for n in self.read()["elements"]], [61, 61])
+        p.locator('.node[data-id="T1"]').click(button="right")
+        p.locator('#editMenu [data-edit="duplicate"]').click()
+        p.locator("#applyBatch").wait_for()
+        p.locator("#cancelBatch").click()
+        self.assertEqual(len(self.read()["elements"]), 2)
+
     def test_text_only_updates_and_route_preview_leave_geometry_untouched(self) -> None:
         posts = []
 
