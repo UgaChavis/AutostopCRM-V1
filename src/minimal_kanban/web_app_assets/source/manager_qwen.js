@@ -5,7 +5,7 @@ const qStates = {
   completed:'Завершён', timeout:'Тайм-аут', model_unavailable:'Модель недоступна',
   transport:'Сбой связи', context:'Лимит контекста', failed:'Ошибка', empty:'Нет ответа', sandbox:'Ограничение среды'
 };
-let qData = {state:'unknown'}, qPending = false;
+let qData = {state:'unknown'}, qPending = null, qExpiry;
 function qwenAnchor(){
   if(!diagram?.can_edit || !diagramSession || diagramSession!==sessionIdentity() ||
      !document.body.classList.contains('clean')) return null;
@@ -38,7 +38,7 @@ function drawQwen(){
         S('circle',{cx:340,cy:24,r:7}));
       g.addEventListener('click',e=>{
         e.stopPropagation();
-        if(!pan?.moved && qwenAnchor()) $('qwenPanel').showModal();
+        if(!pan?.moved && qwenAnchor()){ $('qwenPanel').showModal();drawQwen() }
       });
       branch.append(g);
     }
@@ -51,6 +51,7 @@ function drawQwen(){
   branch.querySelectorAll('circle').forEach(c=>c.setAttribute('fill',tone));
   $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
   $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');
+  if(!$('qwenPanel').open)return;
   const metrics=$('qMetrics');
   metrics.replaceChildren();
   function metric(name,value,ratio){
@@ -75,24 +76,27 @@ function drawQwen(){
 }
 async function refreshQwen(){
   if(qPending || document.hidden || !qwenAnchor()) return;
-  qPending=true;
-  const token=diagramSession, controller=new AbortController();
+  const token=diagramSession,controller=qPending=new AbortController(),started=performance.now();
   const timer=setTimeout(()=>controller.abort(),3500);
-  let next={state:'unknown'};
+  let next;
   try{
-    const response=await fetch('/api/manager_structure/qwen',{headers:headers(),cache:'no-store',signal:controller.signal});
-    if(response.ok){
-      const result=await response.json();
-      if(result.ok && result.data) next=result.data;
-    }
+    next=await api('/api/manager_structure/qwen',undefined,controller.signal);
   }catch{}finally{
     clearTimeout(timer);
-    qPending=false;
-    qData=token===sessionIdentity() && !document.hidden?next:{state:'unknown'};
-    drawQwen();
+    if(qPending===controller){
+      qPending=null;
+      clearTimeout(qExpiry);
+      const ttl=(next?.fresh_for_ms??10000)-(performance.now()-started);
+      const fresh=ttl>0&&token===sessionIdentity()&&!document.hidden&&qwenAnchor()&&next?.state;
+      qData=fresh?next:{state:'unknown'};
+      if(fresh)qExpiry=setTimeout(()=>{qData={state:'unknown'};drawQwen()},ttl);
+      drawQwen();
+    }
   }
 }
 function clearQwen(){
+  qPending?.abort();qPending=null;
+  clearTimeout(qExpiry);
   qData={state:'unknown'};
   $('qwenPanel').close();
   $('qMetrics').replaceChildren();

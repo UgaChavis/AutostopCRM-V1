@@ -16,6 +16,14 @@ function instructionMetadata(target,reference,bundle){target.replaceChildren(doc
 function cardMessage(card,message,error=false){card.error.textContent=message;card.error.classList.toggle('is-error',error)}
 function toolDialogMessage(message){$('toolCatalogMessage').textContent=message;$('toolCatalogMessage').hidden=!message}
 function catalogKey(value){return JSON.stringify([value?.schema_version,value?.content_hash,value?.source_revision])}
+function appendMapNote(node,text,ref,bundle){
+  if(!node.instruction||node.instruction.trim()===text.trim())return;
+  const note=document.createElement('details'),body=document.createElement('div');
+  const pointer=node.id==='A5'&&node.instruction.startsWith('# A5 — Указатель действующих инструкций');
+  note.append(textElement('summary',pointer?'Указатель из карты CRM':'Заметка из карты CRM'),body);
+  instructionLinks(body,node.instruction,ref,bundle.source_revision);
+  $('toolDialogInstruction').append(note);
+}
 function moduleInstructionKey(node){return JSON.stringify([node.id,node.title,node.description||'',node.instruction||node.description||''])}
 function dialogLinkKey(anchor){return JSON.stringify([anchor.textContent,anchor.href.replace(/^(https:\/\/github\.com\/UgaChavis\/AutostopManager\/blob\/)[a-f\d]{40}\//,'$1')])}
 function captureToolDialogView(){
@@ -159,12 +167,7 @@ async function openToolDialog(node,focusClose=true){
       instructionMetadata($('toolDialogMeta'),ref,bundle);
       const content=$('toolDialogInstruction');
       instructionLinks(content,text,ref,bundle.source_revision);
-      if(node.instruction&&node.instruction!==text){
-        const note=document.createElement('details'),body=document.createElement('div');
-        note.append(textElement('summary','Заметка из карты CRM'),body);
-        instructionLinks(body,node.instruction,ref,bundle.source_revision);
-        content.append(note);
-      }
+      appendMapNote(node,text,ref,bundle);
       $('toolDialogScroll').scrollTop=0;
       return;
     }
@@ -177,6 +180,7 @@ async function openToolDialog(node,focusClose=true){
     $('toolDialogPurpose').textContent=module.purpose;
     instructionMetadata($('toolDialogMeta'),module.instruction_ref,bundle);
     instructionLinks($('toolDialogInstruction'),module.instruction_text,module.instruction_ref,bundle.source_revision);
+    appendMapNote(node,module.instruction_text,module.instruction_ref,bundle);
     buildToolCards(module);
     $('toolDialogScroll').scrollTop=0;
   }catch(error){if(intent===toolDialogIntent)toolDialogFailure(error)}
@@ -193,7 +197,7 @@ function refreshToolStatuses(){
     toolCatalogRetry.disabled=true;
     return;
   }
-  if(toolDialogSession!==sessionIdentity()||toolDialogCatalogKey!==catalogKey(diagram.catalog_metadata)||(!isAutomotiveModule(toolDialogModule)&&toolDialogNodeKey!==moduleInstructionKey(node))){
+  if(toolDialogSession!==sessionIdentity()||toolDialogCatalogKey!==catalogKey(diagram.catalog_metadata)||toolDialogNodeKey!==moduleInstructionKey(node)){
     const scroll=$('toolDialogScroll').scrollTop,token=sessionIdentity(),moduleId=node.id,sameSession=toolDialogSession===token,view=captureToolDialogView();
     const opening=openToolDialog(node,!sameSession),intent=toolDialogIntent,focusRevision=toolDialogFocusRevision;
     opening.then(()=>{

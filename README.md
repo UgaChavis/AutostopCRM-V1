@@ -113,19 +113,20 @@ Browser regression tests use a disposable local CRM with synthetic data:
 
 Board settings open **«Конструктор структуры менеджера»** at
 `/manager-structure`. The configured owner can move and resize modules, edit
-titles and full instructions, and connect or reconnect links with the mouse.
+titles and CRM notes, and connect or reconnect links with the mouse.
 The corner button switches between a clean diagram and the editor. Geometry
 is saved on mouse release; text is saved with the form button. The diagram
 shows larger and nested module codes, status indicators, and only relation IDs.
 Full relation labels remain in hover hints and the properties panel. G1 reads
 automation status; other modules can use manual green, yellow, or red states.
-E1–E14 and J1 use the canonical Manager Markdown exported in the pinned automotive
-bundle. In clean view, click a module or press Enter/Space to read its instruction;
-These modules also show their operation cards. Source references and Markdown links open
+Search the map by ID, title, description or protocol to center a module or link.
+Select a link to inspect its endpoints and direction. Click a standard module
+or press Enter/Space to read the pinned Manager instruction. E1–E14 and J1
+also show operation cards. Source references and Markdown links open
 the matching Manager document at the catalog's exact GitHub revision; relative
 links resolve from their source document and code examples remain plain text.
-Other modules display the instruction saved in CRM, with a separate canonical
-source link. Editor mode retains geometry and text editing.
+Differing CRM notes are available separately. Custom modules outside the
+catalog display their saved CRM text. Editor mode retains geometry and text editing.
 The dialog shows provider, implementation state, invocation and limitations for
 each stable operation ID. The configured owner can save a red **«Ещё не введена»**,
 yellow **«Временно не работает»**, or green **«Работает нормально»** commissioning
@@ -148,7 +149,7 @@ view modules and instructions. Browser and raw Gateway writes require the owner,
 an exact version and an idempotency key; raw writes verify a second read.
 
 The portable example is `templates/manager_structure.json`. It preserves the
-retained 48-node/37-relation technical graph and canonical Manager instructions.
+retained 48-node/38-relation technical graph and canonical Manager instructions.
 To run the persistent local demonstration:
 
 ```powershell
@@ -200,8 +201,8 @@ relation updates allow only `description` and `protocol`. Instructions always
 come from canonical Manager docs. The patch includes the text scope and a digest
 of the remaining graph, including its geometry and commissioning marks.
 Fresh full readback and current version guards are required before application.
-The retained L30/L36 route conflict is preserved; instruction refresh does not
-reroute the owner's graph.
+Instruction refresh preserves existing routes. See the [offline map
+upgrade](docs/MANAGER_MAP_UPGRADE.md) for the separate L30/L36 repair and rollback.
 
 M1 and M2 are role instructions for the user's chosen Codex chat. They have no
 fixed chat or model, scheduled duty, or automatic goal. The user enables goal

@@ -4,10 +4,22 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Конструктор структуры менеджера · AutoStop</title>
 <style>
+#mapExplorer{display:none;position:fixed;top:14px;left:14px;width:min(308px,calc(100vw - 184px));z-index:6}
+body.clean #mapExplorer{display:block}
+.explorer-bar{display:flex;gap:6px}
+#mapQuery{min-width:0;flex:1}
+#mapExplorer>div:not(.explorer-bar){margin-top:6px;padding:12px;background:#182b39;border:1px solid #456274;border-radius:10px;box-shadow:0 6px 24px #08111880;max-height:55vh;overflow:auto;overflow-wrap:anywhere;line-height:1.45}
+#mapExplorer p{margin:8px 0;color:#c2d6dd}
+#mapExplorer .result{display:block;width:100%;text-align:left;margin-top:5px}
+#mapInspector .dismiss{float:right;margin-left:5px;padding:2px 8px}
+#stage .related .body{stroke-width:3;fill:#2b4757}
+#stage .inspected .body,#stage .inspected .wire,#stage .related .wire{stroke:#afffe1;stroke-width:4}
+@media(max-width:650px){#mapExplorer>div:not(.explorer-bar){width:min(320px,90vw);max-height:34vh}}
+
 :root{color-scheme:dark;--bg:#101c28;--panel:#1e2c39;--panel2:#263846;--line:#496276;--ink:#eef4f7;--muted:#adbeca;--accent:#78d5b1}
 *{box-sizing:border-box}html,body{height:100%;margin:0}body{font:14px "Segoe UI",Arial,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}button,input,select,textarea{font:inherit}button{border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--ink);padding:8px 12px;cursor:pointer}button:hover{border-color:#a3c3d6}button:disabled{opacity:.45;cursor:default}a{color:#b9deed}input,select,textarea{width:100%;min-width:0;border:1px solid var(--line);border-radius:7px;background:#132330;color:var(--ink);padding:8px}textarea{resize:vertical}input:read-only,textarea:read-only{border-color:#344b5b;background:#182835}label{display:grid;gap:5px;color:var(--muted);font-size:12px}:focus-visible{outline:2px solid #92dbbd;outline-offset:2px}[hidden]{display:none!important}
-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 20px;border-bottom:1px solid #3d5568;background:#182734}h1{font-size:20px;margin:0}header p{margin:3px 0 0;color:var(--muted);font-size:12px}.head-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.badge{border:1px solid #597d71;border-radius:99px;color:#afe4cf;padding:5px 9px;font-size:12px}.layout{display:flex;min-height:0;flex:1}.main{display:flex;flex-direction:column;min-width:0;flex:1}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#172736;border-bottom:1px solid #334a5b}.toolbar .spacer{flex:1}.canvas-wrap{position:relative;flex:1;min-height:0;overflow:hidden;background-color:#132330;background-image:radial-gradient(circle,#42607177 .8px,transparent 1px);background-size:22px 22px}#diagram{width:100%;height:100%;touch-action:none;cursor:grab}#diagram.dragging{cursor:grabbing}.edge{cursor:pointer}.edge path.hit{stroke:transparent;stroke-width:16;fill:none}.edge path.wire{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.edge text{font-size:14px;fill:#e8eff3}.edge rect{fill:#203444;stroke:#7291a2}.node{cursor:pointer}.node rect.body{fill:#213443;stroke-width:2;filter:drop-shadow(0 4px 8px #09141d99)}.node text{fill:#ecf3f6}.node text.code{font-size:13px;font-weight:700}.node text.title{font-size:17px;font-weight:600}.node text.sub{font-size:12px;fill:#b3c8d3}.node.selected rect.body,.edge.selected path.wire{stroke:#fff!important;stroke-width:3}.node:hover rect.body{fill:#2a4353}.empty{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:var(--muted);text-align:center;padding:30px}.canvas-help{position:absolute;bottom:12px;left:16px;color:#a4b8c4;font-size:11px;pointer-events:none}.panel{width:min(390px,38vw);min-width:310px;display:flex;flex-direction:column;border-left:1px solid #40596c;background:#1c2c39}.panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:17px 17px 12px;border-bottom:1px solid #40596c}.panel-head h2{font-size:17px;margin:0}.panel-head p{font-size:12px;color:var(--muted);margin:3px 0 0}.panel-scroll{overflow:auto;min-height:0;flex:1;padding:16px;display:grid;align-content:start;gap:14px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.wide{grid-column:1/-1}.instruction{min-height:190px;white-space:pre-wrap}.subtitles{min-height:64px}.route{min-height:92px;font-family:Consolas,monospace}.form-actions{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#1c2c39;padding:12px 16px;border-top:1px solid #40596c}.primary{background:#285747;border-color:#5da88a}.danger{margin-right:auto;color:#efbab5}.notice{margin:0;padding:10px 12px;border:1px solid #6f6b45;border-radius:7px;background:#373527;color:#eee0a1;line-height:1.4}.notice.error{border-color:#985b5b;background:#412929;color:#ffd0cf}.section{border-top:1px solid #40596c;padding-top:10px;display:grid;gap:10px}.section h3{margin:0;font-size:13px;color:#d9e6ec}.read-text{white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere}.is-readonly .form-actions{display:none}@media(max-width:760px){header{align-items:flex-start;flex-direction:column}.layout{flex-direction:column}.canvas-wrap{min-height:48vh}.panel{width:100%;min-width:0;max-height:46vh;border-left:0;border-top:1px solid #40596c}}
-input[type=color]{height:38px;padding:3px}.node text.code{fill:var(--node-color)}
+header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 20px;border-bottom:1px solid #3d5568;background:#182734}h1{font-size:20px;margin:0}header p{margin:3px 0 0;color:var(--muted);font-size:12px}.head-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.badge{border:1px solid #597d71;border-radius:99px;color:#afe4cf;padding:5px 9px;font-size:12px}.layout{display:flex;min-height:0;flex:1}.main{display:flex;flex-direction:column;min-width:0;flex:1}.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:#172736;border-bottom:1px solid #334a5b}.toolbar .spacer{flex:1}.canvas-wrap{position:relative;flex:1;min-height:0;overflow:hidden;background-color:#132330;background-image:radial-gradient(circle,#42607177 .8px,transparent 1px);background-size:22px 22px}#diagram{width:100%;height:100%;touch-action:none;cursor:grab}#diagram.dragging{cursor:grabbing}.edge{cursor:pointer}.edge path.hit{stroke:transparent;stroke-width:16;fill:none}.edge path.wire{fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.edge text{font-size:14px;fill:#e8eff3}.edge rect{fill:#203444;stroke:#7291a2}.node{cursor:pointer}.node rect.body{fill:#213443;stroke-width:2;filter:drop-shadow(0 4px 8px #09141d99)}.node text{fill:#ecf3f6}.node text.sub{font-size:12px;fill:#b3c8d3}.node.selected rect.body,.edge.selected path.wire{stroke:#fff!important;stroke-width:3}.node:hover rect.body{fill:#2a4353}.empty{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none;color:var(--muted);text-align:center;padding:30px}.canvas-help{position:absolute;bottom:12px;left:16px;color:#a4b8c4;font-size:11px;pointer-events:none}.panel{width:min(390px,38vw);min-width:310px;display:flex;flex-direction:column;border-left:1px solid #40596c;background:#1c2c39}.panel-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:17px 17px 12px;border-bottom:1px solid #40596c}.panel-head h2{font-size:17px;margin:0}.panel-head p{font-size:12px;color:var(--muted);margin:3px 0 0}.panel-scroll{overflow:auto;min-height:0;flex:1;padding:16px;display:grid;align-content:start;gap:14px}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.wide{grid-column:1/-1}.instruction{min-height:190px;white-space:pre-wrap}.subtitles{min-height:64px}.route{min-height:92px;font-family:Consolas,monospace}.form-actions{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#1c2c39;padding:12px 16px;border-top:1px solid #40596c}.primary{background:#285747;border-color:#5da88a}.danger{margin-right:auto;color:#efbab5}.notice{margin:0;padding:10px 12px;border:1px solid #6f6b45;border-radius:7px;background:#373527;color:#eee0a1;line-height:1.4}.notice.error{border-color:#985b5b;background:#412929;color:#ffd0cf}.section{border-top:1px solid #40596c;padding-top:10px;display:grid;gap:10px}.section h3{margin:0;font-size:13px;color:#d9e6ec}.read-text{white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere}.is-readonly .form-actions{display:none}@media(max-width:760px){header{align-items:flex-start;flex-direction:column}.layout{flex-direction:column}.canvas-wrap{min-height:48vh}.panel{width:100%;min-width:0;max-height:46vh;border-left:0;border-top:1px solid #40596c}}
+input[type=color]{height:38px;padding:3px}
 @media(max-width:760px){.layout{position:relative}.main{min-height:0}.canvas-wrap{min-height:0}.panel{position:absolute;left:0;right:0;bottom:0;width:100%;height:105px;max-height:none;z-index:2}.panel.is-open{height:42vh}.canvas-help{display:none}}
 .mode-toggle{position:fixed;right:18px;top:16px;z-index:10;background:#285747;border-color:#79bca0;box-shadow:0 8px 20px #07141dcc}.head-actions{margin-right:145px}body.clean header,body.clean .toolbar,body.clean .panel,body.clean .canvas-help{display:none}body.clean .canvas-wrap{background-color:#101d28}.node .code-badge{fill:#112535;stroke:#7da5b6;stroke-width:1}.node .code-big{font-size:17.6px;font-weight:800;fill:#f2f9fa}.node .code-small{font-size:13.6px;font-weight:800;fill:#f2f9fa}.node .title-main{font-size:17px;font-weight:650;fill:#eaf4f8}.node .title-small{font-size:13px;font-weight:600;fill:#eaf4f8}.node .status-light{stroke:#dce9e9;stroke-width:1.5}.node .resize-handle{fill:#8ec5b2;stroke:#0c2230;stroke-width:2;cursor:nwse-resize}.node .connect-handle{fill:#142b3a;stroke:#9cd8c2;stroke-width:2;cursor:crosshair}.reconnect-handle{fill:#182f3d;stroke:#b4e4d1;stroke-width:2;cursor:crosshair}body.clean .resize-handle,body.clean .connect-handle,body.clean .reconnect-handle{display:none}@media(max-width:760px){.mode-toggle{right:10px;top:10px}.head-actions{margin-right:0;padding-top:44px}}
 .bridge-mask{pointer-events:none;fill:#132330;stroke:none}.bridge{pointer-events:none;fill:none;stroke-width:2.3;stroke-linecap:round}
@@ -29,25 +41,61 @@ body.clean .bridge-mask{fill:#101d28}.relation-tooltip{position:absolute;z-index
 #qwenPanel .log{font-size:13px;white-space:pre-line;line-height:1.9}
 @keyframes qflow{to{stroke-dashoffset:-28}}
 @media(prefers-reduced-motion:no-preference){#qBranch.running path{stroke-dasharray:8 6;animation:qflow 1s linear infinite}}
+#editor .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#editor h3{font-size:13px;color:#93d7e6;margin:10px 0 0;border-top:1px solid #40596c;padding-top:12px}
+#editor h3:first-child{border:0;padding:0;margin-top:0}
+#editor .editor-note{margin:0;font-size:12px;color:#b4cbd9;line-height:1.5;overflow-wrap:anywhere}
+#routeSketch{width:100%;height:145px;background:#101e29;border-radius:7px}
+#previewStatus.error{color:#ffbcb7}
 </style>
 </head>
 <body class="clean">
+<section id="mapExplorer" aria-label="Обзор карты">
+  <div class="explorer-bar">
+    <input type="search" id="mapQuery" aria-label="Поиск по карте" placeholder="Найти блок или связь" autocomplete="off">
+    <button id="legendToggle" aria-label="Условные обозначения" aria-expanded="false">?</button>
+  </div>
+  <div id="mapLegend" hidden>
+    <strong>Как читать карту</strong>
+    <p>Цвет рамки объединяет блоки одной группы. Стрелки показывают направление обмена, пунктир — событие.</p>
+    <p>Индикаторы показывают состояние службы или ручную отметку. Наведите курсор на точку, чтобы узнать источник.</p>
+    <span style="color:#65d9a0">● Норма</span> · <span style="color:#e8c86c">● Внимание</span> · <span style="color:#f07f79">● Ошибка</span> · ● Нет данных
+  </div>
+  <div id="mapMatches" hidden></div>
+  <div id="mapInspector" hidden></div>
+</section>
 <button class="mode-toggle" id="modeToggle" type="button" aria-label="Включить редактор">Редактировать</button>
 <nav id="mapNavigation" class="map-navigation" aria-label="Масштаб и обзор схемы"><button id="mapZoomOut" type="button" aria-label="Уменьшить масштаб" title="Уменьшить масштаб (−)" disabled>−</button><output id="mapScale" aria-label="Масштаб схемы">100%</output><button id="mapZoomIn" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб (+)" disabled>+</button><button id="mapFit" type="button" title="Вместить схему (0)" disabled>Вместить</button></nav>
 <header><div><h1>Конструктор структуры менеджера</h1><p>Модули, инструкции и маршруты связей · схема сохраняется в CRM</p></div><div class="head-actions"><span id="mode" class="badge">Загрузка…</span><a href="/" aria-label="Вернуться в CRM">Вернуться в CRM</a></div></header>
 <div class="layout"><main class="main"><div class="toolbar"><button data-create="module">Внешний модуль</button><button data-create="item">Вложенный модуль</button><button data-create="compact">Компактный модуль</button><button data-create="relation">Связь</button><span class="spacer"></span><select id="jump" aria-label="Перейти к модулю или связи" style="width:min(260px,100%)"><option value="">Перейти к модулю / связи</option></select><button id="fit">Вместить схему</button><button id="expandCanvas" type="button">+ Поле</button><span id="count" aria-live="polite"></span></div><div class="canvas-wrap" id="viewport"><svg id="diagram" role="group" aria-label="Редактируемая структура менеджера" tabindex="0"></svg><div id="canvasLoadError" class="canvas-load-error" role="alert" hidden><p id="canvasLoadMessage"></p><button id="canvasLoadRetry" type="button">Повторить загрузку схемы</button><a id="canvasLogin" href="/" hidden>Открыть CRM</a></div><div id="relationTooltip" class="relation-tooltip" role="tooltip" hidden></div><div id="empty" class="empty" hidden>Схема пока пуста.<br>Создайте первый модуль.</div><div class="canvas-help">Колесо — масштаб · Фон — перемещение · Нажмите модуль или связь для редактирования</div></div></main>
 <aside class="panel" id="panel"><div class="panel-head"><div><h2 id="panelTitle">Свойства</h2><p id="panelHint">Выберите модуль или создайте новый</p></div><button id="closePanel" type="button" aria-label="Закрыть свойства">×</button></div><div class="panel-scroll"><p class="notice" id="message" hidden></p><button id="reloadSchema" type="button" hidden>Перечитать актуальную схему</button><form id="editor" hidden><div class="form-grid" id="nodeFields">
+<h3 class="wide">Модуль</h3>
 <label>ID<input name="id" maxlength="32" required pattern="[A-Za-z][A-Za-z0-9_-]*"></label><label>Вид<select name="kind"><option value="module">Крупный модуль</option><option value="item">Маленький вложенный</option><option value="storage">Хранилище</option><option value="condition">Условие</option></select></label>
-<label class="wide">Название<input name="title" maxlength="160" required></label><label class="wide">Инструкция / описание<textarea name="instruction" class="instruction" maxlength="30000" placeholder="Полный текст инструкции для этого модуля"></textarea></label><label class="wide">Загрузить инструкцию из файла (.txt или .md)<input id="instructionFile" type="file" accept=".txt,.md,text/plain,text/markdown"></label>
+<label class="wide">Название<input name="title" maxlength="160" required></label>
 <label class="wide">Короткая подпись<textarea name="lines" class="subtitles" placeholder="Одна строка на каждую подпись"></textarea></label><label class="wide">Краткое описание<input name="description" maxlength="5000"></label>
+<h3 class="wide">Текст в CRM</h3>
+<p class="wide editor-note" id="instructionSource"></p>
+<label class="wide"><span id="instructionLabel">Заметка карты</span><textarea name="instruction" class="instruction" maxlength="30000" aria-describedby="instructionSource"></textarea></label>
+<label class="wide">Загрузить текст (.txt или .md)<input id="instructionFile" type="file" accept=".txt,.md,text/plain,text/markdown"></label>
+<h3 class="wide">Оформление</h3>
 <label>Родитель<select name="parent"></select></label><label>Иконка<select name="icon"></select></label><label>Цвет<input name="color" type="color"></label><label>Группа<input name="group" maxlength="32"></label>
+<h3 class="wide">Состояние</h3>
 <label>Индикатор<select name="indicator_mode"><option value="none">Нет</option><option value="manual">Ручной</option><option value="automation">Автоматизации CRM</option></select></label><label>Цвет индикатора<select name="indicator_state"><option value="green">Зелёный · работает</option><option value="yellow">Жёлтый · требуется внимание</option><option value="red">Красный · ошибка</option></select></label>
+<h3 class="wide">Положение и размер</h3>
 <label>X<input name="x" type="number" min="0" max="10000" step="any"></label><label>Y<input name="y" type="number" min="0" max="10000" step="any"></label><label>Ширина<input name="width" type="number" min="24" max="10000" step="any"></label><label>Высота<input name="height" type="number" min="24" max="10000" step="any"></label><label class="wide"><span>Компактное отображение <input name="compact" type="checkbox" style="width:auto"></span></label>
 </div><div class="form-grid" id="edgeFields" hidden>
+<h3 class="wide">Связь</h3>
 <label>ID<input name="edge_id" maxlength="32" required></label><label>Вид<select name="edge_kind"><option value="exchange">Обмен</option><option value="event">Событие</option></select></label>
 <label>От модуля<select name="from"></select></label><label>К модулю<select name="to"></select></label><label>Направление<select name="direction"><option value="forward">От → к</option><option value="reverse">К → от</option><option value="both">В обе стороны ↔</option><option value="none">Без стрелок</option></select></label><label>Маршрут<select name="route_mode"><option value="auto">Автоматический</option><option value="manual">Ручной</option></select></label><label>Положение подписи<select name="label_mode"><option value="auto">Автоматическое</option><option value="manual">Точное вручную</option></select></label><label>Цвет<input name="edge_color" type="color"></label>
+<h3 class="wide">Описание</h3>
 <label class="wide">Подпись<input name="label" maxlength="200"></label><label class="wide">Протокол / примечание<input name="protocol" maxlength="200"></label><label class="wide">Описание связи<textarea name="edge_description" rows="3" maxlength="5000"></textarea></label>
-<label class="wide">Маршрут SVG (M, L, H, V, Q, C)<textarea name="path" class="route" maxlength="2000" aria-describedby="routeHelp"></textarea><span id="routeHelp">Абсолютные команды; концы маршрута закрепляются на карточках.</span></label><label>Начало · сторона<select name="from_side"><option value="left">Слева</option><option value="right">Справа</option><option value="top">Сверху</option><option value="bottom">Снизу</option></select></label><label>Начало · смещение 0–1<input name="from_offset" type="number" min="0" max="1" step="any"></label><label>Конец · сторона<select name="to_side"><option value="left">Слева</option><option value="right">Справа</option><option value="top">Сверху</option><option value="bottom">Снизу</option></select></label><label>Конец · смещение 0–1<input name="to_offset" type="number" min="0" max="1" step="any"></label><button id="routeAuto" class="wide" type="button">Построить маршрут по модулям</button><label>X подписи<input name="label_x" type="number" min="0" max="10000" step="any"></label><label>Y подписи<input name="label_y" type="number" min="0" max="10000" step="any"></label><label>Ширина подписи<input name="label_max_width" type="number" min="40" max="800" step="any"></label><label><span>Показать подпись <input name="show_label" type="checkbox" style="width:auto"></span></label><label hidden><span>Только ID связи <input name="compact_label" type="checkbox"></span></label><p class="wide tool-technical">На схеме показан ID связи. Название и описание видны при выборе связи.</p>
+<h3 class="wide">Маршрут и точки крепления</h3>
+<label class="wide">Маршрут SVG (M, L, H, V, Q, C)<textarea name="path" class="route" maxlength="2000" aria-describedby="routeHelp"></textarea><span id="routeHelp">Абсолютные команды; концы маршрута закрепляются на карточках.</span></label><label>Начало · сторона<select name="from_side"><option value="left">Слева</option><option value="right">Справа</option><option value="top">Сверху</option><option value="bottom">Снизу</option></select></label><label>Начало · смещение 0–1<input name="from_offset" type="number" min="0" max="1" step="any"></label><label>Конец · сторона<select name="to_side"><option value="left">Слева</option><option value="right">Справа</option><option value="top">Сверху</option><option value="bottom">Снизу</option></select></label><label>Конец · смещение 0–1<input name="to_offset" type="number" min="0" max="1" step="any"></label><button id="routeAuto" class="wide" type="button">Выбрать автоматическую прокладку</button>
+<button id="previewRoute" class="wide" type="button">Проверить и показать маршрут</button>
+<p class="wide editor-note" role="status" id="previewStatus" hidden></p>
+<svg class="wide" id="routeSketch" role="img" aria-label="Предпросмотр маршрута" hidden></svg>
+<h3 class="wide">Подпись на схеме</h3>
+<label>X подписи<input name="label_x" type="number" min="0" max="10000" step="any"></label><label>Y подписи<input name="label_y" type="number" min="0" max="10000" step="any"></label><label>Ширина подписи<input name="label_max_width" type="number" min="40" max="800" step="any"></label><label><span>Показать подпись <input name="show_label" type="checkbox" style="width:auto"></span></label><label hidden><span>Только ID связи <input name="compact_label" type="checkbox"></span></label><p class="wide tool-technical">На схеме показан ID связи. Название и описание видны при выборе связи.</p>
 </div></form></div><div class="form-actions" id="actions" hidden><button id="remove" class="danger" type="button">Удалить</button><button id="cancel" type="button">Отмена</button><button id="save" class="primary" type="submit" form="editor">Сохранить</button></div></aside></div>
 <dialog id="qwenPanel" aria-labelledby="qTitle">
 <form method="dialog" style="float:right"><button aria-label="Закрыть">×</button></form>
@@ -63,22 +111,67 @@ body.clean .bridge-mask{fill:#101d28}.relation-tooltip{position:absolute;z-index
 </script>
 <script>
 (()=>{'use strict';
-const $=id=>document.getElementById(id),svgNS='http://www.w3.org/2000/svg';let diagram=null,selection=null,draft=null,scale=1,offsetX=0,offsetY=0,pan=null,requesting=false,gesture=null,dirty=false,editingVersion=null,previewSeq=0,automationState='yellow',ignoreNextClick=false,anchorTouched=false;
+const $=id=>document.getElementById(id),svgNS='http://www.w3.org/2000/svg';let diagram=null,selection=null,draft=null,scale=1,offsetX=0,offsetY=0,pan=null,requesting=false,gesture=null,dirty=false,editingVersion=null,previewSeq=0,automationState='unknown',ignoreNextClick=false,anchorTouched=false;
 const palette={A:'#79b9d9',agent:'#5ecde9',B:'#73c4e8',C:'#dfb461',D:'#b497de',E:'#ec8492',F:'#8ed6ad',G:'#68dba8',H:'#d99bc9',J:'#7adbb1',N:'#a2c2d5',I:'#e9a4b5'};
 const icons={terminal:'M3 6 L10 12 L3 18 M14 19 H23',document:'M5 2 H16 L23 9 V26 H5 Z M16 2 V9 H23 M9 14 H19',telegram:'M2 12 L26 3 L20 26 L13 18 L8 23 L9 15 L22 7 L13 18',person:'M19 8 A5 5 0 1 1 9 8 A5 5 0 1 1 19 8 M4 27 V24 C4 14 24 14 24 24 V27 Z',people:'M15 7 A4 4 0 1 1 7 7 A4 4 0 1 1 15 7 M3 26 V23 C3 14 19 14 19 23 V26 Z',bell:'M5 21 H23 L21 17 V11 C21 2 7 2 7 11 V17 Z',gateway:'M2 3 H26 V21 H20 V27 H8 V21 H2 Z M8 21 V14 H20 V21',gear:'M10 2 H18 L19 7 L24 9 L28 14 L24 19 L19 21 L18 26 H10 L9 21 L4 19 L0 14 L4 9 L9 7 Z M19 14 A5 5 0 1 1 9 14 A5 5 0 1 1 19 14',book:'M14 5 Q5 0 2 5 V25 Q8 21 14 26 Q20 21 26 25 V5 Q22 0 14 5 V26',database:'M3 6 C3 0 25 0 25 6 C25 12 3 12 3 6 V22 C3 29 25 29 25 22 V6',car:'M3 14 L7 4 H21 L25 14 V25 H21 V21 H7 V25 H3 Z',cloud:'M7 23 C-2 23 -1 10 7 10 C8 -2 25 0 24 12 C33 13 29 25 22 23 Z',globe:'M14 2 A12 12 0 1 1 14 26 A12 12 0 1 1 14 2 M2 14 H26',camera:'M4 6 H9 L11 3 H20 L22 6 H26 V24 H2 V6 Z',plug:'M8 2 V10 M20 2 V10 M4 10 H24 V16 C24 22 20 25 14 25 C8 25 4 22 4 16 Z',cart:'M1 3 H5 L9 19 H24 L28 8 H7',box:'M2 8 L14 1 L26 8 V22 L14 29 L2 22 Z',check:'M3 14 L11 22 L25 4',chart:'M3 25 V13 H8 V25 M11 25 V3 H16 V25 M19 25 V9 H24 V25',message:'M2 3 H26 V21 H11 L5 27 V21 H2 Z',folder:'M2 5 H11 L14 8 H26 V25 H2 Z',spark:'M14 1 L17 11 L27 14 L17 17 L14 27 L11 17 L1 14 L11 11 Z',mail:'M2 5 H26 V23 H2 Z M2 6 L14 16 L26 6',clock:'M14 2 A12 12 0 1 1 14 26 A12 12 0 1 1 14 2 M14 7 V14 L20 18',photo:'M2 4 H26 V24 H2 Z M5 20 L11 13 L15 17 L20 10 L26 20',audio:'M3 11 H8 L15 5 V23 L8 17 H3 Z M19 9 Q25 14 19 19',video:'M2 5 H21 V23 H2 Z M21 10 L27 6 V22 L21 18',brain:'M10 4 C2 0 0 8 4 13 C0 18 3 26 12 25 V4 M18 4 C26 0 28 8 24 13 C28 18 25 26 16 25 V4',decision:'M14 1 L27 14 L14 27 L1 14 Z',note:'M2 2 H26 V26 H2 Z M6 8 H22 M6 14 H20 M6 20 H17'};
 const E=$('editor').elements;for(const name of ['',...Object.keys(icons)])E.icon.add(new Option(name||'Без иконки',name));
 function headers(json=false){const h={Accept:'application/json'};try{const token=localStorage.getItem('kanban-operator-session');if(token)h['X-Operator-Session']=token;}catch(_error){}if(json)h['Content-Type']='application/json';return h}
 function notice(message,error=false){$('message').textContent=message;$('message').classList.toggle('error',error);$('message').hidden=!message}
-async function api(path,payload){const response=await fetch(path,{method:payload?'POST':'GET',headers:headers(Boolean(payload)),credentials:'same-origin',cache:'no-store',body:payload?JSON.stringify(payload):undefined});const result=await response.json().catch(()=>({}));if(!response.ok||!result.ok){const error=new Error(result.error?.message||`HTTP ${response.status}`);error.code=result.error?.code;error.status=response.status;throw error}return result.data}
+async function api(path,payload,signal){const response=await fetch(path,{signal,method:payload?'POST':'GET',headers:headers(Boolean(payload)),credentials:'same-origin',cache:'no-store',body:payload?JSON.stringify(payload):undefined});const result=await response.json().catch(()=>({}));if(!response.ok||!result.ok){const error=new Error(result.error?.message||`HTTP ${response.status}`);error.code=result.error?.code;error.status=response.status;throw error}return result.data}
 let diagramReadSequence=0,diagramAcceptedSequence=0,diagramSession='';
-async function readDiagram(){const token=sessionIdentity(),sequence=++diagramReadSequence;try{const fresh=await api('/api/manager_structure');if(token!==sessionIdentity())return false;validateEditorDiagram(fresh);if(diagram&&diagramSession===token&&(fresh.version<diagram.version||(fresh.version===diagram.version&&sequence<diagramAcceptedSequence)))return false;diagram=fresh;diagramSession=token;acceptEditorAccess();diagramAcceptedSequence=Math.max(diagramAcceptedSequence,sequence);clearCanvasLoadError();return true}catch(error){if(token!==sessionIdentity()||sequence<diagramAcceptedSequence)return false;throw error}}
+async function readDiagram(signal){
+  const token=sessionIdentity(),sequence=++diagramReadSequence;
+  const known=signal&&diagramSession===token?diagram?.version:undefined;
+  try{
+    const result=await api('/api/manager_structure',known===undefined?undefined:{known_version:known},signal);
+    if(token!==sessionIdentity()||signal?.aborted||(signal&&(gesture||requesting)))return false;
+    let fresh=result;
+    if(result?.unchanged===true){
+      if(known===undefined||diagramSession!==token||diagram.version!==known||sequence<diagramAcceptedSequence)return false;
+      const {version,can_edit,can_edit_tool_status,catalog_metadata}=result;
+      if(version!==known||typeof can_edit!=='boolean'||typeof can_edit_tool_status!=='boolean'||typeof catalog_metadata?.available!=='boolean')throw new Error('Получен неполный статус схемы.');
+      fresh={...diagram,can_edit,can_edit_tool_status,catalog_metadata};
+    }else validateEditorDiagram(fresh);
+    if(diagram&&diagramSession===token&&(fresh.version<diagram.version||(fresh.version===diagram.version&&sequence<diagramAcceptedSequence)))return false;
+    const resetPrivate=diagram&&(diagramSession!==token||diagram.can_edit&&!fresh.can_edit);
+    diagram=fresh;
+    diagramSession=token;
+    if(resetPrivate)clearQwen();
+    acceptEditorAccess();
+    diagramAcceptedSequence=Math.max(diagramAcceptedSequence,sequence);
+    clearCanvasLoadError();
+    return true;
+  }catch(error){
+    if(token!==sessionIdentity()||sequence<diagramAcceptedSequence||signal?.aborted)return false;
+    throw error;
+  }
+}
 async function load(fitView=false){syncEditorState();try{if(!await readDiagram()){if(!diagram)showCanvasLoadError(new Error('Сессия изменилась. Повторите загрузку.'));return}$('mode').textContent=diagram.can_edit?'Владелец · редактирование':'Просмотр';document.querySelectorAll('[data-create]').forEach(button=>button.disabled=!diagram.can_edit);populateJump();render();if(fitView)fit();refreshToolStatuses()}catch(error){if([401,403].includes(error.status))invalidateEditorAccess();notice(error.message,true);showCanvasLoadError(error);$('mode').textContent='Нет доступа'}}
 
     // @include manager_tool_dialog.js
 
 function S(tag,attrs={},text){const el=document.createElementNS(svgNS,tag);for(const [key,value] of Object.entries(attrs))el.setAttribute(key,String(value));if(text!==undefined)el.textContent=text;return el}
 function color(item){return item.color||palette[item.tone]||palette[item.group]||'#91b8ca'}
-function cut(text,max){return String(text||'').length>max?String(text).slice(0,max-1)+'…':String(text||'')}
+// Measure without forcing an SVG layout for every label.
+const labelContext=document.createElement('canvas').getContext('2d');
+function drawLabel(g,text,cls,x,y,width,size,wrap=false){
+  labelContext.font=(cls==='sub'?'400':'700')+' '+size+'px "Segoe UI",Arial,sans-serif';
+  const measure=value=>labelContext.measureText(value).width;
+  let lines=[text];
+  if(wrap && measure(text)>width){
+    let best=Infinity;
+    for(const split of text.matchAll(/ +/g)){
+      const pair=[text.slice(0,split.index),text.slice(split.index+split[0].length)];
+      const length=Math.max(...pair.map(measure));
+      if(length<best){best=length;lines=pair}
+    }
+  }
+  for(const [i,line] of lines.entries()){
+    const attrs={class:cls,x,y:y+(i-(lines.length-1)/2)*14};
+    if(measure(line)>width)Object.assign(attrs,{textLength:Math.max(1,width),lengthAdjust:'spacingAndGlyphs'});
+    g.append(S('text',attrs,line));
+  }
+}
 function routeSegments(path){
   const tokens=String(path||'').match(/[MLHVQC]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)/g)||[],points=[];
   const midpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
@@ -100,34 +193,43 @@ function bridgePaths(relations){
 }
 function render(){if(!diagram)return;const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of diagram.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
 const bridges=bridgePaths(diagram.relations);diagram.relations.forEach((edge,i)=>{const c=color(edge),g=S('g',{class:`edge ${selection?.type==='relation'&&selection.id===edge.id?'selected':''}`,'data-type':'relation','data-id':edge.id,tabindex:0,role:'button','aria-label':`${edge.id}: ${edge.from} ${edge.direction==='both'?'↔':edge.direction==='reverse'?'←':edge.direction==='none'?'—':'→'} ${edge.to} ${edge.label||''}`});g.append(S('title',{},`${edge.id} · ${edge.label||edge.from+' → '+edge.to}`));g.append(S('path',{class:'hit',d:edge.path}));const attrs={class:'wire',d:edge.path,stroke:c};if(edge.direction==='forward'||edge.direction==='both')attrs['marker-end']=`url(#arrow-${i})`;if(edge.direction==='reverse'||edge.direction==='both')attrs['marker-start']=`url(#arrow-${i})`;if(edge.kind==='event')attrs['stroke-dasharray']='6 6';g.append(S('path',attrs));if(edge.show_label!==false&&!edge.auto_hidden_label){const label=edge.id,width=Math.max(38,Math.min(edge.label_max_width||220,label.length*7.1+16));g.append(S('rect',{class:'edge-label',x:edge.label_x-width/2,y:edge.label_y-14,width,height:28,rx:5}));g.append(S('text',{x:edge.label_x-width/2+8,y:edge.label_y+5},label))}g.setAttribute('aria-describedby','relationTooltip');g.addEventListener('mouseenter',()=>showRelationTooltip(edge));g.addEventListener('focus',()=>showRelationTooltip(edge));const dismiss=()=>{if(selection?.type!=='relation'||selection.id!==edge.id)$('relationTooltip').hidden=true};g.addEventListener('mouseleave',dismiss);g.addEventListener('blur',dismiss);stage.append(g)});for(const [id,items] of bridges){const edge=diagram.relations.find(item=>item.id===id);for(const item of items){const dx=item.b.x-item.a.x,dy=item.b.y-item.a.y,length=Math.hypot(dx,dy),radius=Math.min(6,length*.32);if(radius<2)continue;const nx=-dy/length,ny=dx/length,from={x:item.x-dx/length*radius,y:item.y-dy/length*radius},to={x:item.x+dx/length*radius,y:item.y+dy/length*radius},control={x:item.x+nx*radius*1.8,y:item.y+ny*radius*1.8};stage.append(S('circle',{class:'bridge-mask',cx:item.x,cy:item.y,r:4.5}));stage.append(S('path',{class:'bridge',d:`M${from.x} ${from.y} Q${control.x} ${control.y} ${to.x} ${to.y}`,stroke:color(edge)}))}}
-const nodes=[...diagram.elements.filter(n=>!n.parent),...diagram.elements.filter(n=>n.parent)];nodes.forEach(node=>{const c=color(node),nested=node.kind==='item',compact=node.compact||nested,icon=icons[node.icon],g=S('g',{class:`node ${selection?.type==='element'&&selection.id===node.id?'selected':''}`,'data-type':'element','data-id':node.id,transform:`translate(${node.x} ${node.y})`,tabindex:0,role:'button','aria-label':`${node.id}: ${node.title}`,style:`--node-color:${c}`});g.append(S('rect',{class:'body',width:node.width,height:node.height,rx:nested?7:12,stroke:c}));if(nested){const baseline=node.height/2+5,start=icon?58:44;g.append(S('text',{class:'code',x:8,y:baseline},node.id));if(icon)g.append(S('path',{d:icon,transform:`translate(36 ${baseline-13}) scale(.55)`,fill:'none',stroke:c,'stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'}));g.append(S('text',{class:'title',x:start,y:baseline,'font-size':13},cut(node.title,Math.max(7,Math.floor((node.width-start-8)/7)))))}else{const start=icon&&!compact?46:12;if(icon)g.append(S('path',{d:icon,transform:'translate(13 22) scale(.7)',fill:'none',stroke:c,'stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'}));g.append(S('text',{class:'code',x:12,y:compact?16:20},node.id));g.append(S('text',{class:'title',x:start,y:compact?Math.min(node.height-9,34):48,'font-size':compact?14:17},cut(node.title,Math.max(8,Math.floor((node.width-start-12)/(compact?8:9))))));if(node.lines?.length&&!compact){const sub=node.lines[0];g.append(S('text',{class:'sub',x:12,y:Math.min(node.height-12,72)},cut(sub,Math.floor((node.width-20)/7))))}}stage.append(g)});
-$('empty').hidden=Boolean(diagram.elements.length);$('count').textContent=`${diagram.elements.length} модулей · ${diagram.relations.length} связей · v${diagram.version}`;decorateNodes(stage);drawQwen();transform();
+const nodes=[...diagram.elements.filter(n=>!n.parent),...diagram.elements.filter(n=>n.parent)];
+for(const node of nodes){
+  const g=S('g',{class:`node ${selection?.type==='element'&&selection.id===node.id?'selected':''}`,
+    'data-type':'element','data-id':node.id,transform:`translate(${node.x} ${node.y})`,
+    tabindex:0,role:'button','aria-label':`${node.id}: ${node.title}`});
+  g.append(S('rect',{class:'body',width:node.width,height:node.height,rx:node.kind==='item'?7:12,stroke:color(node)}));
+  decorateNode(g,node);
+  stage.append(g);
+}
+$('empty').hidden=Boolean(diagram.elements.length);$('count').textContent=`${diagram.elements.length} модулей · ${diagram.relations.length} связей · v${diagram.version}`;decorateConnection(stage);drawQwen();transform();refreshInspector();
 // Redraws replace SVG nodes; keep only the item that actually held keyboard focus.
 if(focusKey)[...svg.querySelectorAll('.node[data-type][data-id],.edge[data-type][data-id]')].find(item=>item.dataset.type===focusKey.type&&item.dataset.id===focusKey.id)?.focus({preventScroll:true})}
-function decorateNodes(stage){
-  const states={green:['#65d9a0','Работает'],yellow:['#e8c86c','Требуется внимание'],red:['#f07f79','Ошибка']};
-  for(const node of diagram.elements){
-    const g=[...stage.querySelectorAll('.node')].find(item=>item.dataset.id===node.id);if(!g)continue;
-    g.querySelectorAll(':scope > text,:scope > path').forEach(item=>item.remove());
+function decorateNode(g,node){
     const small=node.kind==='item'||node.height<56,codeWidth=Math.max(small?31:34,Math.min(node.width-44,node.id.length*(small?9:11.5)+16));
-    g.append(S('rect',{class:'code-badge',x:8,y:small?5:8,width:codeWidth,height:small?20:25,rx:6}));
-    g.append(S('text',{class:small?'code-small':'code-big',x:15,y:small?20:28},node.id));
+    g.append(S('rect',{class:'code-badge',x:8,y:small?node.height/2-10:8,width:codeWidth,height:small?20:25,rx:6}));
+    g.append(S('text',{class:small?'code-small':'code-big',x:15,y:small?node.height/2+5:28},node.id));
     const mode=node.indicator_mode||(node.id==='G1'?'automation':node.indicator&&node.indicator!=='off'?'manual':'none');
     const state=mode==='automation'?automationState:node.indicator_state||node.indicator||'green';
     if(mode!=='none'){
-      const [fill,label]=states[state]||states.yellow,cx=node.width-18,cy=small?16:23;
-      const lamp=S('circle',{class:'status-light',cx,cy,r:7,fill});lamp.append(S('title',{},label));g.append(lamp);
-      g.setAttribute('aria-label',`${node.id}: ${node.title}. ${label}`);
+      const lamp=S('circle',{class:'status-light','data-mode':mode,cx:node.width-18,cy:small?node.height/2:23,r:7});
+      lamp.append(S('title'));
+      g.append(lamp);
+      paintStatus(lamp,node,state);
     }
-    const titleX=small?codeWidth+16:12,titleY=small?Math.min(node.height-8,22):Math.min(node.height-12,56),titleClass=small?'title-small':'title-main';
-    g.append(S('text',{class:titleClass,x:titleX,y:titleY},cut(node.title,Math.max(5,Math.floor((node.width-titleX-(small?(mode==='none'?10:23):14))/(small?7:9))))));
+    const x=small?codeWidth+16:12;
+    const y=small?node.height/2+4:Math.min(node.height-10,50);
+    drawLabel(g,node.title,small?'title-small':'title-main',x,y,
+      node.width-x-(small&&mode!=='none'?30:9),small?13:17,small);
     if(!small&&node.icon&&icons[node.icon])g.append(S('path',{d:icons[node.icon],transform:`translate(${node.width-(mode==='none'?34:61)} 9) scale(.6)`,fill:'none',stroke:color(node),'stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'}));
-    if(!small&&node.height>=83&&node.lines?.length)g.append(S('text',{class:'sub',x:12,y:Math.min(node.height-10,78)},cut(node.lines[0],Math.floor((node.width-24)/7))));
+    if(!small&&node.height>=83&&node.lines?.length)
+      drawLabel(g,node.lines[0],'sub',12,Math.min(node.height-10,78),node.width-24,12);
     if(diagram.can_edit){
       g.append(S('rect',{class:'resize-handle','data-action':'resize',x:node.width-12,y:node.height-12,width:12,height:12,rx:3}));
       g.append(S('circle',{class:'connect-handle','data-action':'connect',cx:node.width,cy:node.height/2,r:7}));
     }
-  }
+}
+function decorateConnection(stage){
   if(diagram.can_edit&&selection?.type==='relation'){
     const g=[...stage.querySelectorAll('.edge')].find(item=>item.dataset.id===selection.id),path=g?.querySelector('path.wire');
     if(path){const p=path.getPointAtLength(path.getTotalLength());stage.append(S('circle',{class:'reconnect-handle','data-action':'reconnect','data-edge-id':selection.id,cx:p.x,cy:p.y,r:8}));}
@@ -141,7 +243,7 @@ function populateJump(){const jump=$('jump'),current=jump.value;jump.replaceChil
 function anchorFor(node,point){const candidates=[[Math.abs(point.x-node.x),'left',(point.y-node.y)/node.height],[Math.abs(point.x-node.x-node.width),'right',(point.y-node.y)/node.height],[Math.abs(point.y-node.y),'top',(point.x-node.x)/node.width],[Math.abs(point.y-node.y-node.height),'bottom',(point.x-node.x)/node.width]].sort((a,b)=>a[0]-b[0]),best=candidates[0];return{side:best[1],offset:Math.max(0,Math.min(1,best[2]))}}
 function focusItem(type,obj){const box=$('viewport').getBoundingClientRect(),panelOpen=$('panel').classList.contains('is-open'),mobile=window.matchMedia('(max-width:760px)').matches,x=type==='element'?obj.x+obj.width/2:obj.label_x,y=type==='element'?obj.y+obj.height/2:obj.label_y;scale=Math.max(scale,.8);const coveredBottom=mobile&&panelOpen?window.innerHeight*.58:box.bottom,available=Math.max(1,Math.min(box.bottom,coveredBottom)-box.top);if(mobile&&panelOpen&&type==='element')scale=Math.min(scale,Math.max(.12,(available-24)/Math.max(1,obj.height)));const halfHeight=(type==='element'?obj.height:28)*scale,centerY=Math.min(available-halfHeight/2-12,Math.max(halfHeight/2+12,available/2));offsetX=box.width/2-x*scale;offsetY=centerY-y*scale;transform()}
 function select(type,id,obj,created=false,focusEditor=true){if(!editorMaySelect(type,id,created))return false;selection={type,id};anchorTouched=false;dirty=false;editingVersion=diagram.version;draft=created?obj:null;$('reloadSchema').hidden=true;$('jump').value=created?'':`${type}:${id}`;notice('');$('editor').hidden=false;$('actions').hidden=!diagram.can_edit;$('panel').classList.add('is-open');$('panel').classList.toggle('is-readonly',!diagram.can_edit);$('nodeFields').hidden=type!=='element';$('edgeFields').hidden=type!=='relation';$('panelTitle').textContent=created?'Новый '+(type==='element'?'модуль':'маршрут'):type==='element'?'Модуль '+id:'Связь '+id;$('panelHint').textContent=diagram.can_edit?'Изменения сохраняются после нажатия «Сохранить»':'Доступен просмотр свойств';$('remove').hidden=created;
-if(type==='element'){options(E.parent,true,true);Object.entries({id:obj.id,title:obj.title||'',instruction:obj.instruction||obj.description||'',lines:(obj.lines||[]).join('\n'),description:obj.description||'',parent:obj.parent||'',icon:obj.icon||'',color:color(obj),group:obj.group||'',x:obj.x,y:obj.y,width:obj.width,height:obj.height,kind:obj.kind||'module',indicator_mode:obj.indicator_mode||(obj.id==='G1'?'automation':obj.indicator&&obj.indicator!=='off'?'manual':'none'),indicator_state:obj.indicator_state||(obj.indicator&&obj.indicator!=='off'?obj.indicator:'green')}).forEach(([key,value])=>{E[key].value=value});E.compact.checked=Boolean(obj.compact);E.id.readOnly=!created;$('instructionFile').value=''}
+if(type==='element'){options(E.parent,true,true);Object.entries({id:obj.id,title:obj.title||'',instruction:obj.instruction||'',lines:(obj.lines||[]).join('\n'),description:obj.description||'',parent:obj.parent||'',icon:obj.icon||'',color:color(obj),group:obj.group||'',x:obj.x,y:obj.y,width:obj.width,height:obj.height,kind:obj.kind||'module',indicator_mode:obj.indicator_mode||(obj.id==='G1'?'automation':obj.indicator&&obj.indicator!=='off'?'manual':'none'),indicator_state:obj.indicator_state||(obj.indicator&&obj.indicator!=='off'?obj.indicator:'green')}).forEach(([key,value])=>{E[key].value=value});E.compact.checked=Boolean(obj.compact);E.id.readOnly=!created;$('instructionFile').value=''}
 else{options(E.from);options(E.to);const source=diagram.elements.find(node=>node.id===obj.from),target=diagram.elements.find(node=>node.id===obj.to),segments=routeSegments(obj.path),start=segments[0]?.[0]||{x:source.x+source.width,y:source.y+source.height/2},end=segments.at(-1)?.[1]||{x:target.x,y:target.y+target.height/2},fromAnchor=obj.from_anchor||anchorFor(source,start),toAnchor=obj.to_anchor||anchorFor(target,end);Object.entries({edge_id:obj.id,edge_kind:obj.kind,from:obj.from,to:obj.to,direction:obj.direction||'forward',route_mode:obj.route_mode||'auto',label_mode:obj.label_mode||'auto',from_side:fromAnchor.side,from_offset:fromAnchor.offset,to_side:toAnchor.side,to_offset:toAnchor.offset,edge_color:color(obj),label:obj.label||'',protocol:obj.protocol||'',edge_description:obj.description||'',path:obj.path||'',label_x:obj.label_x,label_y:obj.label_y,label_max_width:obj.label_max_width||220}).forEach(([key,value])=>{E[key].value=value});E.show_label.checked=obj.show_label!==false;E.compact_label.checked=Boolean(obj.compact_label);E.edge_id.readOnly=!created}
 document.querySelectorAll('#editor input,#editor textarea,#editor select').forEach(field=>field.disabled=!diagram.can_edit||Boolean(field.closest('#nodeFields')?.hidden)||Boolean(field.closest('#edgeFields')?.hidden));render();if(focusEditor)document.querySelector(type==='element'?'[name="title"]':'[name="label"]')?.focus({preventScroll:true});editorDidSelect();return true}
 function close(discard=false){if(!editorMayClose(discard))return false;selection=null;draft=null;dirty=false;editingVersion=null;$('reloadSchema').hidden=true;$('jump').value='';$('editor').hidden=true;$('actions').hidden=true;$('panel').classList.remove('is-open');$('panelTitle').textContent='Свойства';$('panelHint').textContent='Выберите модуль или создайте новый';notice('');render();editorDidClose();return true}
@@ -151,12 +253,12 @@ function create(kind){if(!diagram?.can_edit)return;if(kind==='relation'){if(diag
 let parent=null;if(kind==='item'){const selectedNode=diagram.elements.find(n=>n.id===selection?.id);parent=selectedNode?.parent?diagram.elements.find(n=>n.id===selectedNode.parent):selectedNode;if(!parent)parent=diagram.elements.find(n=>!n.parent);if(!parent){notice('Сначала создайте внешний модуль.',true);return}}
 const small=kind==='item'||kind==='compact',number=diagram.elements.length,node={id:nextId('M'),title:'Новый модуль',kind:kind==='item'?'item':'module',x:parent?parent.x+Math.min(18,parent.width-24):60+(number%5)*35,y:parent?parent.y+Math.min(64,parent.height-24):60+(number%5)*35,width:parent?Math.max(75,Math.min(150,parent.width-20)):small?150:290,height:parent?Math.max(31,Math.min(46,parent.height-70)):small?60:150,parent:parent?.id||null,description:'',instruction:'',lines:[],icon:'',group:'A',color:'#79b9d9',compact:small};node.x=Math.max(0,Math.min(diagram.canvas.width-node.width,node.x));node.y=Math.max(0,Math.min(diagram.canvas.height-node.height,node.y));select('element',node.id,node,true)}
 function number(name){return Number(E[name].value)}
-function payloadForSelection(){if(selection.type==='element'){const item={id:E.id.value.trim(),kind:E.kind.value,title:E.title.value.trim(),description:E.description.value, instruction:E.instruction.value,lines:E.lines.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),parent:E.parent.value||null,icon:E.icon.value,color:E.color.value,group:E.group.value.trim(),x:number('x'),y:number('y'),width:number('width'),height:number('height'),compact:E.compact.checked,indicator_mode:E.indicator_mode.value,indicator_state:E.indicator_state.value};const prior=diagram.elements.find(node=>node.id===item.id),geometryChanged=prior&&['x','y','width','height'].some(key=>prior[key]!==item[key]);return{operation:geometryChanged?'layout_element':'upsert_element',element:item}}
+function fullEditorChange(){if(selection.type==='element'){const item={id:E.id.value.trim(),kind:E.kind.value,title:E.title.value.trim(),description:E.description.value, instruction:E.instruction.value,lines:E.lines.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean),parent:E.parent.value||null,icon:E.icon.value,color:E.color.value,group:E.group.value.trim(),x:number('x'),y:number('y'),width:number('width'),height:number('height'),compact:E.compact.checked,indicator_mode:E.indicator_mode.value,indicator_state:E.indicator_state.value};const prior=diagram.elements.find(node=>node.id===item.id),geometryChanged=prior&&['x','y','width','height'].some(key=>prior[key]!==item[key]);return{operation:geometryChanged?'layout_element':'upsert_element',element:item}}
 const routeMode=E.route_mode.value,edge={id:E.edge_id.value.trim(),kind:E.edge_kind.value,from:E.from.value,to:E.to.value,direction:E.direction.value,route_mode:routeMode,label_mode:E.label_mode.value,color:E.edge_color.value,label:E.label.value,protocol:E.protocol.value,description:E.edge_description.value,path:E.path.value,label_x:number('label_x'),label_y:number('label_y'),label_max_width:number('label_max_width'),show_label:E.show_label.checked,compact_label:E.compact_label.checked};if(routeMode==='manual'||anchorTouched){edge.from_anchor={side:E.from_side.value,offset:number('from_offset')};edge.to_anchor={side:E.to_side.value,offset:number('to_offset')}}const prior=diagram.relations.find(item=>item.id===edge.id),endpointsChanged=!prior||prior.from!==edge.from||prior.to!==edge.to,routeChanged=routeMode==='auto'&&(!prior||prior.route_mode==='manual'||anchorTouched||endpointsChanged);return{operation:routeChanged?'layout_relation':'upsert_relation',relation:edge}}
     // @include manager_structure_mutations.js
 $('editor').addEventListener('submit',event=>{event.preventDefault();mutate(payloadForSelection())});$('remove').addEventListener('click',()=>{if(!selection||!confirm('Удалить выбранный элемент?'))return;mutate({operation:selection.type==='element'?'remove_element':'remove_relation',id:selection.id})});$('cancel').addEventListener('click',()=>close(true));$('closePanel').addEventListener('click',()=>close());document.querySelectorAll('[data-create]').forEach(b=>b.addEventListener('click',()=>create(b.dataset.create)));$('fit').addEventListener('click',fit);$('expandCanvas').addEventListener('click',async()=>{if(!diagram?.can_edit)return;if(editorHasDraft()||editorMutationBusy()){notice('Сначала сохраните или отмените текущую правку.',true);return}const width=Math.min(10000,diagram.canvas.width+1000),height=Math.min(10000,diagram.canvas.height+600);if(width===diagram.canvas.width&&height===diagram.canvas.height){notice('Достигнут предел рабочего поля.');return}await mutate({operation:'set_canvas',canvas:{width,height}})});
-$('instructionFile').addEventListener('change',async event=>{const file=event.target.files?.[0],targetId=selection?.id,fileIntent=editorIntent,fileSession=sessionIdentity(),fileSequence=++editorFileSequence;if(!file||selection?.type!=='element')return;if(!/\.(txt|md)$/i.test(file.name)||file.size>120000){notice('Нужен файл .txt или .md размером до 120 КБ.',true);event.target.value='';return}try{const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());if(text.length>30000)throw new Error('Инструкция длиннее 30 000 символов.');if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession&&editorAllowed()&&!editorMutationBusy()&&selection?.type==='element'&&selection.id===targetId){E.instruction.value=text;dirty=true;syncEditorControls();notice(`Файл «${file.name}» загружен в поле. Нажмите «Сохранить», чтобы записать инструкцию.`)}}catch(error){if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession&&editorAllowed()&&!editorMutationBusy())notice(error.message||'Не удалось прочитать UTF-8 файл.',true)}if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession)event.target.value=''});
-$('routeAuto').addEventListener('click',()=>{E.route_mode.value='auto';anchorTouched=true;dirty=true;syncEditorControls();notice('CRM построит маршрут с заданными точками крепления при сохранении связи.')});
+$('instructionFile').addEventListener('change',async event=>{const file=event.target.files?.[0],targetId=selection?.id,fileIntent=editorIntent,fileSession=sessionIdentity(),fileSequence=++editorFileSequence;if(!file||selection?.type!=='element')return;if(!/\.(txt|md)$/i.test(file.name)||file.size>120000){notice('Нужен файл .txt или .md размером до 120 КБ.',true);event.target.value='';return}try{const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer());if(text.length>30000)throw new Error('Текст длиннее 30 000 символов.');if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession&&editorAllowed()&&!editorMutationBusy()&&selection?.type==='element'&&selection.id===targetId){E.instruction.value=text;dirty=true;syncEditorControls();notice(`Файл «${file.name}» загружен в поле. Нажмите «Сохранить», чтобы записать текст в CRM.`)}}catch(error){if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession&&editorAllowed()&&!editorMutationBusy())notice(error.message||'Не удалось прочитать UTF-8 файл.',true)}if(fileSequence===editorFileSequence&&editorIntent===fileIntent&&sessionIdentity()===fileSession)event.target.value=''});
+$('routeAuto').addEventListener('click',()=>{clearRoutePreview();E.route_mode.value='auto';anchorTouched=true;dirty=true;syncEditorControls();notice('CRM построит маршрут с заданными точками крепления при сохранении связи.')});
 $('reloadSchema').addEventListener('click',reloadEditorSchema);
 $('jump').addEventListener('change',event=>{const [type,id]=event.target.value.split(':'),obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(!obj){close();return}if(select(type,id,obj))focusItem(type,obj)});
 const toggle=$('modeToggle');toggle.addEventListener('click',()=>{const clean=document.body.classList.toggle('clean');toggle.textContent=clean?'Редактировать':'Чистая схема';toggle.setAttribute('aria-label',clean?'Включить редактор':'Показать чистую схему');drawQwen();requestAnimationFrame(fit)});
@@ -188,7 +290,19 @@ $('diagram').addEventListener('pointermove',event=>{
       node.width=Math.max(node.kind==='item'?75:95,Math.min(diagram.canvas.width-node.x,Math.round(initial.width+dx)));
       node.height=Math.max(node.kind==='item'?31:48,Math.min(diagram.canvas.height-node.y,Math.round(initial.height+dy)));
     }
-    render();schedulePreview();
+    // Keep the SVG and focus intact while waiting for the server route preview.
+    const group=[...$('stage').querySelectorAll('.node')].find(g=>g.dataset.id===node.id);
+    if(group){
+      group.setAttribute('transform',`translate(${node.x} ${node.y})`);
+      if(gesture.kind==='resize'){
+        const body=group.querySelector('.body');
+        body.setAttribute('width',node.width);
+        body.setAttribute('height',node.height);
+        group.replaceChildren(body);
+        decorateNode(group,node);
+      }
+    }
+    schedulePreview();
     return;
   }
   const original=gesture.original,source=gesture.kind==='connect'?original.elements.find(item=>item.id===gesture.id):original.elements.find(item=>item.id===original.relations.find(rel=>rel.id===gesture.id)?.from);
@@ -206,11 +320,94 @@ $('diagram').addEventListener('pointermove',event=>{
 });
 $('diagram').addEventListener('pointerup',async event=>{if(!gesture||gesture.pointerId!==event.pointerId)return;const active=gesture;gesture=null;clearTimeout(active.timer);previewSeq++;ignoreNextClick=true;setTimeout(()=>{ignoreNextClick=false},100);if(!active.moved){const node=diagram.elements.find(item=>item.id===active.id);if(node)select('element',node.id,node);else render();return}if(active.kind==='move'||active.kind==='resize'){const node=diagram.elements.find(item=>item.id===active.id);if(!node)return;const element={id:node.id,x:node.x,y:node.y,width:node.width,height:node.height};diagram=active.original;render();const saved=await mutate({operation:'layout_element',element});if(!saved)render();return}const target=document.elementFromPoint(event.clientX,event.clientY)?.closest('.node')?.dataset.id;diagram=active.original;render();if(!target)return;const prior=active.kind==='reconnect'?diagram.relations.find(item=>item.id===active.id):null,from=prior?.from||active.id;if(target===from)return;const relation={id:prior?.id||nextId('R'),from,to:target,kind:prior?.kind||'exchange',direction:prior?.direction||'forward',label:prior?.label||'',color:prior?.color||'#91b8ca'};const saved=await mutate({operation:'layout_relation',relation});if(!saved){const errorText=$('message').textContent;select('relation',relation.id,{...relation,path:'M0 0',label_x:0,label_y:0},!prior);notice(errorText,true)}});
 
-async function refreshAutomation(){try{const status=await api('/api/automation_center/status'),state=String(status.controller?.overall_state||status.overall_state||'unknown').toLowerCase();automationState=['error','failed','unhealthy','off'].includes(state)?'red':state==='on'?'green':'yellow';if(diagram&&!gesture)render()}catch(_error){automationState='yellow';if(diagram&&!gesture)render()}}
-async function pollDiagram(){syncEditorState();if(!diagram||gesture||requesting||document.hidden)return;try{const priorVersion=diagram.version,priorSession=diagramSession;if(!await readDiagram())return;refreshToolStatuses();if(diagram.version===priorVersion&&diagramSession===priorSession)return;populateJump();if(dirty){render();notice('Диаграмма обновлена после внешней правки. Ваш несохранённый текст оставлен в форме; перед записью перечитайте актуальные свойства.',true);$('reloadSchema').hidden=false;return}if($('toolDialog').open){render();return}const selected=selection&&(selection.type==='element'?diagram.elements:diagram.relations).find(item=>item.id===selection.id);if(selected)select(selection.type,selected.id,selected,false,false);else render();notice('Схема обновлена после внешней правки.')}catch(error){if([401,403].includes(error.status))invalidateEditorAccess();showCanvasLoadError(error);/* Keep the last readable diagram while offline. */}}
+const lampStates={
+  green:['#65d9a0','Работает'],yellow:['#e8c86c','Требуется внимание'],
+  red:['#f07f79','Ошибка'],off:['#e8c86c','Отключено'],unknown:['#a6b5be','Нет свежих данных']
+};
+let automationStamp='',automationRequest=null,diagramRequest=null;
+function paintStatus(lamp,node,state){
+  const [fill,label]=lampStates[state]||lampStates.unknown;
+  const source=lamp.dataset.mode==='automation'?'Автоматизации CRM'+automationStamp:'Ручная отметка';
+  const text=source+' · '+label;
+  lamp.setAttribute('fill',fill);
+  lamp.querySelector('title').textContent=text;
+  lamp.parentElement.setAttribute('aria-label',node.id+': '+node.title+'. '+text);
+}
+function setAutomation(state,stamp){
+  automationState=state;
+  const at=Date.parse(stamp);
+  automationStamp=state==='unknown'?'':(Number.isFinite(at)?' · обновлено ':' · получено ')+new Date(Number.isFinite(at)?at:Date.now()).toLocaleTimeString('ru-RU',{timeZone:'Asia/Krasnoyarsk'})+' Красноярск';
+  for(const lamp of document.querySelectorAll('#stage .status-light[data-mode="automation"]')){
+    const node=diagram.elements.find(item=>item.id===lamp.parentElement.dataset.id);
+    if(node)paintStatus(lamp,node,state);
+  }
+}
+async function refreshAutomation(){
+  if(document.hidden||automationRequest)return;
+  const token=sessionIdentity(),request=automationRequest=new AbortController();
+  const timer=setTimeout(()=>request.abort(),8000);
+  let state='unknown',stamp;
+  try{
+    const status=await api('/api/automation_center/status',undefined,request.signal);
+    const raw=String(status.controller?.overall_state||status.overall_state||'unknown').toLowerCase();
+    if(!request.signal.aborted&&!status.controller?.stale){
+      stamp=status.controller?.heartbeat_at||status.generated_at;
+      if(['error','failed','unhealthy'].includes(raw))state='red';
+      else if(raw==='on')state='green';
+      else if(raw==='off')state='off';
+      else if(raw==='applying')state='yellow';
+    }
+  }catch{}finally{
+    clearTimeout(timer);
+    if(automationRequest===request){
+      automationRequest=null;
+      setAutomation(token===sessionIdentity()&&!document.hidden?state:'unknown',stamp);
+    }
+  }
+}
+async function pollDiagram(){
+  if(!diagram||gesture||requesting||document.hidden||diagramRequest)return;
+  syncEditorState();
+  const request=diagramRequest=new AbortController();
+  const timer=setTimeout(()=>{
+    request.abort();
+    if(diagramRequest===request)diagramRequest=null;
+  },4500);
+  try{
+    const prior=diagram,priorSession=diagramSession;
+    if(!await readDiagram(request.signal))return;
+    refreshToolStatuses();
+    if(diagram.version===prior.version&&diagramSession===priorSession&&diagram.can_edit===prior.can_edit)return;
+    populateJump();
+    if(dirty){
+      render();
+      notice('Диаграмма обновлена после внешней правки. Ваш несохранённый текст оставлен в форме; перед записью перечитайте актуальные свойства.',true);
+      $('reloadSchema').hidden=false;
+      return;
+    }
+    if($('toolDialog').open){render();return}
+    const selected=selection&&(selection.type==='element'?diagram.elements:diagram.relations).find(item=>item.id===selection.id);
+    if(selected)select(selection.type,selected.id,selected,false,false);else render();
+    notice('Схема обновлена после внешней правки.');
+  }catch(error){
+    if([401,403].includes(error.status)){invalidateEditorAccess();clearQwen()}
+    showCanvasLoadError(error);
+  }finally{
+    clearTimeout(timer);
+    if(diagramRequest===request)diagramRequest=null;
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){
+    diagramRequest?.abort();diagramRequest=null;
+    automationRequest?.abort();automationRequest=null;
+    setAutomation('unknown');
+  }else{pollDiagram();refreshAutomation()}
+});
 setInterval(pollDiagram,5000);setInterval(refreshAutomation,15000);refreshAutomation();
-$('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClick=false;return}if(pan?.moved){pan=null;return}const target=event.target.closest('[data-id]');if(!target){close();return}const type=target.dataset.type,id=target.dataset.id,obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(obj){if(type==='element'&&document.body.classList.contains('clean'))openToolDialog(obj);else select(type,id,obj)}});$('diagram').addEventListener('keydown',event=>{if(!['Enter',' '].includes(event.key))return;const target=event.target.closest('[data-id]');if(target){event.preventDefault();target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+$('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClick=false;return}if(pan?.moved){pan=null;return}const target=event.target.closest('[data-id]');if(!target){if(document.body.classList.contains('clean'))clearInspector();else close();return}const type=target.dataset.type,id=target.dataset.id,obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(obj){if(document.body.classList.contains('clean')){inspectItem(type,id);if(type==='element')openToolDialog(obj);else $('relationTooltip').hidden=true}else select(type,id,obj)}});$('diagram').addEventListener('keydown',event=>{if(!['Enter',' '].includes(event.key))return;const target=event.target.closest('[data-id]');if(target){event.preventDefault();target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
     // @include manager_qwen.js
+    // @include manager_explorer.js
     // @include manager_canvas_navigation.js
 })();
 </script>

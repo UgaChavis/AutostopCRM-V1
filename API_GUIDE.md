@@ -140,6 +140,14 @@ full `instruction` text. Optional `indicator_mode` is `none`, `manual`, or
 (`forward`, `reverse`, `both`, or `none`), kind (`exchange` or `event`), label position and display
 options. The old read-only infrastructure route is unaffected.
 
+The browser can poll with `POST /api/manager_structure` and
+`{"known_version": 281}` using the last loaded version for the same session.
+If the saved version matches, only `unchanged: true`, `version`, `can_edit`,
+`can_edit_tool_status` and `catalog_metadata` are returned. Permissions and
+catalog metadata are reevaluated even when geometry is unchanged. Otherwise
+the response is the complete graph. GET, POST with `{}`, and MCP reads still
+return the full graph. Always use a full read for write verification.
+
 `POST /api/manager_structure/apply` requires the configured owner session. Supply
 `expected_version` from the latest read, an 8–128 character `idempotency_key`,
 and one operation: `upsert_element` with `element`, `upsert_relation` with
@@ -172,7 +180,7 @@ points adjusted when a connected module moves. See the
 [constructor contract](docs/agent/module_operations/manager_structure.md#programmatic-operations)
 for route modes, anchors and label controls.
 
-The owner browser reads `GET /api/manager_structure/qwen` every two seconds in clean view. The snapshot contains state, current run ID and seconds, GPU load and memory, daily completion and error counts, and up to 20 outcomes. Missing or stale snapshots return state `unknown`. This route is private to the owner session and outside MCP.
+The owner browser reads `GET /api/manager_structure/qwen` every two seconds in clean view. The snapshot contains state, current run ID and seconds, GPU load and memory, daily completion and error counts, and up to 20 outcomes. Fresh snapshots carry `fresh_for_ms`, the remaining validity within the ten-second window at response time. The UI deducts request time before scheduling expiry. Missing or stale snapshots return state `unknown`. This route is private to the owner session and outside MCP.
 
 The authenticated `GET|POST /api/manager_structure/tool_catalog` reads the
 self-contained `autostop.automotive-tools.bundle.v1` artifact shipped inside the

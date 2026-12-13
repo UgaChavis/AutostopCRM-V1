@@ -140,6 +140,42 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
             data={"username": username, "password": "viewer-password-001"},
         ).json()["data"]["session"]["token"]
 
+    def test_text_only_updates_and_route_preview_leave_geometry_untouched(self) -> None:
+        posts = []
+
+        def observe(route):
+            posts.append(route.request.post_data_json)
+            route.continue_()
+
+        self.page.route("**/api/manager_structure/apply", observe)
+        self.page.locator('[name="instruction"]').fill("Owner note")
+        self.page.locator("#save").click()
+        self.wait_message("Сохранено")
+        self.assertEqual(posts[0]["element"], {"id": "T1", "instruction": "Owner note"})
+        original = self.read()
+        self.page.get_by_role("button", name="Связь", exact=True).click()
+        self.page.locator('[name="label"]').fill("New route")
+        self.page.locator("#previewRoute").click()
+        self.page.locator("#routeSketch path").wait_for(state="attached")
+        preview = self.page.locator("#routeSketch path").get_attribute("d")
+        self.assertTrue(preview)
+        self.assertTrue(posts[-1]["preview"])
+        self.assertEqual(original, self.read())
+        self.page.locator('[name="protocol"]').fill("Local")
+        self.assertTrue(self.page.locator("#routeSketch").is_hidden())
+        self.page.locator("#save").click()
+        self.wait_message("Сохранено")
+        self.assertNotIn("preview", posts[-1])
+        self.assertNotEqual(posts[-2]["idempotency_key"], posts[-1]["idempotency_key"])
+        relation = self.read()["relations"][0]
+        self.assertEqual(relation["path"], preview)
+        self.page.locator('[name="protocol"]').fill("Updated")
+        self.page.locator("#save").click()
+        self.page.locator("#save:disabled").wait_for()
+        self.wait_message("Сохранено")
+        self.assertEqual(posts[-1]["relation"], {"id": relation["id"], "protocol": "Updated"})
+        self.assertEqual(self.read()["relations"][0], {**relation, "protocol": "Updated"})
+
     def test_acknowledged_write_failed_readback_only_retries_get(self) -> None:
         before = self.read()["version"]
         posts: list[dict] = []

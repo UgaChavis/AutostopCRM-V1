@@ -32,7 +32,7 @@ from minimal_kanban.services.telegram_behavior_graph import initial_graph  # noq
 
 
 def routable_synthetic_reference() -> dict:
-    """Exercise routing independently from the retained owner's conflicted layout."""
+    """Exercise routing independently from the portable reference layout."""
     elements = [
         {
             "id": ident,
@@ -114,6 +114,21 @@ class ManagerStructureTests(unittest.TestCase):
                 **body,
             }
         )
+
+    def test_poll_stamp_detects_an_external_process_write(self):
+        self.apply(0, "poll-initial", "set_canvas", canvas={"width": 4200, "height": 2400})
+        reader = ManagerStructureService(self.path)
+        old = reader.read()
+        with patch.object(reader, "_read", side_effect=AssertionError("unnecessary disk read")):
+            self.assertTrue(reader.read({"known_version": old["version"]})["unchanged"])
+        self.apply(1, "poll-changed", "set_canvas", canvas={"width": 4600, "height": 2400})
+        fresh = reader.read({"known_version": old["version"]})
+        self.assertEqual(fresh["version"], 2)
+        self.assertEqual(fresh["canvas"]["width"], 4600)
+        self.assertNotIn("receipts", fresh)
+        for invalid in (True, -1, "2"):
+            with self.assertRaises(ServiceError):
+                reader.read({"known_version": invalid})
 
     def test_nested_instructions_relations_reload_and_guards(self) -> None:
         outer = {
@@ -555,12 +570,12 @@ class ManagerStructureTests(unittest.TestCase):
         service = ManagerStructureService(self.path)
         for version, node in enumerate(nodes):
             self.apply(version, f"blocked-node-{version:03}", "upsert_element", element=node)
-        with self.assertRaisesRegex(ServiceError, "постороннюю карточку"):
+        with self.assertRaisesRegex(ServiceError, "R1 проходит через постороннюю карточку M3"):
             self.apply(3, "blocked-route-001", "upsert_relation", relation=relation)
         self.assertEqual(service.read()["version"], 3)
         self.assertEqual(service.read()["relations"], [])
 
-    def test_portable_reference_preserves_retained_geometry_and_known_conflict(self) -> None:
+    def test_portable_reference_retains_modules_without_route_conflicts(self) -> None:
         reference = json.loads(
             (
                 Path(__file__).resolve().parents[1] / "templates" / "manager_structure.json"
@@ -568,8 +583,7 @@ class ManagerStructureTests(unittest.TestCase):
         )
         self.assertEqual(len(reference["elements"]), 48)
         self.assertEqual(len(reference["relations"]), 38)
-        # The instruction refresh preserves this existing owner's layout defect.
-        self.assertEqual(route_conflicts(reference), [("L30", "L36")])
+        self.assertEqual(route_conflicts(reference), [])
         self.assertGreater(len(route_intersections(reference)), 0)
         self.assertEqual(len({tuple(r["path"].split()[:2]) for r in reference["relations"]}), 38)
         self.assertEqual(
@@ -579,6 +593,35 @@ class ManagerStructureTests(unittest.TestCase):
         self.assertNotIn("tool_statuses", reference)
         self.apply(0, "portable-retained-001", "replace", diagram=reference)
         self.assertEqual(self.service.read()["relations"], reference["relations"])
+
+    def test_small_hub_move_keeps_lanes_and_labels_on_portable_map(self):
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text("utf-8")
+        )
+        self.apply(0, "hub-move-initial", "replace", diagram=graph)
+        agent = next(n for n in graph["elements"] if n["id"] == "A2")
+        requested = {"id": "A2", "x": agent["x"] + 12}
+        with patch(
+            "minimal_kanban.services.manager_structure_routing._route_pass",
+            side_effect=AssertionError("small move should retain free lanes"),
+        ):
+            preview = self.apply(
+                1, "hub-preview", "layout_element", element=requested, preview=True
+            )
+            self.assertEqual(self.service.read()["version"], 1)
+            self.apply(1, "hub-apply", "layout_element", element=requested)
+        after = self.service.read()
+        self.assertEqual(after["relations"], preview["diagram"]["relations"])
+        self.assertEqual(route_conflicts(after), [])
+        changed = set()
+        for old, new in zip(graph["relations"], after["relations"], strict=True):
+            if old != new:
+                changed.add(old["id"])
+                self.assertEqual({**old, "path": new["path"]}, new)
+                points = _points_from_path(new["path"])
+                end = points[0 if old["from"] == "A2" else -1]
+                self.assertIn(end[0], (requested["x"], requested["x"] + agent["width"]))
+        self.assertEqual(changed, {"L1", "L2", "L12", "R2"})
 
     def test_reroute_preview_exact_geometry_and_semantic_preservation(self) -> None:
         reference = routable_synthetic_reference()

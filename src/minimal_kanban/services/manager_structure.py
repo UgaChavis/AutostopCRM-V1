@@ -21,11 +21,11 @@ from .manager_structure_routing import (
     RoutingTimeout,
     _anchor_from_point,
     _anchor_point,
-    _manual_routes_clear,
     _parse_svg_path,
     _points_from_path,
     _reanchor_path,
     _route_endpoints,
+    manual_route_obstruction,
     route_conflicts,
     route_diagram,
 )
@@ -321,6 +321,7 @@ class ManagerStructureService:
         self._lock = ProcessFileLock(state_file.with_suffix(".lock"))
         self._legacy_settings_loader = legacy_settings_loader
         self._tool_catalog_loader = tool_catalog_loader
+        self._poll_stamp: tuple[int, ...] | None = None
 
     @staticmethod
     def _owner_login() -> str:
@@ -396,12 +397,23 @@ class ManagerStructureService:
     def _verify_manual_routes(diagram: dict[str, Any]) -> None:
         if not any(edge.get("route_mode") == "manual" for edge in diagram["relations"]):
             return
-        if not _manual_routes_clear(diagram):
-            _bad("Ручной маршрут проходит через постороннюю карточку.")
-        if not all(
-            _points_from_path(edge["path"]) is not None for edge in diagram["relations"]
-        ) or route_conflicts(diagram, parallel_gap=10):
-            _bad("Ручной маршрут пересекает или перекрывает существующую связь.")
+        obstruction = manual_route_obstruction(diagram)
+        if obstruction:
+            edge_id, node_id = obstruction
+            if node_id:
+                _bad(
+                    f"Ручной маршрут {edge_id} проходит через постороннюю карточку {node_id}. Измените изгиб линии."
+                )
+            _bad(f"Проверьте путь SVG ручного маршрута {edge_id}.")
+        for edge in diagram["relations"]:
+            if _points_from_path(edge["path"]) is None:
+                _bad(f"Проверьте путь SVG связи {edge['id']}.")
+        conflicts = route_conflicts(diagram, parallel_gap=10)
+        if conflicts:
+            first, second = conflicts[0]
+            _bad(
+                f"Связи {first} и {second} пересекаются без зазора. Разнесите линии или точки крепления."
+            )
 
     def _read(self) -> dict[str, Any]:
         if not self._file.exists():
@@ -490,8 +502,27 @@ class ManagerStructureService:
         return {key: copy.deepcopy(value) for key, value in data.items() if key != "receipts"}
 
     def read(self, payload: dict | None = None) -> dict[str, Any]:
+        version = (payload or {}).get("known_version")
+        if version is not None and (type(version) is not int or version < 0):
+            _bad("Некорректная версия схемы.")
         with self._lock.acquire():
-            data = self._public(self._read())
+            # Only cache the version of a validated file. Legacy settings and
+            # missing files have no reliable stamp and always go through _read.
+            try:
+                stat = self._file.stat()
+                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            except OSError:
+                stamp = None
+            if stamp is not None and version is not None and self._poll_stamp == (*stamp, version):
+                data = {"version": version, "unchanged": True}
+            else:
+                graph = self._read()
+                self._poll_stamp = (*stamp, graph["version"]) if stamp else None
+                data = (
+                    {"version": version, "unchanged": True}
+                    if version == graph["version"]
+                    else self._public(graph)
+                )
         data["can_edit"] = self._can_edit(payload)
         try:
             data["catalog_metadata"] = (

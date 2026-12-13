@@ -765,13 +765,14 @@ def _side_options(edge: dict, endpoint: str, preferred: str) -> list[str]:
     ]
 
 
-def _manual_routes_clear(diagram: dict) -> bool:
+def manual_route_obstruction(diagram: dict) -> tuple[str, str | None] | None:
+    """Identify the first invalid route or card blocking a hand-drawn route."""
     for edge in diagram["relations"]:
         if edge.get("route_mode", "auto") != "manual":
             continue
         points = _points_from_path(edge["path"])
         if points is None:
-            return False
+            return edge["id"], None
         for node in diagram["elements"]:
             if node["id"] in {edge["from"], edge["to"]}:
                 continue
@@ -782,8 +783,8 @@ def _manual_routes_clear(diagram: dict) -> bool:
                 node["y"] + node["height"] + 2,
             )
             if any(_segment_through_box(segment, box) for segment in _segments(points)):
-                return False
-    return True
+                return edge["id"], node["id"]
+    return None
 
 
 def _label_box(edge):
@@ -996,6 +997,82 @@ def _route_pass(diagram, order, assigned, preferred, deadline, retained=None):
         occupied.extend(_segments(accepted))
 
 
+def _slide_terminals(diagram, previous, moved, deadline):
+    """Preserve the existing lanes on small moves when all terminals still fit."""
+    original = next((n for n in previous["elements"] if n["id"] == moved["id"]), None)
+    if not original or any(original[k] != moved[k] for k in ("width", "height")):
+        return False
+    if not 0 < max(abs(moved[k] - original[k]) for k in ("x", "y")) <= CLEARANCE:
+        return False
+    end_gap = TERMINAL_LENGTH / 2
+    x, y = moved["x"], moved["y"]
+    right, bottom = x + moved["width"], y + moved["height"]
+    labels = {
+        e["id"]: _label_box(e)
+        for e in diagram["relations"]
+        if e.get("show_label", True) and not e.get("auto_hidden_label")
+    }
+    if any(
+        a < right + 4 and b < bottom + 4 and c > x - 4 and d > y - 4
+        for a, b, c, d in labels.values()
+    ):
+        return False
+    updated = []
+    for edge in diagram["relations"]:
+        if monotonic() > deadline:
+            raise RoutingTimeout(edge["id"])
+        points = _points_from_path(edge["path"])
+        if not points or len(points) < 2:
+            return False
+        if moved["id"] not in (edge["from"], edge["to"]):
+            if any(_blocked_by_node(a, b, moved) for a, b in _segments(points)):
+                return False
+            updated.append(edge)
+            continue
+        source = edge["from"] == moved["id"]
+        anchor = "from_anchor" if source else "to_anchor"
+        if (
+            edge.get("route_mode") == "manual"
+            or edge.get(anchor)
+            or re.search("[CQL]", edge["path"])
+        ):
+            return False
+        if not source:
+            points.reverse()
+        (px, py), (ax, ay) = points[:2]
+        if py == ay and y + end_gap <= py <= bottom - end_gap:
+            points[0] = (x if ax < px else right, py)
+        elif px == ax and x + end_gap <= px <= right - end_gap:
+            points[0] = (px, y if ay < py else bottom)
+        else:
+            return False
+        terminal = (points[0], points[1])
+        if math.dist(*terminal) < end_gap or _segment_through_box(terminal, (x, y, right, bottom)):
+            return False
+        if any(_segment_through_box(s, (x, y, right, bottom)) for s in _segments(points[1:])):
+            return False
+        if any(
+            _segment_through_box(terminal, box) for key, box in labels.items() if key != edge["id"]
+        ):
+            return False
+        if any(
+            _segment_through_box(
+                terminal, (n["x"], n["y"], n["x"] + n["width"], n["y"] + n["height"])
+            )
+            for n in diagram["elements"]
+            if n["id"] != moved["id"]
+        ):
+            return False
+        if not source:
+            points.reverse()
+        updated.append({**edge, "path": _path(points)})
+    candidate = {**diagram, "relations": updated}
+    if route_conflicts(candidate, deadline=deadline) or manual_route_obstruction(candidate):
+        return False
+    diagram["relations"] = updated
+    return True
+
+
 def route_diagram(
     diagram: dict,
     *,
@@ -1009,6 +1086,13 @@ def route_diagram(
         deadline if deadline is not None else monotonic() + (2 if previous is not None else 15)
     )
     nodes = {node["id"]: node for node in diagram["elements"]}
+    if (
+        previous
+        and changed_node
+        and not changed_relation
+        and _slide_terminals(diagram, previous, nodes[changed_node], deadline)
+    ):
+        return diagram
     relations = sorted(diagram["relations"], key=lambda edge: edge["id"])
     assigned, preferred = _ports_for(nodes, relations)
     for edge in relations:
@@ -1056,7 +1140,7 @@ def route_diagram(
                     deadline,
                     retained,
                 )
-                if not route_conflicts(diagram, deadline=deadline) and _manual_routes_clear(
+                if not route_conflicts(diagram, deadline=deadline) and not manual_route_obstruction(
                     diagram
                 ):
                     return diagram
@@ -1068,10 +1152,8 @@ def route_diagram(
             conflicts = route_conflicts(diagram, deadline=deadline)
             if conflicts:
                 raise RouteUnavailable(conflicts[0][1])
-            if not _manual_routes_clear(diagram):
-                raise RouteUnavailable(
-                    next(edge["id"] for edge in relations if edge.get("route_mode") == "manual")
-                )
+            if obstruction := manual_route_obstruction(diagram):
+                raise RouteUnavailable(obstruction[0])
             return diagram
         except RouteUnavailable as error:
             if attempt == 2:

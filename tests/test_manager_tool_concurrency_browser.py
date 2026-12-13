@@ -25,6 +25,63 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
                 .observe(document.getElementById('diagram'), {childList: true});
         }""")
 
+    def test_status_age_hidden_tab_and_compact_refresh_without_svg_replacement(self):
+        self.page.clock.install()
+        full = self.read()
+        full["elements"] = [
+            dict(id=key, title=key, kind="module", x=40 + index * 220, y=90, width=200, height=100)
+            for index, key in enumerate(("A2", "G1"))
+        ]
+        full["relations"] = []
+        counts = {"graph": 0, "automation": 0, "qwen": 0}
+
+        def graph(route):
+            counts["graph"] += 1
+            if route.request.method == "GET":
+                route.fulfill(json={"ok": True, "data": full})
+            else:
+                self.assertEqual(route.request.post_data_json, {"known_version": full["version"]})
+                route.continue_()
+
+        def automation(route):
+            counts["automation"] += 1
+            state = "on" if counts["automation"] == 1 else "stale"
+            route.fulfill(json={"ok": True, "data": {"controller": {"overall_state": state}}})
+
+        def qwen(route):
+            counts["qwen"] += 1
+            route.fulfill(json={"ok": True, "data": {"state": "ready", "fresh_for_ms": 900}})
+
+        self.page.route("**/api/manager_structure", graph)
+        self.page.route("**/api/automation_center/status", automation)
+        self.page.route("**/api/manager_structure/qwen", qwen)
+        self.page.reload()
+        self.page.locator("#Q2Info").filter(has_text="Свободна").wait_for(timeout=3000)
+        self.page.locator('.status-light[fill="#65d9a0"]').wait_for()
+        self.observe_redraws()
+        self.page.clock.fast_forward(1000)
+        self.assertIn("Нет свежих", self.page.locator("#Q2Info").text_content())
+
+        def hidden(value):
+            self.page.evaluate(
+                """value => {
+                    Object.defineProperty(document,'hidden',{value,configurable:true});
+                    document.dispatchEvent(new Event('visibilitychange'));
+                }""",
+                value,
+            )
+
+        hidden(True)
+        previous = counts.copy()
+        self.page.clock.fast_forward(30000)
+        self.assertEqual(counts, previous)
+        hidden(False)
+        self.page.wait_for_load_state("networkidle")
+        self.assertEqual(counts, {key: n + 1 for key, n in previous.items()})
+        self.assertEqual(self.page.locator(".status-light").get_attribute("fill"), "#a6b5be")
+        self.assertEqual(self.page.evaluate("window.diagramRedraws"), 0)
+        self.assertEqual(self.errors, [])
+
     def test_initial_automation_reply_preserves_focused_module_and_enter(self):
         bundle = self.automotive_fixture()
         self.page.clock.install()
@@ -52,7 +109,8 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
             const held = window.heldAutomationReplies.shift();
             held.resolve(held.response);
         }""")
-        self.page.wait_for_function("window.diagramRedraws > 0")
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.evaluate("window.diagramRedraws"), 0)
         self.assertTrue(module.evaluate("el => el === document.activeElement"))
         self.page.keyboard.press("Enter")
         self.page.locator(".tool-card").first.wait_for()
@@ -65,7 +123,7 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
             ),
             expected,
         )
-        # An automation redraw must also leave an already open dialog's focus alone.
+        # An automation reply must also leave an already open dialog's focus alone.
         self.page.locator("#closeToolDialog").focus()
         self.observe_redraws()
         self.page.clock.fast_forward(15000)
@@ -74,7 +132,8 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
             const held = window.heldAutomationReplies.shift();
             held.resolve(held.response);
         }""")
-        self.page.wait_for_function("window.diagramRedraws > 0")
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.evaluate("window.diagramRedraws"), 0)
         self.assertEqual(self.page.evaluate("document.activeElement.id"), "closeToolDialog")
         self.assertEqual(self.errors, [])
 
@@ -128,7 +187,8 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
         revisions = []
 
         def graph(route):
-            response = route.fetch()
+            # Simulate an external revision by fetching a complete snapshot.
+            response = route.fetch(post_data={})
             payload = response.json()
             payload["data"]["version"] += len(revisions) + 1
             if len(revisions) == 3:

@@ -16,11 +16,14 @@ def qwen_status(payload: dict) -> dict:
     ManagerStructureService._require_editor({**payload, "source": "browser"})
     try:
         data = json.loads(QWEN_FILE.read_text(encoding="utf-8"))
-        if 0 <= time.time() - data["at"] < 10:
-            return {
+        age = time.time() - data["at"]
+        if 0 <= age < 10:
+            snapshot = {
                 key: data[key]
                 for key in ("at", "state", "current", "gpu", "history", "completed", "errors")
             }
+            snapshot["fresh_for_ms"] = int((10 - age) * 1000)
+            return snapshot
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return {"state": "unknown"}

@@ -19,6 +19,7 @@ function editorRestore(snapshot){
   if(prior.type==='relation'&&!diagram.elements.some(item=>item.id===object.from)||prior.type==='relation'&&!diagram.elements.some(item=>item.id===object.to))return false;
   editorInternal(()=>select(prior.type,prior.id,object,Boolean(snapshot.draft),false));
   for(const field of E){if(!Object.hasOwn(snapshot.values,field.name)||field.type==='file')continue;if(field.type==='checkbox')field.checked=snapshot.values[field.name];else field.value=snapshot.values[field.name]}
+  describeInstructionSource();
   dirty=snapshot.dirty;editingVersion=snapshot.editingVersion;anchorTouched=snapshot.anchorTouched;const attempt=editorAttempt();if(attempt)attempt.intent=editorIntent;return true;
 }
 function editorDiscardAllowed(discard=false){
@@ -32,13 +33,20 @@ function editorMaySelect(type,id,created=false){
   const allowed=editorDiscardAllowed();if(!allowed)$('jump').value=draft?'':selection?`${selection.type}:${selection.id}`:'';return allowed;
 }
 function editorMayClose(discard=false){const allowed=editorDiscardAllowed(discard);if(!allowed)$('jump').value=draft?'':selection?`${selection.type}:${selection.id}`:'';return allowed}
-function editorDidSelect(){dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
-function editorDidClose(){dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
+function editorDidSelect(){
+  clearRoutePreview();
+  editorBaseline=fullEditorChange();
+  describeInstructionSource();
+  $('panel').querySelector('.panel-scroll').scrollTop=0;
+  dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
+function editorDidClose(){clearRoutePreview();editorBaseline=null;dirty=false;editorIntent++;editorSession=sessionIdentity();syncEditorControls()}
 function syncEditorControls(){
   const allowed=editorAllowed(),attempt=editorAttempt(),busy=Boolean(requesting||attempt),pending=Boolean(attempt&&!attempt.running);
   document.querySelectorAll('[data-create]').forEach(button=>button.disabled=!allowed||busy);
   for(const id of ['expandCanvas','remove','cancel','closePanel','jump','modeToggle'])$(id).disabled=(id==='expandCanvas'||id==='remove'? !allowed:false)||busy;
   $('routeAuto').disabled=!allowed||busy||selection?.type!=='relation';
+  if((!allowed||busy||editingVersion!==diagram?.version)&&!$('previewStatus').hidden)clearRoutePreview();
+  $('previewRoute').disabled=$('routeAuto').disabled||routePreviewPending;
   $('save').disabled=!allowed||!selection||requesting||Boolean(attempt?.running)||(!pending&&!editorHasDraft());$('save').textContent=pending?'Проверить запись':'Сохранить';
   $('reloadSchema').disabled=!allowed||requesting||Boolean(attempt?.running);$('reloadSchema').textContent=attempt?'Проверить запись':'Перечитать актуальную схему';
   if(pending){$('reloadSchema').hidden=false;$('panel').classList.add('is-open')}
@@ -145,3 +153,80 @@ async function reloadEditorSchema(){
 window.addEventListener('storage',event=>{if(event.key===null||event.key==='kanban-operator-session')syncEditorState()});
 window.addEventListener('focus',syncEditorState);
 window.addEventListener('beforeunload',event=>{if(editorHasDraft()||editorAttempts.size){event.preventDefault();event.returnValue=''}});
+
+// Compare normalized form values, so form defaults never leak into a text-only edit.
+let editorBaseline=null;
+function payloadForSelection(){
+  const change=fullEditorChange();
+  if(draft||!editorBaseline||anchorTouched)return change;
+  const node=Boolean(change.element),field=node?'element':'relation';
+  const item=change[field],original=editorBaseline[field];
+  const textFields=node?['title','lines','description','instruction']:['description','protocol'];
+  const keys=Object.keys(item).filter(key=>!editorEqual(item[key],original[key]));
+  if(!keys.length||!keys.every(key=>textFields.includes(key)))return change;
+  return {operation:'upsert_'+field,[field]:{id:item.id,...Object.fromEntries(keys.map(key=>[key,item[key]]))}};
+}
+
+function describeInstructionSource(){
+  if(selection?.type!=='element')return;
+  const id=E.id.value.trim(),metadata=diagram.catalog_metadata;
+  const pinned=metadata?.project_modules?.includes(id)||isAutomotiveModule(id);
+  $('instructionLabel').textContent=pinned?'Заметка карты':'Текст карточки';
+  $('instructionSource').textContent=!metadata?.available
+    ?'Каталог недоступен. Правка сохранится только в CRM.'
+    :pinned?`Инструкция Manager · ${metadata.source_revision.slice(0,12)} открывается в режиме просмотра. Правка изменит только заметку в CRM.`
+    :'Текст этой карточки хранится в CRM. Он не меняет инструкции Manager.';
+}
+
+let routePreviewSequence=0,routePreviewPending=false;
+function clearRoutePreview(){
+  routePreviewSequence++;
+  routePreviewPending=false;
+  $('previewStatus').hidden=true;
+  $('routeSketch').replaceChildren();
+  $('routeSketch').setAttribute('hidden','');
+}
+function sketchRoute(graph,edge){
+  const svg=$('routeSketch');
+  svg.removeAttribute('hidden');
+  for(const node of graph.elements.filter(node=>node.id===edge.from||node.id===edge.to)){
+    const {x,y,width,height}=node;
+    svg.append(S('rect',{x,y,width,height,rx:5,stroke:color(node),fill:'#213746'}));
+    svg.append(S('text',{x:x+width/2,y:y+height/2,'text-anchor':'middle','dominant-baseline':'central',
+      'font-size':Math.min(height*.5,width/(node.id.length+1),30),fill:'#fff'},node.id));
+  }
+  svg.append(S('path',{d:edge.path,stroke:color(edge),'stroke-width':2,'vector-effect':'non-scaling-stroke',fill:'none'}));
+  const {x,y,width,height}=svg.getBBox();
+  svg.setAttribute('viewBox',`${x-15} ${y-15} ${width+30} ${height+30}`);
+}
+async function previewRoute(){
+  if(!editorAllowed()||editorMutationBusy()||routePreviewPending||selection?.type!=='relation'||!$('editor').reportValidity())return;
+  clearRoutePreview();
+  const change=payloadForSelection(),id=change.relation.id,sequence=routePreviewSequence;
+  const token=sessionIdentity(),version=editingVersion,status=$('previewStatus');
+  const current=()=>sequence===routePreviewSequence&&token===sessionIdentity()&&editorAllowed();
+  status.hidden=false;status.classList.remove('error');status.textContent='Проверяем маршрут…';
+  routePreviewPending=true;syncEditorControls();
+  try{
+    if(draft&&diagram.elements.concat(diagram.relations).some(item=>item.id===id))throw new Error('Такой ID уже существует.');
+    const result=await api('/api/manager_structure/apply',{...change,preview:true,expected_version:version,idempotency_key:crypto.randomUUID()});
+    if(!current())return;
+    const edge=result.diagram?.relations?.find(item=>item.id===id);
+    if(!result.preview||result.version!==version||diagram.version!==version||!edge)throw new Error('Обновите схему и повторите проверку.');
+    sketchRoute(result.diagram,edge);
+    status.textContent=`${id} · ${edge.from} / ${edge.to} · Предпросмотр без записи`;
+  }catch(error){
+    if(!current())return;
+    if(error.status===401||error.status===403)invalidateEditorAccess();
+    if(error.code==='manager_structure_version_conflict')$('reloadSchema').hidden=false;
+    status.classList.add('error');
+    status.textContent=`${id} · ${E.from.value} / ${E.to.value} · ${error.message}`;
+  }finally{
+    if(sequence===routePreviewSequence){routePreviewPending=false;syncEditorControls()}
+  }
+}
+$('previewRoute').addEventListener('click',previewRoute);
+for(const type of ['input','change'])$('editor').addEventListener(type,event=>{
+  if(selection?.type==='relation'){clearRoutePreview();syncEditorControls()}
+  if(event.target===E.id)describeInstructionSource();
+});

@@ -6,9 +6,15 @@ Open `/manager-structure` from the board button **Конструктор стр�
 менеджера**. Any operator with a session can open a module and read its
 instruction. Only the configured owner can save, create or remove modules and
 relations. In clean view, clicking a module (or pressing Enter/Space) opens its
-instruction. E1–E14 and J1 also show their central automotive instruction and operation
-cards from the pinned catalog; other modules show the instruction saved in CRM.
-Escape closes
+instruction. All 48 standard modules read their instructions from the pinned catalog.
+E1–E14 and J1 also show operation cards. A differing CRM text is expandable
+separately. Custom modules without a catalog entry use their saved CRM text.
+
+Search by ID, title, description or protocol. Press Enter to center the first
+match. Select a link to inspect its direction and protocol, or jump from
+a module to its immediate links. Escape clears the inspection. The question
+mark opens the legend. These actions cannot save editor drafts.
+With the reading dialog open, Escape closes
 the dialog and returns focus to the original module without moving the viewport.
 The corner button switches to the editor; there the same click selects properties
 and keeps drag, resize and connection editing. In clean view, the bottom corner
@@ -71,8 +77,17 @@ Set `AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN` to the owner CRM login. During
 transition, the older `AUTOSTOP_TELEGRAM_BEHAVIOR_OWNER_LOGIN` setting is a
 fallback. In the disposable local demonstration, the owner is `admin`.
 
-The indicator is an editable display state: off, green, yellow or red. It does
-not query an integration. Codex reads module instructions as working context
+The manual indicator is an editable display state (off, green, yellow or red).
+Automation indicators, including G1 by default, show the last controller
+response with the check time in Krasnoyarsk. Unknown data appears gray.
+The browser checks the graph every five seconds using `known_version`,
+automation every 15 seconds and the owner Qwen panel every two seconds.
+Hidden tabs pause all three polls. Status updates keep the SVG intact.
+
+Use **Проверить и показать маршрут** in the link editor to request a server
+preview before saving. This does not advance the version or issue a receipt.
+Editing the form invalidates the preview. Text-only changes send changed fields
+and the ID without geometry. Codex reads module instructions as working context
 through the Gateway; the diagram does not execute instructions automatically.
 
 Automotive operation cards use a separate manual commissioning mark: red
@@ -169,7 +184,10 @@ direction. The write readback compares the saved values. `set_canvas` can grow
 the workspace without moving existing cards; pan, zoom and **Вместить** navigate
 the canvas and fit the populated schema. Automatic routes avoid cards and
 parallel overlaps, account for curved paths and crossing costs, and reject
-blocked manual routes.
+blocked manual routes. On small position changes (up to 12 diagram units
+per axis), the router first tries to slide unpinned orthogonal terminals on
+the moved card. It keeps lanes and labels when clear. Resizes, affected
+manual routes, pinned ports and blocked paths use the usual solver.
 
 The screen and API read the same saved `manager_structure.json`. A compact MCP
 summary may shorten large arrays; pass `allow_large_output: true` when the full
@@ -230,8 +248,9 @@ instruction drift and returns changed IDs with a nonzero exit status.
 only the selected repository template and blueprint. `--patch-output` prepares
 private preview/write bodies outside the repository and never invokes an API.
 Before a later authorized application, read the complete live graph again and
-regenerate the patch against its current version. The existing L30/L36 conflict
-is retained; instruction refresh is not a layout repair.
+regenerate the patch against its current version. Text-only refresh leaves any old L30/L36
+conflict untouched. The updated template resolves it. See the separate
+[offline upgrade and recovery](../../MANAGER_MAP_UPGRADE.md).
 
 ### Coordinated documentation publication
 

@@ -250,6 +250,32 @@ class ManagerToolCatalogWireTests(unittest.TestCase):
             self.assertTrue(replay["data"]["deduplicated"])
             self.assertEqual(replay["data"]["version"], accepted["data"]["version"])
 
+    def test_conditional_graph_snapshot_keeps_auth_and_catalog_fresh(self):
+        route = "/api/manager_structure"
+        with patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "ADMIN"}):
+            full = self.request(route, headers=self.admin)[1]["data"]
+            poll = {"known_version": full["version"]}
+            self.assertEqual(self.request(route, "POST", poll)[0], 401)
+            status, result = self.request(route, "POST", poll, self.admin)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(
+                result["data"],
+                {
+                    "unchanged": True,
+                    "version": full["version"],
+                    "can_edit": True,
+                    "can_edit_tool_status": True,
+                    "catalog_metadata": full["catalog_metadata"],
+                },
+            )
+            self.assertEqual(self.request(route, "POST", {}, self.admin)[1]["data"], full)
+            stale = {"known_version": full["version"] + 1}
+            self.assertEqual(self.request(route, "POST", stale, self.admin)[1]["data"], full)
+            with patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "OTHER"}):
+                fresh = self.request(route, "POST", poll, self.admin)[1]["data"]
+                self.assertFalse(fresh["can_edit"])
+                self.assertFalse(fresh["can_edit_tool_status"])
+
     def test_private_monitor_age_and_access(self):
         import time
 
