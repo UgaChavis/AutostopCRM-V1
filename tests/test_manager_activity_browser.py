@@ -107,8 +107,35 @@ class ManagerActivityTests(unittest.TestCase):
 
         qwen.update(state="running", current={"id": "cd12345678", "seconds": 2})
         page.evaluate("polls.refreshQwen()")
+        # Polling one job only touches live readings, never the diagram, its
+        # camera, or a bitmap snapshot of the whole SVG.
+        page.evaluate("""() => {
+          window.stageBefore=document.querySelector('#stage');
+          window.poseBefore=stageBefore.getAttribute('transform');
+          window.copies=0;
+          const serialize=XMLSerializer.prototype.serializeToString;
+          XMLSerializer.prototype.serializeToString=function(root){
+            if(root.querySelector?.('#stage'))copies++;
+            return serialize.call(this,root);
+          };
+        }""")
         qwen["current"]["seconds"] = 3
+        qwen["gpu"] = {"util_pct": 88, "used_mib": 32000, "total_mib": 36864}
         page.evaluate("polls.refreshQwen()")
+        self.assertEqual(page.locator("#qBranch .util").text_content(), "88%")
+        self.assertIn("0:03", page.locator("#Q1Info").text_content())
+        self.assertTrue(
+            page.evaluate("""async () => {
+              const observer=new MutationObserver(() => { changed=true });
+              let changed=false;
+              observer.observe(stageBefore,{subtree:true,attributes:true,childList:true});
+              await polls.refreshQwen();
+              await new Promise(resolve=>setTimeout(resolve,200));
+              observer.disconnect();
+              return !changed&&!copies&&stageBefore===document.querySelector('#stage')
+                &&stageBefore.getAttribute('transform')===poseBefore;
+            }""")
+        )
         self.assertEqual(drawer.locator("button[data-source=Q1][data-kind=start]").count(), 1)
         history.insert(0, {"id": "cd12345678", "time": now - 3, "seconds": 3, "status": "failed"})
         qwen.update(state="ready", current=None, errors=1)

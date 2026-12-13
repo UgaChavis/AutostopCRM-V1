@@ -100,8 +100,7 @@ function rebuildView(){
       foldControl(g,n,families.get(id));
       g.querySelector('.node-icon')?.remove();
     }
-    const title=S('title',{},id+' · '+n.title);
-    g.prepend(title);
+    if(!desktopMedia.matches||!cleanView())g.prepend(S('title',{},id+' · '+n.title));
     if(!n.parent||n.kind!=='item'){
       const label=S('text',{class:'mini-title',x:n.width/2,y:Math.min(65,n.height*.65),'text-anchor':'middle'});
       g.append(label);
@@ -117,11 +116,16 @@ function rebuildView(){
   for(const edge of displayGraph().relations){
     const g=viewEdges.get(edge.id);
     const wire=g.querySelector('.wire');
-    wire.setAttribute('d',smoothWire(edge));
+    const route=smoothWire(edge);
+    wire.setAttribute('d',route);
     if(wideGraph&&!(edge.from.startsWith('E')&&edge.to.startsWith('E'))&&!g.querySelector('.link-port')){
       const segments=routeSegments(edge.path);
-      for(const point of [segments[0][0],segments.at(-1)[1]]){
-        g.append(S('circle',{class:'link-port',cx:point.x,cy:point.y,r:3.5,fill:color(edge)}));
+      wire.before(S('path',{class:'conduit',d:route}));
+      // Put the sockets just outside card faces, clear of the arrowheads.
+      for(const [point,other] of [segments[0],[...segments.at(-1)].reverse()]){
+        const gap=4/Math.max(1,Math.hypot(other.x-point.x,other.y-point.y));
+        g.append(S('circle',{class:'link-port',cx:point.x+(other.x-point.x)*gap,
+          cy:point.y+(other.y-point.y)*gap,r:3.5,stroke:color(edge)}));
       }
     }
     g.classList.add(({reverse:'reverse',both:'bidirectional',none:'no-arrow'})[edge.direction]||'forward');
@@ -162,7 +166,7 @@ function smoothWire(edge){
   for(let i=1;i<lines.length;i++){
     const [a,b]=lines[i-1],c=lines[i][1];
     const len=(p)=>Math.hypot(p.x-b.x,p.y-b.y);
-    const radius=Math.min(14,len(a)/3,len(c)/3);
+    const radius=Math.min(wideGraph?18:14,len(a)/3,len(c)/3);
     if(!radius)continue;
     const trim=p=>(b.x+(p.x-b.x)*radius/len(p))+' '+(b.y+(p.y-b.y)*radius/len(p));
     d+=' L'+trim(a)+' Q'+b.x+' '+b.y+' '+trim(c);
@@ -217,13 +221,13 @@ function labelWidth(value,size,weight=650){
 let detailTimer,lastViewScale;
 function syncView(force=false){
   if(!diagram||!$('stage'))return;
-  positionMiniMap();
   updateMotionLabel();
   const detail=level(),editing=detail==='edit';
   // Pan and continuous zoom should not rebuild bundles or remeasure SVG text.
   const compact=cleanView()&&scale<.35;
   $('diagram').classList.toggle('compact-overview',compact);
   if(!force&&viewStamp===detail){
+    positionMiniMap();
     if(lastViewScale!==scale){
       lastViewScale=scale;
       clearTimeout(detailTimer);
@@ -246,7 +250,7 @@ function syncView(force=false){
   const matchesNode=n=>(!category||familyKey(n)===category)&&(!status||stateFor(n)===status);
   board.classList.toggle('terse',detail==='overview'||detail==='structure');
   board.dataset.detail=detail;
-  $('viewport').style.setProperty('--grid',Math.max(15,Math.min(38,25*Math.sqrt(scale)))+'px');
+  if(!wideGraph)$('viewport').style.setProperty('--grid',Math.max(15,Math.min(38,25*Math.sqrt(scale)))+'px');
   for(const [id,g] of viewNodes){
     const n=byId.get(id),children=families.get(id)||[];
     const fold=folded(id);
@@ -292,9 +296,9 @@ function syncView(force=false){
   }
   drawBundles(bundles);
   syncMiniVisibility();
+  positionMiniMap();
   updateFlow();
   if(monitorGroup)monitorHighlight();
-  cameraPreview.schedule();
   if(!editing)rememberView();
 }
 function drawBundles(bundles){
@@ -387,29 +391,29 @@ function buildMiniMap(){
   mini.append(S('rect',{id:'miniWindow',fill:'#58f3c423',stroke:'#9affde','stroke-width':1.5,'vector-effect':'non-scaling-stroke'}));
 }
 function syncMiniVisibility(){
-  const vp=$('viewport');
-  const fits=desktopMedia.matches&&viewBounds&&
+  const fits=desktopMedia.matches&&viewBounds&&cleanView()&&
     offsetX+(viewBounds.x+55)*scale>=0&&offsetY+(viewBounds.y+55)*scale>=0&&
-    offsetX+(viewBounds.x+viewBounds.width-55)*scale<=vp.clientWidth-(wideGraph?desktopInset():0)&&
-    offsetY+(viewBounds.y+viewBounds.height-55)*scale<=vp.clientHeight;
+    offsetX+(viewBounds.x+viewBounds.width-55)*scale<=innerWidth&&
+    offsetY+(viewBounds.y+viewBounds.height-55)*scale<=innerHeight;
   $('miniMap').toggleAttribute('hidden',!$('viewMini').checked||!viewBounds||Boolean(fits&&!manualMini));
 }
 function positionMiniMap(){
   const rect=$('miniWindow');
-  if(!rect||!cleanView())return;
+  if(!rect||!cleanView()||$('miniMap').hasAttribute('hidden'))return;
   const {x,y,width,height}=viewBounds;
   const left=Math.max(x,-offsetX/scale),top=Math.max(y,-offsetY/scale);
-  const right=Math.min(x+width,($('viewport').clientWidth-offsetX)/scale);
-  const bottom=Math.min(y+height,($('viewport').clientHeight-offsetY)/scale);
+  const right=Math.min(x+width,(innerWidth-offsetX)/scale);
+  const bottom=Math.min(y+height,(innerHeight-offsetY)/scale);
   rect.setAttribute('x',left);rect.setAttribute('y',top);
   rect.setAttribute('width',Math.max(0,right-left));rect.setAttribute('height',Math.max(0,bottom-top));
 }
 function miniMove(e){
   if(!viewBounds||!$('miniMap').hasPointerCapture(e.pointerId))return;
   stopCamera();
+  previousCamera=null;
   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('miniMap').getScreenCTM().inverse());
-  offsetX=$('viewport').clientWidth/2-pt.x*scale;
-  offsetY=$('viewport').clientHeight/2-pt.y*scale;
+  offsetX=innerWidth/2-pt.x*scale;
+  offsetY=innerHeight/2-pt.y*scale;
   transform();rememberView();
 }
 $('miniMap').onpointerdown=e=>{if(e.button===0){$('miniMap').setPointerCapture(e.pointerId);miniMove(e)}};
@@ -422,7 +426,7 @@ function rememberView(){
     if(key!==viewKey||!cleanView()||viewUser!==sessionIdentity())return;
     const pose=wideGraph&&previousCamera||cameraPose();
     const settings={projection:5,panoramic:Boolean(wideGraph),folds:[...foldChoices].filter(([id])=>families.has(id)),scale:pose.k,
-      x:($('viewport').clientWidth/2-pose.x)/pose.k,y:($('viewport').clientHeight/2-pose.y)/pose.k};
+      x:(innerWidth/2-pose.x)/pose.k,y:(innerHeight/2-pose.y)/pose.k};
     for(const field of viewFields)settings[field]=$(field).type==='checkbox'?$(field).checked:$(field).value;
     try{localStorage.setItem(key,JSON.stringify(settings))}catch{}
   },220);
@@ -445,8 +449,8 @@ async function restoreView(){
     if(standardMap&&Boolean(wideGraph)!==wantsPanorama()){render();fit()}
     if((!wideGraph||stored.projection===5)&&Boolean(stored.panoramic)===Boolean(wideGraph)&&viewBounds&&Number.isFinite(stored.x)&&Number.isFinite(stored.y)&&stored.scale>=.1&&stored.scale<=4){
       scale=Number(stored.scale);
-      offsetX=$('viewport').clientWidth/2-stored.x*scale;
-      offsetY=$('viewport').clientHeight/2-stored.y*scale;
+      offsetX=innerWidth/2-stored.x*scale;
+      offsetY=innerHeight/2-stored.y*scale;
     }
     if($('viewLabels').checked)rebuildView();
     viewStamp='';transform();

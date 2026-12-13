@@ -173,3 +173,83 @@ class ManagerDesktopTests(unittest.TestCase):
         self.load_map(graph, "panoramic-personal")
         self.assertFalse(page.locator("body.panoramic").count())
         self.assertEqual(self.errors, [])
+
+    def test_panorama_previews_and_overlay_panels_keep_the_camera_fixed(self):
+        page = self.page
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        page.emulate_media(reduced_motion="reduce")
+        page.route(
+            "**/api/manager_structure/qwen",
+            lambda route: route.fulfill(
+                json={
+                    "ok": True,
+                    "data": {
+                        "state": "running",
+                        "current": {"id": "overlay", "seconds": 12},
+                        "gpu": {"util_pct": 81, "used_mib": 32512, "total_mib": 36864},
+                    },
+                }
+            ),
+        )
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text("utf-8")
+        )
+        self.load_map(graph, "panorama-panel-overlay")
+        page.locator("#qBranch.running").wait_for()
+        before = self.read()
+        stage = page.locator("#stage")
+        camera = stage.get_attribute("transform")
+        hint = page.locator("#nodeHint")
+        right = stage.locator(".node[data-id=F1]")
+        right.hover()
+        hint.wait_for()
+        self.assertIn("Адаптер Store", hint.text_content())
+        self.assertIn("Входящих", hint.text_content())
+        self.assertIn("Исходящих", hint.text_content())
+        self.assertEqual(right.get_attribute("aria-describedby"), "nodeHint")
+        self.assertTrue(
+            right.evaluate("""el=>{
+              const a=el.querySelector('rect').getBoundingClientRect();
+              const b=document.querySelector('#nodeHint').getBoundingClientRect();
+              return b.right<=a.left||b.left>=a.right||b.bottom<=a.top||b.top>=a.bottom;
+            }""")
+        )
+        self.assertEqual(
+            page.locator("#qBranch .node").first.evaluate("n => getComputedStyle(n).opacity"),
+            "1",
+        )
+        right.click()
+        reader = page.locator("#toolDialog")
+        reader.wait_for()
+        self.assertTrue(hint.is_hidden())
+        self.assertEqual(reader.get_attribute("data-side"), "left")
+        self.assertLess(reader.bounding_box()["x"], 32)
+        grip = reader.get_by_role("separator")
+        grip.press("Home")
+        grip.press("ArrowRight")
+        self.assertEqual(reader.bounding_box()["width"], 580)
+        self.assertEqual(stage.get_attribute("transform"), camera)
+        page.keyboard.press("Escape")
+        self.assertEqual(page.locator("#mapInspector").get_attribute("data-side"), "left")
+        page.keyboard.press("Escape")
+        self.assertEqual(stage.get_attribute("transform"), camera)
+
+        model = stage.locator(".node[data-id=Q2]")
+        model.focus()
+        hint.wait_for()
+        self.assertIn("VRAM", hint.text_content())
+        model.press("Enter")
+        page.locator("#qwenPanel").wait_for()
+        self.assertTrue(hint.is_hidden())
+        self.assertEqual(stage.get_attribute("transform"), camera)
+        page.keyboard.press("Escape")
+        stage.locator(".edge[data-id=L2]").press("Enter")
+        sheet = page.locator("#mapInspector")
+        sheet.wait_for()
+        self.assertEqual(sheet.get_attribute("data-side"), "right")
+        sheet.get_by_role("separator").press("End")
+        self.assertEqual(stage.get_attribute("transform"), camera)
+        page.keyboard.press("Escape")
+        self.assertEqual(stage.get_attribute("transform"), camera)
+        self.assertEqual(self.read(), before)
+        self.assertEqual(self.errors, [])

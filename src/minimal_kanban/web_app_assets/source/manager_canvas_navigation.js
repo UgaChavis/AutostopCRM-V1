@@ -34,16 +34,17 @@ function updateCanvasNavigation() {
   const busy = !diagram || Boolean(gesture || pan);
   const label = `${Math.round(scale * 100)}%`;
   if ($('mapScale').textContent !== label) $('mapScale').textContent = label;
-  $('mapZoomOut').disabled = busy || scale <= .12;
-  $('mapZoomIn').disabled = busy || scale >= 4;
-  $('mapFit').disabled = busy;
+  $('mapZoomOut').toggleAttribute('disabled',busy||scale<=.12);
+  $('mapZoomIn').toggleAttribute('disabled',busy||scale>=4);
+  $('mapFit').toggleAttribute('disabled',busy);
 }
 
 function zoomCanvas(factor, x, y, continuous=false) {
   if (!diagram || gesture || pan) return;
   if (factor <= 1 && scale <= .12) return;
   stopCamera();
-  x ??= ($('viewport').clientWidth-(wideGraph?desktopInset():0))/2;
+  previousCamera=null;
+  x ??= $('viewport').clientWidth/2;
   y ??= $('viewport').clientHeight/2;
   const next = Math.min(4, Math.max(.12, scale * factor));
   offsetX = x - (x - offsetX) * next / scale;
@@ -76,6 +77,7 @@ function finishPan(event, suppressClick = false) {
   if (!pan || pan.id !== event.pointerId) return;
   const active = pan;
   pan = null;
+  cancelAnimationFrame(active.frame);
   if(active.moved){transform();rememberView()}
   $('diagram').classList.remove('dragging');
   updateCanvasNavigation();
@@ -90,8 +92,10 @@ let wheelFrame=0,wheelDelta=0,wheelX,wheelY;
 $('viewport').addEventListener('wheel', event => {
   event.preventDefault();
   if (gesture || pan) return;
-  const rect=$('viewport').getBoundingClientRect();
-  const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  // The clean map fills the viewport. Reading its transformed bounds after
+  // each wheel event forces synchronous layout of all SVG labels.
+  const rect=cleanView()?null:$('viewport').getBoundingClientRect();
+  const x=event.clientX-(rect?.left||0),y=event.clientY-(rect?.top||0);
   if(!desktopMedia.matches||!cleanView())return zoomCanvas(Math.exp(-event.deltaY*.0015),x,y);
   wheelDelta+=event.deltaY;wheelX=x;wheelY=y;
   if(!wheelFrame)wheelFrame=requestAnimationFrame(()=>{
@@ -114,10 +118,21 @@ $('diagram').addEventListener('pointermove', event => {
   const dx = event.clientX - pan.x, dy = event.clientY - pan.y;
   if (Math.abs(dx) + Math.abs(dy) > 4) pan.moved = true;
   if (pan.moved) {
+    previousCamera=null;
     offsetX = pan.ox + dx;
     offsetY = pan.oy + dy;
-    $('diagram').classList.add('dragging');
-    transform(true);
+    if(!panoramicMedia.matches||!cleanView()){
+      $('diagram').classList.toggle('dragging',true);
+      transform(true);
+    }else if(!pan.frame){
+      const active=pan;
+      active.frame=requestAnimationFrame(()=>{
+        active.frame=0;
+        if(pan!==active)return;
+        $('diagram').classList.toggle('dragging',true);
+        transform(true);
+      });
+    }
   }
 });
 $('diagram').addEventListener('pointerup', event => finishPan(event, true));
@@ -160,12 +175,13 @@ window.addEventListener('resize', () => {
     const shouldBeWide=wantsPanorama();
     if(wasWide!==shouldBeWide)render();
     if(shouldBeWide){
-      if(inspected)desktopPanelChanged();
+      if(inspected&&previousCamera)desktopPanelChanged();
       else if(wasWide&&Math.abs(scale-wideFitScale(previous.w,previous.h))>.002){
         stopCamera();
         offsetX+=(innerWidth-previous.w)/2;offsetY+=(innerHeight-previous.h)/2;
         transform();rememberView();
       }else fit();
+      if(inspected&&!previousCamera)desktopPanelChanged();
       return;
     }
   }
@@ -173,9 +189,8 @@ window.addEventListener('resize', () => {
   const obj = (selection?.type === 'element' ? diagram.elements : diagram.relations).find(item => item.id === selection?.id);
   if (obj) focusItem(selection.type, obj); else fit();
 });
-// Measure Cyrillic and Latin only after both local subsets settle.
-Promise.allSettled(['650 20px Inter','550 16px Inter','600 14px "JetBrains Mono"']
-  .map(font=>document.fonts.load(font,'Агент Codex 12'))).then(()=>{
-  labelWidths.clear();
-  return load(true);
-}).then(()=>refreshQwen());
+// Fetch the graph and hydrate both local font subsets concurrently. The first
+// read waits for the fonts before measuring labels or restoring the camera.
+const mapFontsReady=Promise.allSettled(['650 20px Inter','550 16px Inter','600 14px "JetBrains Mono"']
+  .map(font=>document.fonts.load(font,'Агент Codex 12'))).then(()=>labelWidths.clear());
+load(true).then(()=>refreshQwen());

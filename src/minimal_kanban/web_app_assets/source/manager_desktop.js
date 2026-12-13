@@ -116,13 +116,14 @@ function decorateWide(g,n){
     const titles=g.querySelectorAll('.title-small');
     for(const extra of [...titles].slice(1))extra.remove();
     const symbol=icons[n.icon]||mapMarks[itemMarks[n.id]]?.[1];
-    const spare=n.width-labelWidth(n.title,16,550)-(modeFor(n)==='none'?12:36);
-    const x=symbol&&n.width>300&&(spare>=82||spare<60)?82:60;
-    if(x===82)g.append(S('path',{class:'item-mark',d:symbol,stroke:tone,fill:'none','stroke-width':2,
+    // Reserve the icon column for every entry so each section reads as a table.
+    const x=symbol&&n.width>300?78:60;
+    if(x===78)g.append(S('path',{class:'item-mark',d:symbol,stroke:tone,fill:'none','stroke-width':2,
       'stroke-linecap':'round','stroke-linejoin':'round',transform:'translate(54 '+(n.height/2-9)+') scale(.64)'}));
     const room=n.width-x-(modeFor(n)==='none'?12:36);
-    const count=mapLines(n.title,room,16,550).length;
-    mapTitle(titles[0],n.title,x,n.height/2+6-(count-1)*9,room,16,550,18);
+    const size=labelWidth(n.title,16,550)>room&&labelWidth(n.title,15,550)<=room?15:16;
+    const count=mapLines(n.title,room,size,550).length;
+    mapTitle(titles[0],n.title,x,n.height/2+size*.35-(count-1)*9,room,size,550,18);
     code.setAttribute('x',12);
     return;
   }
@@ -136,12 +137,12 @@ function decorateWide(g,n){
   const x=hub?88:n.id==='E1'?70:76;
   chip.setAttribute('x',x);chip.setAttribute('y',hub?24:12+inset);
   code.setAttribute('x',x+6);code.setAttribute('y',hub?42:30+inset);
-  const size=hub?31:19,weight=hub?700:650;
-  const room=n.width-x-(hub?150:n.id==='E1'?538:14);
+  const size=hub?32:n.id==='E1'?19:20,weight=hub?700:650;
+  const room=n.width-x-(hub?166:n.id==='E1'?538:14);
   const lines=mapLines(n.title,room,size,weight);
-  const top=hub?89:shell?55:(lines.length>1?55:64)+inset;
+  const top=hub?89:shell?56:(lines.length>1?55:64)+inset;
   mapTitle(title,n.title,x,top,room,size,weight,22);
-  if(sub)mapTitle(sub,n.lines[0],18,hub?145:107,n.width-36,14.5,450,17);
+  if(sub)mapTitle(sub,n.lines[0],18,hub?147:107,n.width-(hub?171:36),hub?14.5:15,hub?450:470,17);
   if(hub)g.append(hubInstrument());
   if(n.id==='E1'){
     for(const [x,y,text] of [[20,94,'01   Автомобиль и подбор'],[20,276,'02   Замены и обслуживание'],[548,94,'03   Предложения и цены'],[548,276,'04   Работы и диагностика']]){
@@ -166,16 +167,18 @@ function decorateZones(stage){
     [-16,634,784,562,'#65c8ff','TELEGRAM И АВТОМАТИЗАЦИИ','B1']
   ];
   for(const [x,y,width,height,tone,label,id] of zones){
-    const group=S('g',{transform:'translate('+x+' '+y+')'});
-    group.append(S('rect',{width,height,rx:22,fill:tone,'fill-opacity':.036,stroke:tone,'stroke-opacity':.16}),
-      S('path',{d:mapMarks[id][1],transform:'translate(16 7) scale(.62)',stroke:tone,'stroke-width':2,fill:'none'}),
-      S('text',{x:42,y:21,class:'zone-title'},label));
+    const group=S('g',{transform:'translate('+x+' '+y+')',color:tone});
+    group.append(S('rect',{width,height,rx:21,fill:tone,'fill-opacity':.04,stroke:tone,'stroke-opacity':.22}),
+      S('rect',{class:'zone-glass',x:1,y:1,width:width-2,height:height-2,rx:20,fill:'url(#zoneTint)'}),
+      S('path',{d:mapMarks[id][1],transform:'translate(16 7) scale(.68)',stroke:tone,
+        'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round',fill:'none'}),
+      S('text',{x:44,y:22,class:'zone-title'},label));
     backdrop.append(group);
   }
   stage.append(backdrop);
 }
 
-let cameraFrame=0,previousCamera=null,settleTimer=0,painted=null;
+let cameraFrame=0,previousCamera=null,painted=null;
 const motionOff=()=>matchMedia('(prefers-reduced-motion:reduce)').matches||$('flowMode').value==='static';
 function stopCamera(){
   cancelAnimationFrame(cameraFrame);
@@ -203,14 +206,18 @@ function wideFitScale(w,h){
   return Math.max(.12,Math.min((w-128)/3184,(h-164)/1296,1.02));
 }
 function wideFit(animate=false){
-  const viewport=$('viewport'),w=viewport.clientWidth-desktopInset(),h=viewport.clientHeight;
+  const w=innerWidth,h=innerHeight;
   const k=wideFitScale(w,h);
   previousCamera=null;
   const x=w/2-1576*k,y=h/2-608*k;
   moveCamera({x,y,k},animate&&(scale!==k||offsetX!==x||offsetY!==y)?300:0);
 }
 function wideFocus(type,obj){
-  const vp=$('viewport'),w=vp.clientWidth-desktopInset(),h=vp.clientHeight;
+  // Only an explicit navigation command changes the camera. Reserve room for
+  // the destination panel once, without following its subsequent size changes.
+  const h=innerHeight;
+  if(!previousCamera)previousCamera=cameraPose();
+  const w=innerWidth-(inspector.hidden?0:inspector.offsetWidth+32);
   const nodes=type==='element'?[obj]:[byId.get(obj.from),byId.get(obj.to)];
   // Keep the hub and the entire first hop visible, including G1 at the bottom.
   if(type==='element'&&obj.id==='A2'){
@@ -225,45 +232,47 @@ function wideFocus(type,obj){
   const k=Math.max(.12,Math.min(1.45,(w-160)/(r-l),(h-208)/(bottom-top)));
   moveCamera({x:w/2-(l+r)*k/2,y:h/2-(top+bottom)*k/2,k});
 }
-function desktopPanelChanged(){
-  if(!wideGraph||!cleanView())return;
-  if(!desktopInset()){
-    if(previousCamera)moveCamera(previousCamera,220);
-    previousCamera=null;
-    return;
-  }
-  if(!previousCamera)previousCamera=cameraPose();
-  if(inspected){
-    const obj=inspected.type==='element'?byId.get(inspected.id):wideGraph.relations.find(e=>e.id===inspected.id);
-    if(obj)wideFocus(inspected.type,obj);
-  }
+function restoreSearchCamera(){
+  if(previousCamera&&wideGraph&&cleanView())moveCamera(previousCamera,220);
+  previousCamera=null;
 }
-// Reuse the last crisp SVG layer between wheel/drag frames. Commit the exact
-// SVG matrix when the gesture settles, keeping DOM hit testing and focus.
+function desktopPanelChanged(){
+  // On a viewport resize keep the sheet opposite its subject. When following
+  // search results, keep the selected branch visible in the available width.
+  if(!inspected||!wideGraph||!cleanView())return;
+  const {type,id}=inspected;
+  if(previousCamera){
+    const obj=type==='element'?byId.get(id):wideGraph.relations.find(e=>e.id===id);
+    if(obj)wideFocus(type,obj);
+  }else placeSheet(inspector,(type==='element'?viewNodes:viewEdges).get(id));
+  if($('toolDialog').open)placeSheet($('toolDialog'),viewNodes.get(toolDialogModule));
+}
+// Commit the exact SVG matrix at rest, keeping DOM hit testing and focus.
 function paintStage(moving){
   const stage=$('stage'),layer=$('cameraLayer');
-  clearTimeout(settleTimer);
+  cameraPreview.cancelSettle();
   if(!stage)return;
+  previewNeighbors(null);
   mapMotion.travel(moving);
-  if(moving&&desktopMedia.matches&&cleanView())settleTimer=setTimeout(()=>transform(),160);
+  if(moving&&desktopMedia.matches&&cleanView()&&!cameraFrame&&!pan)cameraPreview.settle();
   if(moving&&cleanView()&&panoramicMedia.matches&&painted?.stage===stage){
-    cameraPreview.show(painted);
+    layer.classList.toggle('previewing',true);
     const ratio=scale/painted.k;
     layer.style.transform='translate3d('+(offsetX-painted.x*ratio)+'px,'+(offsetY-painted.y*ratio)+'px,0) scale('+ratio+')';
     return;
   }
-  cameraPreview.hide();
+  layer.classList.toggle('previewing',false);
   layer.style.transform='';
   stage.setAttribute('transform',`translate(${offsetX} ${offsetY}) scale(${scale})`);
   painted={stage,...cameraPose()};
   const gridPlane=Boolean(wideGraph||panoramicMedia.matches&&cleanView());
   $('viewport').classList.toggle('grid-plane',gridPlane);
   if(gridPlane){
-    const vp=$('viewport'),grid=32*scale*2**Math.round(Math.log2(1/scale));
+    const vp=$('mapGrid'),grid=32*scale*2**Math.round(Math.log2(1/scale));
     vp.style.setProperty('--grid-fade',String(Math.min(.85,scale*.85)));
     vp.style.setProperty('--grid',grid+'px');
-    vp.style.setProperty('--grid-x',((offsetX-grid/2+64)%grid)+'px');
-    vp.style.setProperty('--grid-y',((offsetY-grid/2+64)%grid)+'px');
+    vp.style.setProperty('--grid-x',((offsetX-grid/2)%(4*grid))+'px');
+    vp.style.setProperty('--grid-y',((offsetY-grid/2)%(4*grid))+'px');
   }
   if(cleanView())syncMiniVisibility();
   if(!moving)mapMotion.flash();

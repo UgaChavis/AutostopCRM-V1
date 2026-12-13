@@ -32,9 +32,14 @@ function visitMonitorTarget(id){
   if(id==='Q2'&&qwenAnchor())$('Q2Info')?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
   else inspectItem('element',id,true);
 }
+const monitorClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Krasnoyarsk',timeStyle:'medium'});
+function patchText(element,value){
+  if(element.textContent!==value)element.textContent=value;
+}
 function refreshMonitor(){
   if(!diagram||!document.body.classList.contains('clean'))return;
   updateSummary();
+  refreshNodeHint();
   if(inspected?.type==='element')updateSheetStatus(byId.get(inspected.id));
   const automatic=diagram.elements.filter(node=>modeFor(node)==='automation').map(node=>node.id);
   const sources=[];
@@ -45,7 +50,7 @@ function refreshMonitor(){
   if(qwenAnchor()){
     const {state,at}=qData;
     const tone={ready:'green',running:'green',offline:'red',failed:'red',unknown:'unknown'}[state]||'yellow';
-    const stamp=at?' · '+new Date(at*1000).toLocaleTimeString('ru-RU',{timeZone:'Asia/Krasnoyarsk'})+' Красноярск':'';
+    const stamp=at?' · '+monitorClock.format(at*1000)+' Красноярск':'';
     sources.push({id:'Q2',targets:['Q1','Q2'],title:'Q1 / Q2 · Qwen',state:tone,stamp,label:qStates[state]});
   }
   const count=sources.length;
@@ -54,8 +59,15 @@ function refreshMonitor(){
     const {id,title}=node;
     sources.push({id,targets:[id],title:id+' · '+title,state:stateFor(node),manual:true});
   }
-  const snapshot=JSON.stringify(sources);
+  // A clock tick is not a state transition. Keep the rows, filters, selected
+  // group and keyboard focus intact while only updating their time labels.
+  const snapshot=JSON.stringify(sources.map(({stamp,...source})=>source));
   if(snapshot===monitorSnapshot){
+    for(const source of sources){
+      if(source.stamp==null)continue;
+      const label=source.label||(lampStates[source.state]||lampStates.unknown)[1];
+      patchText(monitorRows.get(source.id).button.lastChild,label+source.stamp);
+    }
     if(monitorGroup)monitorHighlight();
     return;
   }
@@ -85,8 +97,8 @@ function refreshMonitor(){
     row.button.dataset.state=state;
     row.button.dataset.running=String(id==='Q2'&&qData.state==='running');
     row.button.style.setProperty('--tone',color);
-    row.button.firstChild.textContent=title;
-    row.button.lastChild.textContent=(label||status)+stamp;
+    patchText(row.button.firstChild,title);
+    patchText(row.button.lastChild,(label||status)+stamp);
   }
   for(const [id,row] of monitorRows){
     if(!sources.some(source=>source.id===id)){row.button.remove();monitorRows.delete(id)}
@@ -99,7 +111,7 @@ function refreshMonitor(){
   monitor.style.setProperty('--tone',lampStates[tone][0]);
   for(const button of $('monitorTotals').children){
     const value=groups[button.dataset.group]||0;
-    button.lastChild.textContent=String(value);
+    patchText(button.lastChild,String(value));
     button.disabled=!value;
   }
   if(!groups[monitorGroup])monitorGroup='';
@@ -154,14 +166,15 @@ function updateSummary(){
   if(!desktopMedia.matches)return;
   const owner=Boolean(qwenAnchor());
   const current=diagramSession===sessionIdentity();
-  $('sourceStrip').hidden=!current;
+  $('sourceStrip').toggleAttribute('hidden',!current);
   if(!current)return;
   const stat=(id,value,tone='',visible=true)=>{
     const button=$(id),label=button.lastElementChild;
-    button.hidden=!visible;
+    button.toggleAttribute('hidden',!visible);
     const text=String(value??'—');
     if(label.textContent!==text)label.textContent=text;
-    button.dataset.tone=value==null?'none':tone;
+    const next=value==null?'none':tone;
+    if(button.dataset.tone!==next)button.dataset.tone=next;
   };
   const {state,gpu,errors,current:job}=qData;
   const known=owner&&state!=='unknown';
@@ -176,7 +189,7 @@ function updateSummary(){
     ({green:'Включены',yellow:'Применение',red:'Ошибка',off:'Отключены'})[automationState];
   stat('sourceJobs',text,color);
   const stamp=Math.max(lastAutomation,owner?lastQwen:0);
-  stat('sourceStamp',stamp?new Date(stamp).toLocaleTimeString('ru-RU',{timeZone:'Asia/Krasnoyarsk'}):null);
+  stat('sourceStamp',stamp?monitorClock.format(stamp):null);
   const details=[['Включено',jobs.enabled],['Выполняется',jobs.running],['Таймеров',jobs.timers],
     ['Ошибок',jobs.errors],['Последний запуск',jobs.last],['Следующий запуск',jobs.next]];
   const info=automationState==='unknown'?'':details.filter(([,v])=>v!=null&&v!=='').map(([k,v])=>k+' '+v).join(' · ');

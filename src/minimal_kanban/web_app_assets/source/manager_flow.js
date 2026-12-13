@@ -25,13 +25,31 @@ const updateFlow=(()=>{
   const replies=[];
   let activeJob=null, sentAt=0;
   let width=0,height=0,tracks=[],frame=0,last=0,elapsed=0,lastInspection=null,started=0;
-  let highlighted=[],slow=0,limit=64;
+  let highlighted=[],limit=64,sampleTime=0,sampleFrames=0;
+
+  // A single delayed frame must not permanently reduce the quality of the map.
+  // Allow the full response and request to run even in the reduced demo budget.
+  function frameBudget(dt){
+    if(dt<=0)return;
+    sampleTime+=dt;
+    sampleFrames++;
+    if(sampleTime<1200)return;
+    const fps=1000*sampleFrames/sampleTime;
+    sampleTime=sampleFrames=0;
+    if(fps<30){
+      limit=Math.max(8,Math.ceil(Math.min(limit,tracks.length)/2));
+      mapMotion.constrain(true);
+    }else if(fps>38){
+      limit=Math.min(64,limit*2);
+      mapMotion.constrain(false);
+    }
+  }
 
   // Cache distances in diagram units. No SVG layout reads on animation frames.
   function geometry(path,anchor){
     const d=path.getAttribute('d');
     let route=paths.get(path);
-    if(route?.d===d)return route;
+    if(route?.d===d&&route.x===anchor?.x&&route.y===anchor?.y)return route;
     const pieces=[];
     let length=0;
     const absolute=p=>anchor?{x:p.x+anchor.x,y:p.y+anchor.y}:p;
@@ -42,12 +60,19 @@ const updateFlow=(()=>{
       pieces.push({a,b,start:length,end:length+distance});
       length+=distance;
     }
-    route={d,length,pieces};
+    route={d,length,pieces,x:anchor?.x,y:anchor?.y};
     paths.set(path,route);
     return route;
   }
   function at(route,distance){
-    const p=route.pieces.find(piece=>piece.end>=distance)||route.pieces.at(-1);
+    const {pieces}=route;
+    let low=0,high=pieces.length-1;
+    while(low<high){
+      const middle=(low+high)>>1;
+      if(pieces[middle].end>=distance)high=middle;
+      else low=middle+1;
+    }
+    const p=pieces[low];
     const t=(distance-p.start)/(p.end-p.start);
     return {x:p.a.x+(p.b.x-p.a.x)*t,y:p.a.y+(p.b.y-p.a.y)*t};
   }
@@ -92,13 +117,19 @@ const updateFlow=(()=>{
     ctx.clearRect(-half,-half,2*half,2*half);
     ctx.lineCap=ctx.lineJoin='round';
     if(port<28){
-      const end=point(distance<route.length*scale/2?0:route.length*scale);
-      ctx.globalAlpha=.85*(1-port/28);
+      const leaving=distance<route.length*scale/2;
+      const end=point(leaving?0:route.length*scale);
+      const px=(end.x-head.x)*scale,py=(end.y-head.y)*scale;
+      const gain=1-port/28;
+      ctx.globalAlpha=.9*gain;
       ctx.strokeStyle=tint;
-      ctx.lineWidth=1.6;
+      ctx.lineWidth=1.4;
       ctx.beginPath();
-      ctx.arc((end.x-head.x)*scale,(end.y-head.y)*scale,7+port*.24,0,Math.PI*2);
+      ctx.arc(px,py,7+port*.32,0,Math.PI*2);
       ctx.stroke();
+      ctx.fillStyle=tint;
+      ctx.globalAlpha=.18*gain;
+      ctx.fill();
     }
     if(reach>0){
       ctx.beginPath();
@@ -116,7 +147,7 @@ const updateFlow=(()=>{
       trail.addColorStop(.6,tint+'98');
       trail.addColorStop(1,tint+'00');
       ctx.strokeStyle=trail;
-      for(const [size,alpha] of [[13,.12],[7,.32],[3.5,1]]){
+      for(const [size,alpha] of [[20,.06],[12,.15],[6,.36],[3,1]]){
         ctx.globalAlpha=alpha;
         ctx.lineWidth=size;
         ctx.stroke();
@@ -132,16 +163,24 @@ const updateFlow=(()=>{
         ctx.fill();
       }
     }
-    const halo=ctx.createRadialGradient(0,0,0,0,0,23);
+    const halo=ctx.createRadialGradient(0,0,0,0,0,28);
     halo.addColorStop(0,'#ffffff');
-    halo.addColorStop(.13,'#ffffff');
-    halo.addColorStop(.22,tint);
-    halo.addColorStop(.38,tint+'75');
-    halo.addColorStop(.68,tint+'23');
+    halo.addColorStop(.1,'#ffffff');
+    halo.addColorStop(.17,tint);
+    halo.addColorStop(.32,tint+'88');
+    halo.addColorStop(.66,tint+'1e');
     halo.addColorStop(1,tint+'00');
     ctx.globalAlpha=1;
     ctx.fillStyle=halo;
-    ctx.fillRect(-23,-23,46,46);
+    ctx.fillRect(-28,-28,56,56);
+    if(track.timed){
+      // Cross-axis glint lets the head stand out from the coloured conductor.
+      const vertical=Math.abs(dy)>Math.abs(dx);
+      ctx.save();
+      ctx.scale(vertical ? 1 : .11,vertical ? .11 : 1);
+      ctx.fillRect(-24,-24,48,48);
+      ctx.restore();
+    }
     return true;
   }
   function paint(now){
@@ -152,16 +191,11 @@ const updateFlow=(()=>{
     elapsed+=Math.min(dt,80)*.2;
     if(replies.length&&elapsed>=replies[0].end){
       const {tint}=replies.shift();
-      const hub=viewNodes.get('A2');
-      mapTween(hub?.querySelector('.body'),[{stroke:tint,strokeWidth:5},{}],{duration:440});
-      mapTween(hub?.querySelector('.hub-wave'),
-        [{stroke:tint,opacity:1,transform:'scale(.2)'},{opacity:0,transform:'scale(1)'}],{duration:600,easing:'ease-out'});
-      const port=$('qBranch')?.querySelector('.hub-port');
-      mapTween(port,[{fill:tint,stroke:tint,strokeWidth:10},{}],{duration:380});
+      hubSignal(tint,true);
       update();
       return;
     }
-    if(dt>25&&++slow>=4){limit=Math.max(8,Math.floor(Math.min(limit,tracks.length)*.55));slow=0}
+    frameBudget(dt);
     // With a limited frame budget, rotate the demo routes so each remains discoverable.
     let count=0,again=false;
     const start=tracks.length>limit?Math.floor(elapsed/450)*limit:0;
@@ -205,12 +239,12 @@ const updateFlow=(()=>{
   }
   function update(){
     const selected=inspected?.type==='relation'?inspected.id:null;
-    const live=mode.value==='live'&&qData.state==='running'&&qData.current;
+    const live=mode.value==='live'&&qData.state==='running'&&qData.current?.id;
     const valid=mode.value==='live'&&!document.hidden&&!reduced.matches&&cleanView()&&
       desktop.matches&&$('viewLinks').checked&&qwenAnchor()&&qData.state!=='unknown';
     if(!valid||replies[0]?.session!==diagramSession||performance.now()>replies[0]?.expires)replies.length=0;
-    const job=valid&&live?live.id:null;
-    if(activeJob!==job){activeJob=job;sentAt=elapsed}
+    const job=valid&&live?live:null;
+    if(activeJob!==job){activeJob=job;sentAt=elapsed+48}
     const reply=replies[0];
     if(!reply&&!selected&&!live&&mode.value!=='demo'&&hint.hidden&&!frame&&!tracks.length)return;
     const enabled=desktop.matches&&cleanView()&&!document.hidden&&!reduced.matches&&
@@ -228,11 +262,11 @@ const updateFlow=(()=>{
           const tint=demo?'#ffc65c':'#77ddff';
           if(demo||live){
             const start=demo?0:sentAt;
-            const transit=Math.max(148,Math.min(244,(anchor.top-anchor.y-qCard.height)*scale));
-            const handoff=Math.max(80,Math.min(128,qCard.gap*scale));
+            // Zoom changes the distance on screen, never the phase of a transfer.
+            const transit=244,handoff=128;
             const period=transit+20;
             add(agent,'reverse',tint,false,anchor,start,transit,'Q1',period);
-            add(worker,'forward',tint,false,anchor,start+transit,handoff,'Q2',period);
+            add(worker,'forward',demo?tint:'#5ffff0',false,anchor,start+transit,handoff,'Q2',period);
           }
           if(reply){
             const {begin,brief,tint}=reply;
@@ -263,8 +297,10 @@ const updateFlow=(()=>{
     }
     if(!tracks.length){
       if(!mapMotion.moving)replies.length=0;
-      cancelAnimationFrame(frame);frame=last=slow=0;limit=64;
+      cancelAnimationFrame(frame);frame=last=sampleTime=sampleFrames=0;limit=64;
+      mapMotion.constrain(false);
       for(const tile of tiles)if(!tile.hidden)tile.hidden=true;
+      if(!mapMotion.moving)for(const tile of tiles.splice(enabled?2:0))tile.remove();
     }else if(!frame)frame=requestAnimationFrame(paint);
   }
   function highlight(edge){

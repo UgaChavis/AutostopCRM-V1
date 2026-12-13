@@ -487,6 +487,19 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
 <style>
 @media(max-width:1279px){.desktop-keys,#viewOptions .desktop-setting{display:none}}
 #cameraLayer{width:100%;height:100%;transform-origin:0 0}
+#mapGrid{display:none;pointer-events:none}
+body.clean #viewport.grid-plane{background:#071322}
+body.clean .grid-plane #mapGrid{
+  display:block;position:absolute;inset:0;contain:strict;
+  background:radial-gradient(ellipse at 47% 41%,#0c394c 0%,#0a1d2e 40%,#071322 72%,#040b15 100%)
+}
+#mapGrid::before{
+  content:"";position:absolute;inset:0;opacity:var(--grid-fade,.72);
+  background:radial-gradient(circle,#72b6e352 1px,transparent 1.35px) 0 0 / var(--grid) var(--grid),
+    linear-gradient(#75b0dc10 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid)),
+    linear-gradient(90deg,#75b0dc10 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid));
+  background-position:var(--grid-x) var(--grid-y)
+}
 @media(min-width:1280px){
  body.clean #cameraLayer{position:relative}
  body.clean #cameraLayer.previewing{will-change:transform}
@@ -504,11 +517,8 @@ body.panoramic #viewport{background:var(--bg)}
  #panoramaBar svg{width:20px;stroke:#67ebd2;fill:none;stroke-width:1.7;stroke-linecap:round}
  #panoramaBar span+span{border-left:1px solid #335068;padding-left:14px}
 }
-body.clean #viewport:has(#cameraLayer.previewing)::before{display:none}
-body.clean #viewport.grid-plane::before{content:"";position:absolute;inset:-64px;pointer-events:none;will-change:transform;
-  transform:translate(var(--grid-x),var(--grid-y));background:radial-gradient(circle,#5d8bb648 .9px,transparent 1px) 0 0 / var(--grid) var(--grid)}
-#dragPreview{position:absolute;pointer-events:none;image-rendering:auto}
-#cameraLayer.previewing #stage{visibility:hidden;pointer-events:painted}
+
+#cameraLayer.previewing #stage *{transition:none!important;animation-play-state:paused!important}
 .panoramic #diagram .node>.body{fill:#112438;stroke-width:1.35;stroke-opacity:.74}
 .panoramic #diagram .node.has-shell>.body{fill:#101f31}
 .panoramic #diagram .node.in-shell>.body{fill:#182f44;stroke:none}
@@ -587,8 +597,8 @@ body.clean #diagram .node[data-id=A2]:not(.related,.inspected,.selected,.monitor
 body.clean #diagram .node.in-shell>.body{rx:7px}
 body.clean #diagram #qBranch.running .q-flow{stroke:#5ee8da;filter:drop-shadow(0 0 4px #37ffd898)}
 body.clean #diagram #qBranch .q-flow{stroke-width:2.5;stroke-linecap:round}
-body.clean #diagram.no-links :is(.q-flow,.q-port){display:none}
-body.clean #stage.spotlight #qBranch:not(:has(.nearby)) :is(.q-flow,.q-port){opacity:.36}
+body.clean #diagram.no-links :is(.q-flow,.q-port,.conduit){display:none}
+body.clean #stage.spotlight #qBranch:not(:has(.nearby)) :is(.q-flow,.q-port,.conduit){opacity:.36}
 body.clean #diagram .q-port{stroke:#11514f;stroke-width:2.3;fill:#91f7d5}
 body.clean #diagram .signal-echo{transform-box:fill-box;transform-origin:center}
 body.clean #diagram .node[data-signal=active] .module-mark{filter:drop-shadow(0 0 7px #47ffcd48)}
@@ -620,16 +630,7 @@ body.clean #diagram #qBranch text,.panoramic .zone-title{font-family:var(--map-f
 #diagram .node :is(.code-big,.code-small),body.clean #diagram #qBranch .q-code,#mapScale,.edge text{
   font-family:var(--digits);font-variant-numeric:tabular-nums
 }
-body.clean #viewport.grid-plane{
-  background:radial-gradient(ellipse at 47% 42%,#12475a66,transparent 59%),
-    radial-gradient(ellipse,#0a192a 15%,#060e19 87%)
-}
-body.clean #viewport.grid-plane::before{
-  opacity:var(--grid-fade,.72);
-  background:radial-gradient(circle,#6190b846 1px,transparent 1.35px) 0 0 / var(--grid) var(--grid),
-    linear-gradient(#689fc911 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid)),
-    linear-gradient(90deg,#689fc911 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid))
-}
+
 body.clean #diagram .node:not(.in-shell)>.body{rx:16px;stroke-width:1.3;stroke-opacity:.72}
 body.clean #diagram .node:is(.nearby,.related,.inspected,:hover,:focus-visible)>.body{stroke-width:2.4;stroke-opacity:1}
 body.clean #diagram .node[data-id=A2]>.body{stroke-width:2.5;stroke-opacity:1;filter:drop-shadow(0 4px 15px #22d8bd38)}
@@ -671,8 +672,20 @@ body.clean :is(#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting,#mapNa
 body.clean :is(#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting):is(:focus-visible,:hover){
   border-color:#69e7d6
 }
-#diagram .link-port{pointer-events:none;stroke:#0c1a28;stroke-width:1;opacity:.82}
-#diagram .edge:is(:hover,.inspected,.related,.nearby) .link-port{r:5;stroke:#96ffed;opacity:1}
+#diagram .conduit{
+  fill:none;stroke:#020b16;stroke-width:5;stroke-linejoin:round;stroke-linecap:round;
+  opacity:.8;pointer-events:none;vector-effect:non-scaling-stroke
+}
+#diagram .link-port{pointer-events:none;fill:#081625;stroke-width:1.75;opacity:.96}
+#diagram .edge:is(:hover,:focus-visible,.inspected,.related,.nearby,.flow-neighbor) .link-port{
+  r:4;fill:#dcfffd;stroke-width:2
+}
+#diagram .edge:is(:hover,.inspected,.flow-neighbor) .conduit{stroke:#157481;stroke-width:7;opacity:.56}
+#diagram[data-detail=overview] :is(.conduit,.link-port){display:none}
+body.clean #diagram .q-port{stroke:#65d6be;fill:#072731;stroke-width:2}
+body.clean #diagram #qBranch.running .q-port{stroke:#99fff2;fill:#e9ffff}
+body.clean #diagram #qBranch.running .q-flow{stroke:#6fffe5;stroke-width:2.5;filter:none}
+#diagram #qBranch.running .conduit{stroke:#1d9289;stroke-width:8;opacity:.44}
 #diagram .edge .wire,#qBranch .q-flow{vector-effect:non-scaling-stroke;stroke-linejoin:round}
 #diagram .item-mark{pointer-events:none}
 #diagram .node.in-shell:is(:hover,:focus-visible,.nearby,.inspected)>.body{fill:#25465d;stroke:var(--tone);stroke-width:1.5}
@@ -691,6 +704,191 @@ body.clean #diagram .edge:is(:hover,.nearby,.inspected,.related) .wire{stroke-wi
   body:not(.map-still) #diagram .edge .link-port{transition:r .14s,stroke .14s}
 }
 body.map-still #diagram *{animation:none!important;transition:none!important}
+</style>
+<style id="manager_optics">
+/* Local lighting follows card coordinates. Keep all full-surface effects static. */
+
+.panoramic #diagram .zone-title{
+  font-size:14.5px;font-weight:650;letter-spacing:1.4px;fill:color-mix(in srgb,currentColor 40%,#e2f1ff)
+}
+#diagram :is(.optical-depth,.edge-light,.zone-glass,.lens-flare){pointer-events:none}
+#diagram .node>.optical-depth{opacity:0}
+#diagram .node[data-id=A2]>.optical-depth{opacity:.38}
+#diagram .node[data-signal=active]>.optical-depth{opacity:.78}
+body.clean #diagram .node[data-id=A2]>.body{filter:none}
+#diagram .node>.card-shadow{opacity:.74}
+#diagram .node>.bevel{stroke-width:1.35}
+#diagram .node>.edge-light{stroke:var(--tone);stroke-width:2;stroke-linecap:round;opacity:.74}
+#diagram .node:is(:hover,:focus-visible,.inspected)>.edge-light{opacity:1;stroke-width:3}
+#diagram .node:is(:hover,:focus-visible,.inspected)>.card-shadow{opacity:1;stroke-width:11}
+#diagram .node:is(:hover,:focus-visible,.inspected)>.bevel{stroke:#bdf7ff;stroke-width:1.8}
+@media(prefers-reduced-motion:no-preference){
+  body.clean:not(.map-still) #diagram .node>:is(.edge-light,.card-shadow,.bevel,.optical-depth){
+    transition:opacity .18s,stroke-width .18s,stroke .18s
+  }
+}
+body.clean #diagram .module-mark .glyph{
+  stroke:color-mix(in srgb,var(--tone) 62%,white);
+  fill:color-mix(in srgb,var(--tone) 11%,transparent)
+}
+body.clean #diagram .node:is(.nearby,.inspected,:hover,:focus-visible,[data-signal=active]) .glyph{
+  stroke:#f8ffff;filter:none
+}
+body.clean #diagram .node[data-signal=active] .module-mark{filter:none}
+body.clean #diagram .node:is(:hover,:focus-visible,.inspected,[data-signal=active]) .module-mark .keycap{
+  fill-opacity:.38;stroke-opacity:.95
+}
+.panoramic #diagram .node .title-main{letter-spacing:-.2px}
+.panoramic #diagram .node .title-small{fill:#ecf6ff}
+.panoramic #diagram .node .sub{fill:#b9d1e6}
+.panoramic #diagram .node .code-badge{fill:#071525;stroke-opacity:.39}
+.panoramic #diagram .node .code-big,.panoramic #diagram .node .code-small{
+  fill:color-mix(in srgb,var(--tone) 79%,#fff);font-weight:650
+}
+.panoramic #diagram .node .code-big{font-size:16.5px}
+.panoramic #diagram .node .technical{fill:#a9c8dc}
+.panoramic #diagram .node .section-caption{font-size:15.5px;font-weight:630;fill:#ffbebd}
+.panoramic #diagram .node .fold rect{stroke:var(--tone);stroke-opacity:.56;fill-opacity:.62}
+.panoramic #diagram .node .fold text{font-family:var(--digits)}
+.panoramic #diagram .node .structure-button rect{fill:url(#modelShade);stroke:#419080}
+.panoramic #diagram .node .structure-button:is(:hover,:focus-visible) rect{fill:#21585a;stroke:#76ffdc}
+.panoramic #diagram .node .structure-button text{font-family:var(--map-face);fill:#a2ffed}
+.panoramic #diagram .node .signals{font-size:15px}
+.panoramic #diagram .node .signals .agent-task{font-size:15.5px}
+.panoramic #diagram .node:not([data-signal=active]) .signals .agent-task{
+  font-size:14.5px;font-weight:450;letter-spacing:-.25px
+}
+body.clean #diagram #qBranch .node .q-code{fill:#9af5de;font-weight:650}
+body.clean #diagram #qBranch .node>circle{stroke-width:2;stroke:#effffcba}
+body.clean #diagram #qBranch .node[data-signal=active]>circle{filter:none}
+body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=active] .hub-orbit .core{filter:none}
+</style>
+<style id="manager_panels">
+/* Desktop overlays are independent of the camera and never shrink the map. */
+#nodeHint{display:none}
+@media(min-width:1280px){
+  body{
+    --sheet-face:linear-gradient(160deg,#1b3349 0,#112539 130px,#0c1b2b 460px);
+    --sheet-shadow:inset 0 1px #d2f4ff18,0 3px 5px #02091766,0 16px 46px #00091675;
+    --control-face:linear-gradient(167deg,#1d364d,#112538 72%);
+    --control-shadow:inset 0 1px #dff5ff1f,0 2px 3px #01071361,0 7px 22px #020b174d
+  }
+  body.clean #mapExplorer #mapInspector{max-height:calc(100dvh - 166px)}
+  body.clean #mapExplorer #mapInspector[data-side=left],
+  #toolDialog:not(.expanded)[data-side=left],#qwenPanel[data-side=left]{left:16px;right:auto}
+  body.clean #mapExplorer #mapInspector[data-side=right]{right:16px;left:auto}
+  #toolDialog:not(.expanded)[data-side=left] .sheet-grip,#mapInspector[data-side=left] .sheet-grip{
+    left:auto;right:0
+  }
+  #qwenPanel{margin:0;inset:76px 16px auto auto;max-height:calc(100dvh - 108px)}
+  #qwenPanel::backdrop,#toolDialog::backdrop{background:#020b141a}
+  #qwenPanel form button{width:34px;height:34px;padding:0;font-size:20px}
+  #qwenPanel meter{
+    display:block;appearance:none;height:7px;margin:7px 0;border:none;border-radius:6px;
+    background:#32495c;overflow:hidden;--gauge:linear-gradient(90deg,#309d9d,#80f1dc)
+  }
+  #qwenPanel meter:last-of-type{--gauge:linear-gradient(90deg,#2e7db1,#9bd7ff)}
+  #qwenPanel meter::-webkit-meter-bar{border:none;background:#32495c}
+  #qwenPanel meter::-webkit-meter-optimum-value{background:var(--gauge)}
+  #qwenPanel meter::-moz-meter-bar{background:var(--gauge)}
+  #qwenPanel .metric strong{color:#abffed}
+  body.clean #mapExplorer #mapInspector,body.clean #mapExplorer :is(#mapMatches,#mapLegend),
+  #mapMonitor .monitor-panel,#toolDialog:not(.expanded),#qwenPanel,#viewOptions,#groupMap,#editMenu{
+    background:var(--sheet-face);border-color:#3a5a71;box-shadow:var(--sheet-shadow);
+    scrollbar-color:#40617c #112131;scrollbar-width:thin
+  }
+  body.clean .explorer-bar{position:relative}
+  body.clean .explorer-bar::before{
+    content:"";position:absolute;inset:12px auto auto 14px;width:18px;height:18px;pointer-events:none;
+    background:center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%2399c0d6' stroke-width='1.75'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath stroke-linecap='round' d='m13 13 5 5'/%3E%3C/svg%3E")
+  }
+  body.clean #mapQuery{
+    padding-left:42px;background:linear-gradient(180deg,#0a1929,#102236);
+    box-shadow:inset 0 2px 4px #020a164d,0 1px #88c4ff17
+  }
+  #mapQuery::placeholder,#readerSearch::placeholder{color:#a5bed3}
+  body.clean #mapQuery:focus-visible,#readerSearch:focus-visible{
+    outline:none;border-color:#61d4c6;box-shadow:0 0 0 3px #55e8cc1c
+  }
+  body.clean :is(#mapTools,#mapNavigation,#mapMonitor summary,#legendToggle),body.clean #panoramaBar #motionSetting{
+    background:var(--control-face);box-shadow:var(--control-shadow);border-color:#35536a
+  }
+  body.clean #mapMonitor summary::before{box-shadow:0 0 8px color-mix(in srgb,var(--tone) 48%,transparent)}
+  body.clean #mapMonitor[open] summary,body.clean #legendToggle[aria-expanded=true],
+  #mapTools button[aria-expanded=true],#monitorTabs button[aria-pressed=true]{
+    color:#a4ffeb;border-color:#58b6b0;background:linear-gradient(#1a484d,#13363f)
+  }
+  body.clean #mapTools button:enabled:hover,body.clean #mapNavigation button:enabled:hover,
+  body.clean #legendToggle:hover,body.clean #mapMonitor summary:hover,body.clean #panoramaBar #motionSetting:hover{
+    background-color:#20445a;border-color:#76cbbc;color:#eafffc
+  }
+  #mapInspector .result,#mapMatches .result,#groupBody button,#monitorTotals button,
+  body:not(.clean) .toolbar button{
+    background:var(--control-face);border-color:#36526a;box-shadow:inset 0 1px #caefff0a
+  }
+  #mapInspector .result:hover,#mapMatches .result:hover,#groupBody button:hover,
+  #monitorTotals button:enabled:hover,body:not(.clean) .toolbar button:enabled:hover{
+    background:#1f4258;border-color:#6abfb9;color:#effffd
+  }
+  #mapInspector .sheet-kicker,#monitorTotals b,#qwenPanel :is(.metric strong,.log),#readerLinks button{
+    font-variant-numeric:tabular-nums
+  }
+  #mapMonitor summary{height:42px}
+  #mapMonitor .monitor-panel{max-height:calc(100dvh - 164px);top:calc(100% + 14px)}
+  #monitorDetail{font-size:12px;text-wrap:pretty}
+  #monitorTabs{position:sticky;top:-18px;z-index:1;background:#13283b;padding-block:10px;margin-top:-10px}
+  #monitorTabs,#propertyTabs{border-radius:10px}
+  #monitorTabs button:not([aria-pressed=true]){background:#102132;color:#bbd1e4}
+  #monitorTabs button:not([aria-pressed=true]):hover{background:#213f54}
+  #monitorLive button,#monitorManual button{background:#112538;border-color:#2a4156;margin-block:5px}
+  #sourceStrip button:not([hidden]){background:#0c1e30}
+  #monitorStatus #sourceStrip{border:1px solid #2e4b63;border-radius:10px;overflow:hidden}
+  #toolDialog .tool-dialog-head,#groupMap header,.panel-head,body:not(.clean) .toolbar{
+    background:linear-gradient(160deg,#1a334a,#102235 74%);border-color:#31506a
+  }
+  #readerBar,#actions{background:#102234;border-color:#30495f}
+  #toolDialog .tool-instruction,#editor :is(input:not([type=color]),textarea,select),#readerSearch{
+    background-color:#0b1b2c;border-color:#324c65;box-shadow:inset 0 2px 4px #050a153b
+  }
+  #toolDialog .tool-card{background:linear-gradient(145deg,#1a334a,#102439);border-color:#344f68}
+  #readerLinks button{font-family:var(--digits)}
+  #nodeHint:not([hidden]){
+    position:fixed;display:grid;gap:7px;pointer-events:none;z-index:5;width:318px;
+    color:#ecf7ff;font:14px/1.45 var(--map-face);border-radius:12px;
+    padding:14px 16px;background:var(--sheet-face);box-shadow:var(--sheet-shadow);
+    border:1px solid #41637d;border-top-color:var(--tone);overflow-wrap:anywhere
+  }
+  #nodeHint strong{font-size:16px;line-height:1.35;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  #nodeHint b{font:600 14px var(--digits);color:var(--tone);margin-right:10px}
+  #nodeHint p{margin:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:#c1d5e5}
+  #nodeHint small{display:flex;gap:16px;color:#bed2e5;font-size:13px}
+  #nodeHint small span:first-child{color:#9dd4ff}
+  #nodeHint small span:nth-child(2){color:#88eed5}
+  #nodeHint .hint-state:not(:empty){border-top:1px solid #325269;padding-top:7px;font-size:13px;color:#cfdfeb}
+  #nodeHint .hint-state:empty{display:none}
+  body.clean #stage.spotlight .node:not(.nearby,.inspected,.related),body.clean #diagram .node.muted{opacity:.62}
+  body.clean #stage.spotlight .edge.nearby[data-way=in] .wire{stroke:#88c6ff}
+  body.clean #stage.spotlight .edge.nearby[data-way=out] .wire{stroke:#7ff3c7}
+  body.clean #stage.spotlight .edge.nearby[data-way=both] .wire{stroke:#acebf3}
+  body.clean #stage:has(#qBranch.running) .node:is([data-id=A2],[data-id=Q1],[data-id=Q2]),
+  body.clean #stage.spotlight #qBranch.running:not(:has(.nearby)) :is(.q-flow,.q-port){opacity:1}
+}
+@media(min-width:1850px){
+  body.clean .explorer-bar:has(#mapQuery:placeholder-shown:not(:focus))::after{
+    content:"Ctrl K";pointer-events:none;position:absolute;inset:10px 61px auto auto;
+    color:#a5bed3;font:12px/20px var(--digits);border:1px solid #35516a;border-radius:5px;padding:0 6px
+  }
+}
+@media(min-width:1280px) and (prefers-reduced-motion:no-preference){
+  body.clean:not(.map-still) :is(#mapInspector,#toolDialog:not(.expanded),#qwenPanel)[data-side=left]{
+    animation-name:sheet-left
+  }
+  body.clean:not(.map-still) #qwenPanel[open]{animation:sheet-arrive .18s ease-out}
+  body.clean:not(.map-still) #qwenPanel[open][data-side=left]{animation-name:sheet-left}
+  body.clean:not(.map-still) #nodeHint{animation:hint-in .14s ease-out}
+}
+@keyframes sheet-left{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
+@keyframes hint-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body class="clean">
@@ -770,7 +968,7 @@ body.map-still #diagram *{animation:none!important;transition:none!important}
 <button id="redoMap" title="Повторить правку (Ctrl+Shift+Z)" aria-label="Повторить правку">↷</button>
 <label title="Привязка к сетке с шагом 10"><input type="checkbox" id="snapMap">Сетка</label>
 <button id="multiMap" aria-pressed="false" title="Shift и щелчок по модулям или рамка на свободном участке">Выделить</button>
-</div><span class="spacer"></span><select id="jump" aria-label="Перейти к модулю или связи" style="width:min(260px,100%)"><option value="">Перейти к модулю / связи</option></select><button id="fit">Вместить схему</button><button id="expandCanvas" type="button">+ Поле</button><span id="count" aria-live="polite"></span></div><div class="canvas-wrap" id="viewport"><div id="cameraLayer"><svg id="diagram" role="group" aria-label="Редактируемая структура менеджера" tabindex="0"></svg></div><div id="canvasLoadError" class="canvas-load-error" role="alert" hidden><p id="canvasLoadMessage"></p><button id="canvasLoadRetry" type="button">Повторить загрузку схемы</button><a id="canvasLogin" href="/" hidden>Открыть CRM</a></div><div id="relationTooltip" class="relation-tooltip" role="tooltip" hidden></div><div id="empty" class="empty" hidden>Схема пока пуста.<br>Создайте первый модуль.</div><div id="groupBar" hidden>
+</div><span class="spacer"></span><select id="jump" aria-label="Перейти к модулю или связи" style="width:min(260px,100%)"><option value="">Перейти к модулю / связи</option></select><button id="fit">Вместить схему</button><button id="expandCanvas" type="button">+ Поле</button><span id="count" aria-live="polite"></span></div><div class="canvas-wrap" id="viewport"><div id="mapGrid" aria-hidden="true"></div><div id="cameraLayer"><svg id="diagram" role="group" aria-label="Редактируемая структура менеджера" tabindex="0"></svg></div><div id="canvasLoadError" class="canvas-load-error" role="alert" hidden><p id="canvasLoadMessage"></p><button id="canvasLoadRetry" type="button">Повторить загрузку схемы</button><a id="canvasLogin" href="/" hidden>Открыть CRM</a></div><div id="relationTooltip" class="relation-tooltip" role="tooltip" hidden></div><div id="empty" class="empty" hidden>Схема пока пуста.<br>Создайте первый модуль.</div><div id="groupBar" hidden>
 <span id="batchHint" role="status"></span>
 <select id="alignMap" aria-label="Выравнивание">
 <option value="">Выровнять…</option>
@@ -873,6 +1071,7 @@ async function readDiagram(signal){
   const known=signal&&diagramSession===token?diagram?.version:undefined;
   try{
     const result=await api('/api/manager_structure',known===undefined?undefined:{known_version:known},signal);
+    if(!diagram)await mapFontsReady;
     if(token!==sessionIdentity()||signal?.aborted||(signal&&(gesture||requesting)))return false;
     let fresh=result;
     if(result?.unchanged===true){
@@ -895,7 +1094,7 @@ async function readDiagram(signal){
     throw error;
   }
 }
-async function load(fitView=false){syncEditorState();try{if(!await readDiagram()){if(!diagram)showCanvasLoadError(new Error('Сессия изменилась. Повторите загрузку.'));return}$('mode').textContent=diagram.can_edit?'Владелец · редактирование':'Просмотр';document.querySelectorAll('[data-create]').forEach(button=>button.disabled=!diagram.can_edit);populateJump();render();if(fitView)fit();refreshToolStatuses()}catch(error){if([401,403].includes(error.status))invalidateEditorAccess();notice(error.message,true);showCanvasLoadError(error);$('mode').textContent='Нет доступа'}}
+async function load(fitView=false){syncEditorState();try{if(!await readDiagram()){if(!diagram)showCanvasLoadError(new Error('Сессия изменилась. Повторите загрузку.'));return}$('mode').textContent=diagram.can_edit?'Владелец · редактирование':'Просмотр';document.querySelectorAll('[data-create]').forEach(button=>button.disabled=!diagram.can_edit);populateJump();render(fitView);refreshToolStatuses()}catch(error){if([401,403].includes(error.status))invalidateEditorAccess();notice(error.message,true);showCanvasLoadError(error);$('mode').textContent='Нет доступа'}}
 
     // @include manager_tool_dialog.js
 
@@ -915,7 +1114,19 @@ function drawLabel(g,text,cls,x,y,width,size,small=false){
   const first=small?y-(rows.length-1)*lineHeight/2:y;
   mapTitle(label,text,x,first,width,font,weight,lineHeight);
 }
+// Paths are immutable strings. Reuse their flattened geometry for crossings,
+// hit indicators, folds, camera framing and pulses. Bound arbitrary editor input.
+const wireGeometry=new Map();
 function routeSegments(path){
+  if(wireGeometry.has(path))return wireGeometry.get(path);
+  const segments=flattenRoute(path);
+  if(path?.length<=4096&&segments.length<=512){
+    if(wireGeometry.size>=256)wireGeometry.delete(wireGeometry.keys().next().value);
+    wireGeometry.set(path,segments);
+  }
+  return segments;
+}
+function flattenRoute(path){
   const tokens=String(path||'').match(/[MLHVQC]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)/g)||[],points=[];
   const midpoint=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
   const distance=(p,a,b)=>{const dx=b.x-a.x,dy=b.y-a.y,length=dx*dx+dy*dy;if(!length)return Math.hypot(p.x-a.x,p.y-a.y);const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/length));return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy)};
@@ -942,7 +1153,7 @@ function bridgePaths(relations){
   }
   return bridges
 }
-function render(){if(!diagram)return;stopCamera();prepareDesktop();const model=displayGraph();const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of model.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
+function render(fitView=false){if(!diagram)return;stopCamera();prepareDesktop();const model=displayGraph();const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of model.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:wideGraph?15:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:wideGraph?'M1 1 L9 5 L1 9 L3.2 5 Z':'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
 if(cleanView())mapFinishes(defs);
 if(wideGraph)decorateZones(stage);
 const bridges=bridgePaths(wideGraph?model.relations.filter(e=>!(e.from.startsWith('E')&&e.to.startsWith('E'))):model.relations);model.relations.forEach((edge,i)=>{const c=color(edge),g=S('g',{class:`edge ${selection?.type==='relation'&&selection.id===edge.id?'selected':''}`,'data-type':'relation','data-id':edge.id,tabindex:0,role:'button','aria-label':`${edge.id}: ${edge.from} ${edge.direction==='both'?'↔':edge.direction==='reverse'?'←':edge.direction==='none'?'—':'→'} ${edge.to} ${edge.label||''}`});g.append(S('title',{},`${edge.id} · ${edge.label||edge.from+' → '+edge.to}`));g.append(S('path',{class:'hit',d:edge.path}));const attrs={class:'wire',d:edge.path,stroke:c};if(edge.direction==='forward'||edge.direction==='both')attrs['marker-end']=`url(#arrow-${i})`;if(edge.direction==='reverse'||edge.direction==='both')attrs['marker-start']=`url(#arrow-${i})`;if(edge.kind==='event')attrs['stroke-dasharray']='6 6';g.append(S('path',attrs));if(edge.show_label!==false&&!edge.auto_hidden_label){const label=edge.id,width=Math.max(38,Math.min(edge.label_max_width||220,label.length*7.1+16));g.append(S('rect',{class:'edge-label',x:edge.label_x-width/2,y:edge.label_y-14,width,height:28,rx:5}));g.append(S('text',{x:edge.label_x-width/2+8,y:edge.label_y+5},label))}g.setAttribute('aria-describedby','relationTooltip');g.addEventListener('mouseenter',()=>showRelationTooltip(edge));g.addEventListener('focus',()=>showRelationTooltip(edge));const dismiss=()=>{if(selection?.type!=='relation'||selection.id!==edge.id)$('relationTooltip').hidden=true};g.addEventListener('mouseleave',dismiss);g.addEventListener('blur',dismiss);stage.append(g)});for(const [id,items] of bridges){const edge=model.relations.find(item=>item.id===id);for(const item of items){const dx=item.b.x-item.a.x,dy=item.b.y-item.a.y,length=Math.hypot(dx,dy),radius=Math.min(6,length*.32);if(radius<2)continue;const nx=-dy/length,ny=dx/length,from={x:item.x-dx/length*radius,y:item.y-dy/length*radius},to={x:item.x+dx/length*radius,y:item.y+dy/length*radius},control={x:item.x+nx*radius*1.8,y:item.y+ny*radius*1.8};stage.append(S('circle',{class:'bridge-mask',cx:item.x,cy:item.y,r:4.5}));stage.append(S('path',{class:'bridge',d:`M${from.x} ${from.y} Q${control.x} ${control.y} ${to.x} ${to.y}`,stroke:color(edge)}))}}
@@ -959,7 +1170,7 @@ for(const node of nodes){
   // below the child cards. Internal routes are exposed by the group inspector.
   if(wideGraph&&node.id==='E1')stage.append(...stage.querySelectorAll('.edge[data-id=L22],.edge[data-id=L24]'));
 }
-$('empty').hidden=Boolean(model.elements.length);$('count').textContent=`${model.elements.length} модулей · ${model.relations.length} связей · v${diagram.version}`;decorateConnection(stage);drawQwen();rebuildView();transform();refreshInspector();svg.dispatchEvent(new Event("maprender"));
+$('empty').hidden=Boolean(model.elements.length);$('count').textContent=`${model.elements.length} модулей · ${model.relations.length} связей · v${diagram.version}`;decorateConnection(stage);drawQwen();rebuildView();if(fitView===true)fit();else transform();refreshInspector();svg.dispatchEvent(new Event("maprender"));
 // Redraws replace SVG nodes; keep only the item that actually held keyboard focus.
 if(focusKey)[...svg.querySelectorAll('.node[data-type][data-id],.edge[data-type][data-id]')].find(item=>item.dataset.type===focusKey.type&&item.dataset.id===focusKey.id)?.focus({preventScroll:true})}
 function decorateNode(g,node){
@@ -998,7 +1209,9 @@ function transform(moving=false){
   syncEditorGrid();updateCanvasNavigation();
   if(!moving||!cleanView()||!panoramicMedia.matches)syncView();
   else if(!$('miniMap').hasAttribute('hidden'))positionMiniMap();
-  paintStage(moving);updateFlow();
+  const wasMoving=mapMotion.moving;
+  paintStage(moving);
+  if(!moving||!wasMoving)updateFlow();
   const edge=selection?.type==='relation'&&diagram?.relations.find(item=>item.id===selection.id);if(edge)showRelationTooltip(edge);else $('relationTooltip').hidden=true}
 
 function options(select,includeEmpty=false,rootsOnly=false){select.replaceChildren();if(includeEmpty)select.add(new Option('Нет',''));for(const node of diagram.elements.filter(n=>!rootsOnly||!n.parent))select.add(new Option(`${node.id} · ${node.title}`,node.id))}
@@ -1109,11 +1322,12 @@ function paintStatus(lamp,node,state){
   const source=lamp.dataset.mode==='automation'?'Автоматизации CRM'+automationStamp:'Ручная отметка';
   const text=source+' · '+label;
   if(lamp.getAttribute('fill')!==fill&&lamp.hasAttribute('fill')&&wideGraph){
-    cameraPreview.schedule();
     mapTween(lamp,[{opacity:.4},{opacity:1}],{duration:600});
   }
-  lamp.setAttribute('fill',fill);
-  lamp.querySelector('title').textContent=text;
+  if(lamp.getAttribute('fill')!==fill)lamp.setAttribute('fill',fill);
+  const title=lamp.querySelector('title');
+  if(title.textContent===text)return;
+  title.textContent=text;
   lamp.parentElement.setAttribute('aria-label',node.id+': '+node.title+'. '+text);
 }
 function setAutomation(state,stamp,status=null){

@@ -1,20 +1,10 @@
 // A read-only selection must never replace an unsaved editor draft.
 let inspected=null;
 const query=$('mapQuery'), matches=$('mapMatches'), inspector=$('mapInspector');
-// Desktop sheets reserve camera space without changing the saved diagram.
-function desktopInset(){
-  if(!desktopMedia.matches||!cleanView())return 0;
-  const dialog=$('toolDialog');
-  if(dialog.open)return dialog.classList.contains('expanded')?0:dialog.offsetWidth+32;
-  return inspector.hidden?0:inspector.offsetWidth+32;
-}
-let sheetInset=0;
-function refreshSheet(){
-  const next=desktopInset();
-  if(sheetInset===next)return;
-  sheetInset=next;
-  document.body.style.setProperty('--sheet-inset',next+'px');
-  desktopPanelChanged();
+function placeSheet(panel,target){
+  previewNeighbors(null);
+  const rect=(target?.querySelector(':scope > rect')||target)?.getBoundingClientRect();
+  panel.dataset.side=rect&&(rect.left+rect.right)>innerWidth?'left':'right';
 }
 function sheetGrip(panel,name,minimum,maximum){
   const handle=textElement('span','','sheet-grip');
@@ -24,6 +14,7 @@ function sheetGrip(panel,name,minimum,maximum){
   handle.setAttribute('aria-orientation','vertical');
   handle.setAttribute('aria-valuemin',minimum);
   handle.setAttribute('aria-valuemax',maximum);
+  const onLeft=()=>panel.dataset.side==='left';
   const apply=width=>{
     panel.style.setProperty('--sheet-width',Math.max(minimum,Math.min(width,maximum))+'px');
   };
@@ -31,14 +22,14 @@ function sheetGrip(panel,name,minimum,maximum){
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
     e.preventDefault();
     e.stopPropagation();
-    apply(e.key==='Home'?minimum:e.key==='End'?maximum:panel.offsetWidth+(e.key==='ArrowLeft'?20:-20));
+    apply(e.key==='Home'?minimum:e.key==='End'?maximum:panel.offsetWidth+((e.key==='ArrowRight')===onLeft()?20:-20));
   };
   handle.onpointerdown=e=>{
     if(e.button!==0)return;
     handle.setPointerCapture(e.pointerId);
   };
   handle.onpointermove=e=>{
-    if(handle.hasPointerCapture(e.pointerId))apply(innerWidth-16-e.clientX);
+    if(handle.hasPointerCapture(e.pointerId))apply((onLeft()?e.clientX:innerWidth-e.clientX)-16);
   };
   handle.ondblclick=()=>panel.style.removeProperty('--sheet-width');
   if(panel===inspector)panel.prepend(handle);
@@ -50,12 +41,10 @@ const sheetObserver=new ResizeObserver(entries=>{
     const grip=target.querySelector('.sheet-grip');
     if(grip&&grip.offsetWidth)grip.setAttribute('aria-valuenow',target.offsetWidth);
   }
-  refreshSheet();
 });
 sheetGrip($('toolDialog'),'Ширина инструкции',560,900);
 sheetObserver.observe($('toolDialog'));
 sheetObserver.observe(inspector);
-desktopMedia.addEventListener('change',refreshSheet);
 function setLegend(open){
   $('legendToggle').setAttribute('aria-expanded',String(open));
   $('mapLegend').hidden=!open;
@@ -83,6 +72,11 @@ function inspectItem(type,id,center=false){
   matches.hidden=true;
   query.value='';
   if(!inspected||inspected.id!==id)expandedTrail=false;
+  if(!center){
+    previousCamera=null;
+    if(cameraFrame){stopCamera();transform()}
+  }
+  placeSheet(inspector,center?null:(type==='element'?viewNodes:viewEdges).get(id));
   inspected={type,id};
   visit(type,id);
   for(const key of type==='element'?[id]:[obj.from,obj.to]){
@@ -102,40 +96,122 @@ function inspectItem(type,id,center=false){
 }
 function refreshInspector(){
   drawInspector();
-  cameraPreview.schedule();
-  refreshSheet();
+  if(!inspected)restoreSearchCamera();
   updateFlow();
 }
-// A hover preview never changes the inspector, camera or keyboard selection.
-let previewNode=null;
+// A single, non-interactive tooltip for both pointer and keyboard navigation.
+const nodeHint=textElement('div','');
+nodeHint.id='nodeHint';
+nodeHint.setAttribute('role','tooltip');
+nodeHint.hidden=true;
+document.body.append(nodeHint);
+let previewNode=null,hintTimer;
+function refreshNodeHint(){
+  if(!previewNode||nodeHint.hidden)return;
+  if(!previewNode.isConnected||diagramSession!==sessionIdentity()||previewNode.closest('.is-hidden')){
+    previewNeighbors(null);
+    return;
+  }
+  const id=previewNode.dataset.id,obj=byId.get(id);
+  let status='';
+  if(id==='A2'&&qwenAnchor()&&qData.state==='running'&&qData.current?.id){
+    status='Делегировано Qwen · '+duration(qData.current.seconds);
+  }else if(obj&&modeFor(obj)!=='none'){
+    const [,label]=lampStates[stateFor(obj)]||lampStates.unknown;
+    status=(modeFor(obj)==='manual'?'Ручная отметка · ':'')+label;
+  }else if(!obj&&qwenAnchor()){
+    status=qStates[qData.state]||qStates.unknown;
+    const gpu=qData.gpu;
+    if(id==='Q2'&&gpu?.total_mib>0&&Number.isFinite(gpu.used_mib))
+      status+=' · VRAM '+(gpu.used_mib/1024).toFixed(1)+' / '+(gpu.total_mib/1024).toFixed(1)+' ГиБ';
+  }
+  if(nodeHint.lastChild.textContent!==status)nodeHint.lastChild.textContent=status;
+}
+function showNodeHint(node,counts){
+  if(previewNode!==node||!node.isConnected||document.hidden||mapMotion.moving||diagramSession!==sessionIdentity())return;
+  const id=node.dataset.id,obj=byId.get(id);
+  const heading=textElement('strong',obj?.title||node.getAttribute('aria-label').slice(id.length+1));
+  heading.prepend(textElement('b',id));
+  const description=obj?(obj.description||obj.lines?.[0]||''):id==='Q1'?'Передача задания локальной модели':'Выполнение задания на сервере';
+  const links=textElement('small','');
+  links.append(textElement('span','Входящих '+counts.in),textElement('span','Исходящих '+counts.out));
+  if(counts.none)links.append(textElement('span','Прочих '+counts.none));
+  nodeHint.style.setProperty('--tone',node.style.getPropertyValue('--tone'));
+  nodeHint.replaceChildren(heading);
+  if(description)nodeHint.append(textElement('p',description.slice(0,220)));
+  nodeHint.append(links,textElement('div','','hint-state'));
+  nodeHint.hidden=false;
+  refreshNodeHint();
+  if(nodeHint.hidden)return;
+  const r=node.querySelector(':scope > rect').getBoundingClientRect(),w=nodeHint.offsetWidth,h=nodeHint.offsetHeight;
+  const x=(r.left+r.right-w)/2,y=(r.top+r.bottom-h)/2;
+  // Prefer a free gutter. If there is no empty spot, cover as little as
+  // possible of the other cards and always leave the current one readable.
+  const positions=[[r.right+14,y],[r.left-14-w,y],[x,r.bottom+14],[x,r.top-14-h],
+    [r.left-14-w,r.top-14-h],[r.right+14,r.top-14-h],[r.left-14-w,r.bottom+14],[r.right+14,r.bottom+14]];
+  const cards=[...$('stage').querySelectorAll('.node:not(.is-hidden,.in-shell)>rect:first-of-type')]
+    .map(el=>el.getBoundingClientRect());
+  let best=Infinity;
+  for(const [left,top] of positions){
+    const cx=Math.max(14,Math.min(innerWidth-w-14,left)),cy=Math.max(76,Math.min(innerHeight-h-90,top));
+    if(cx+w>r.left&&cx<r.right&&cy+h>r.top&&cy<r.bottom)continue;
+    let covered=0;
+    for(const b of cards)covered+=Math.max(0,Math.min(cx+w,b.right)-Math.max(cx,b.left))*
+      Math.max(0,Math.min(cy+h,b.bottom)-Math.max(cy,b.top));
+    if(covered>=best)continue;
+    best=covered;
+    nodeHint.style.left=Math.round(cx)+'px';
+    nodeHint.style.top=Math.round(cy)+'px';
+    if(!best)break;
+  }
+  if(Number.isFinite(best))node.setAttribute('aria-describedby',nodeHint.id);
+  else nodeHint.hidden=true;
+}
 function previewNeighbors(node){
   if(node===previewNode)return;
+  clearTimeout(hintTimer);
+  if(previewNode)previewNode.removeAttribute('aria-describedby');
+  nodeHint.hidden=true;
+  nodeHint.replaceChildren();
   previewNode=node;
   const stage=$('stage');
-  stage?.querySelectorAll('.nearby').forEach(g=>g.classList.remove('nearby'));
+  for(const g of stage?.querySelectorAll('.nearby')||[]){
+    g.classList.remove('nearby');
+    g.removeAttribute('data-way');
+  }
   stage?.classList.toggle('spotlight',Boolean(node));
   if(!node||!stage)return;
-  const id=node.dataset.id;
+  const id=node.dataset.id,counts={in:0,out:0,none:0};
   node.classList.add('nearby');
   for(const edge of displayGraph().relations){
     if(edge.from!==id&&edge.to!==id)continue;
-    viewEdges.get(edge.id)?.classList.add('nearby');
+    const dir=edge.direction==='none'||edge.direction==='both'?edge.direction:
+      (edge.from===id)!==(edge.direction==='reverse')?'out':'in';
+    if(dir==='both'){counts.in++;counts.out++}else counts[dir]++;
+    const line=viewEdges.get(edge.id);
+    line.classList.add('nearby');
+    line.dataset.way=dir;
     for(const key of [edge.from,edge.to]){
       viewNodes.get(key)?.classList.add('nearby');
       viewNodes.get(byId.get(key)?.parent)?.classList.add('nearby');
     }
   }
-  // The model branch is one relay. Keep the entire path legible from either end.
-  if(['A2','Q1','Q2'].includes(id))for(const key of ['A2','Q1','Q2']){
-    stage.querySelector('.node[data-id="'+key+'"]')?.classList.add('nearby');
+  if(['A2','Q1','Q2'].includes(id)&&qwenAnchor()){
+    if(id!=='Q2')counts.out++;
+    if(id!=='A2')counts.in++;
+    for(const key of ['A2','Q1','Q2'])stage.querySelector('.node[data-id="'+key+'"]')?.classList.add('nearby');
   }
+  hintTimer=setTimeout(()=>showNodeHint(node,counts),250);
 }
-$('diagram').addEventListener('pointerover',event=>{
-  if(!inspected&&desktopMedia.matches&&cleanView()&&!pan)
-    previewNeighbors(event.target.closest('.node'));
-});
-for(const event of ['pointerleave','pointerdown','maprender'])
+function beginPreview(event){
+  if(inspected||!desktopMedia.matches||!cleanView()||pan||mapMotion.moving||event.pointerType==='touch')return;
+  const node=event.target.closest('.node');
+  previewNeighbors(event.target.closest('.status-light,.fold,.structure-button,.inner-view')?null:node);
+}
+for(const event of ['pointerover','focusin'])$('diagram').addEventListener(event,beginPreview);
+for(const event of ['pointerleave','pointerdown','focusout','maprender'])
   $('diagram').addEventListener(event,()=>previewNeighbors(null));
+for(const event of ['resize','blur','storage'])window.addEventListener(event,()=>previewNeighbors(null));
 function drawInspector(){
   previewNeighbors(null);
   const stage=$('stage');
@@ -294,7 +370,7 @@ function searchMap(){
         const {width,height}=group.querySelector('rect').getBBox();
         const dx=group.transform.baseVal.getItem(0).matrix.e;
         focusItem('element',{x:anchor.x+dx,y:anchor.y,width,height});
-        group.focus();
+        group.focus({preventScroll:true});
         group.dispatchEvent(new MouseEvent('click'));
       };
       if(group.dataset.id.toLowerCase()===term)matches.prepend(button);else matches.append(button);
@@ -302,6 +378,9 @@ function searchMap(){
   }
   if(!matches.childElementCount)matches.textContent='Совпадений нет';
 }
+$('qwenPanel').addEventListener('close',()=>{
+  if(!inspected)restoreSearchCamera();
+});
 query.addEventListener('input',()=>{
   setLegend(false);
   inspected=null;
