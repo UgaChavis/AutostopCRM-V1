@@ -429,6 +429,8 @@ class JsonStore:
         self._context_snapshot_state: dict | None = None
         self._inventory_context_source = None
         self._search_snapshot = None
+        self._profile_cards = None
+        self._cold_card_signature = None
         self._search_client_profiles: _SearchClientProfiles | None = None
         self._committed_card_source = None
         self._pending_committed_payload = None
@@ -760,52 +762,19 @@ class JsonStore:
         elif not _SNAPSHOT_REQUIRES_FILE_LOCK:
             from .readonly_context_snapshot import read_posix_committed_card_snapshot
 
+            if self._cold_card_signature is not None and not committed_only:
+                from .committed_context import warm_posix_card_source
+
+                warm_posix_card_source(self)
             result = read_posix_committed_card_snapshot(self, card_id)
             if result is not None:
                 return result
         return None if committed_only else self._read_context_bundle_snapshot(domains=("events",))
 
-    def _prime_committed_card_source(self, payload):
-        """Cache detached source data only when the committed bytes match the file."""
-        from .readonly_context_snapshot import (
-            _ENCODER_ENFORCES_STATE_DEPTH,
-            CommittedCardSource,
-            reject_deeply_nested_native_json,
-        )
+    def _prime_committed_card_source(self, payload, *, state=None):
+        from .committed_context import prime_committed_card_source
 
-        if payload is None:
-            self._committed_card_source = None
-            return
-        signature = self._repair_order_file_signature()
-        if signature is None or signature != self._validated_state_signature:
-            self._committed_card_source = None
-            return
-        cached = self._committed_card_source
-        if cached is not None and cached[0] == signature and cached[1] == payload:
-            return
-        if (
-            read_bytes_limited(
-                self._state_file, max_bytes=JSON_STORE_STATE_MAX_BYTES, label="state file"
-            )
-            != payload
-            or signature != self._repair_order_file_signature()
-        ):
-            self._committed_card_source = None
-            return
-        decoded = orjson.loads(payload)
-        if not isinstance(decoded, dict):
-            self._committed_card_source = None
-            return
-        # Only payloads emitted by orjson qualify. Its encoder rejects integers
-        # the decoder cannot preserve, and is probed for the state depth limit.
-        # If the depth property is unavailable, apply the complete depth walk.
-        if not _ENCODER_ENFORCES_STATE_DEPTH:
-            reject_deeply_nested_native_json(decoded)
-        source = CommittedCardSource(self, decoded)
-        if signature != self._repair_order_file_signature():
-            self._committed_card_source = None
-            return
-        self._committed_card_source = (signature, payload, source)
+        prime_committed_card_source(self, payload, state=state)
 
     def read_repair_order_cards_snapshot(self) -> list[Card]:
         """Return detached order models; callers may safely change them."""
@@ -1003,6 +972,11 @@ class JsonStore:
                     "settings": settings,
                 }
                 self._set_read_cache(bundle, self._state_signature(), state)
+                # Only a completely normalized generation can use the one-card
+                # projection. Legacy or externally replaced files still go through
+                # the full context path until they have been validated.
+                if self._read_cache_signature == self._validated_state_signature:
+                    self._cold_card_signature = self._read_cache_signature
                 self._log_slow_operation("read_bundle", started_at)
                 return bundle, self._read_cache_signature
 
@@ -1101,6 +1075,7 @@ class JsonStore:
                 record_timing("serialize", state_conversion_ms)
                 json_serialize_ms, write_ms = self._write_state(state)
                 self._set_read_cache(bundle, self._validated_state_signature, state)
+                self._cold_card_signature = self._validated_state_signature
                 total_ms = (time.perf_counter() - started_at) * 1000
                 record_timing("storage", total_ms)
                 self._log_write_metrics(
@@ -1181,7 +1156,7 @@ class JsonStore:
                 source_bundle.update(bundle)
                 self._set_read_cache(source_bundle, self._validated_state_signature, state)
                 try:
-                    self._prime_committed_card_source(self._pending_committed_payload)
+                    self._prime_committed_card_source(self._pending_committed_payload, state=state)
                 except Exception:
                     # A committed write must never be reported as failed because
                     # an optional read cache could not be prepared.
@@ -1515,6 +1490,22 @@ class JsonStore:
                 version = self._card_storage_version(item)
             else:
                 version = getattr(item, "updated_at", None)
+            if isinstance(item, CashTransaction):
+                # Transactions have no updated_at. Reuse their private storage
+                # dictionaries only when every field still has the same value and
+                # type, including in-place changes to a previously read model.
+                payload = converter(item)
+                cached = previous.get(id(item))
+                if (
+                    cached is not None
+                    and cached[0] is item
+                    and cached[2] == payload
+                    and all(cached[2][key] is value for key, value in payload.items())
+                ):
+                    payload = cached[2]
+                current[id(item)] = (item, None, payload)
+                payloads.append(payload)
+                continue
             if version is None:
                 payloads.append(converter(item))
                 continue
@@ -1825,6 +1816,7 @@ class JsonStore:
         self._context_snapshot_signature = None
         self._context_snapshots.clear()
         self._context_snapshot_state = None
+        self._cold_card_signature = None
         self._committed_card_source = None
         self._pending_committed_payload = None
         self._trusted_card_versions.clear()
@@ -1877,6 +1869,7 @@ class JsonStore:
         self._context_snapshot_state = None
         self._repair_order_snapshot_signature = None
         self._repair_order_snapshot_cards = None
+        self._cold_card_signature = None
         self._read_cache_signature = signature
         self._read_cache_bundle = bundle
         try:

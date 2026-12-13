@@ -573,16 +573,71 @@ def read_posix_committed_card_snapshot(store, card_id):
     return None
 
 
+def _input_digest(value):
+    # Include key order and scalar types, even for external replacements with
+    # unchanged versions. The fast JSON encoder maps non-finite values to null.
+    return hashlib.sha256(
+        json.dumps(value, separators=(",", ":"), allow_nan=False).encode("ascii")
+    ).digest()
+
+
+def _card_inputs(state):
+    rows = state.get("cards")
+    if not isinstance(rows, list):
+        return None
+    try:
+        return _input_digest(state.get("columns")), tuple(_input_digest(row) for row in rows)
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def _stable_card_rows(rows):
+    return all(
+        isinstance(row.get("id"), str)
+        and row["id"]
+        and parse_datetime(row.get("created_at"))
+        and parse_datetime(row.get("updated_at"))
+        for row in rows
+    )
+
+
+def _refresh_search_cards(store, previous, rows, columns):
+    """Reuse detached read-only models, never the writer's mutable bundle."""
+    snapshot, old_keys, new_keys = previous
+    previous_rows = dict(zip(snapshot._cards, old_keys, strict=True))
+    previous_cards = {card.id: card for card in snapshot["cards"]}
+    valid_columns = {column.id for column in columns}
+    cards = []
+    for index, (row, key) in enumerate(zip(rows, new_keys, strict=True)):
+        old = previous_cards.get(row["id"])
+        if (
+            old is not None
+            and previous_rows[row["id"]] == key
+            and type(row.get("position")) is int
+            and row["position"] == old.position
+        ):
+            # Normalization may change the position even on untouched rows.
+            cards.append(copy(old))
+        else:
+            cards.append(
+                Card.from_dict(
+                    deepcopy(row),
+                    valid_columns=valid_columns,
+                    default_column=columns[0].id,
+                    fallback_position=index,
+                )
+            )
+    cards, _ = store._apply_card_retention(cards)
+    store._normalize_card_positions(cards)
+    return cards
+
+
 @measure_timing("client_search_snapshot")
 def build_search_snapshot(store, state):
-    # Reuse only identical input to both search projections. Version fields
-    # alone are insufficient for external replacements or legacy imports.
-    fields = (state.get("clients"), state.get("cards"), state.get("columns"))
+    card_inputs = _card_inputs(state)
     try:
-        digest = hashlib.sha256(
-            json.dumps(fields, separators=(",", ":"), allow_nan=False).encode("ascii")
-        ).digest()
-    except (ValueError, RecursionError):
+        digest = (_input_digest(state.get("clients")), card_inputs) if card_inputs else None
+    except (TypeError, ValueError, RecursionError):
         digest = None
     cached = store._search_snapshot
     if digest and cached is not None and digest == cached[0]:
@@ -593,27 +648,37 @@ def build_search_snapshot(store, state):
         snapshot._events = _index(snapshot._raw_events)
         store._search_snapshot = digest, snapshot
         return snapshot
+    known_clients = None
+    previous_cards = None
+    if cached is not None and digest:
+        (old_clients, old_cards), previous = cached
+        if old_clients == digest[0]:
+            known_clients = previous["clients"]
+        if not previous.search_cards_need_retention and old_cards[0] == card_inputs[0]:
+            previous_cards = previous, old_cards[1], card_inputs[1]
     store._search_snapshot = None
     snapshot = build_context_snapshot(
         store,
         state,
         ("client_search", "client_search_cards", "clients"),
         read_search_clients=store._read_search_client_profiles,
+        known_clients=known_clients,
+        previous_cards=previous_cards,
     )
     profiles = store._search_client_profiles
     if (
         digest
         and profiles
         and profiles[1] is snapshot["clients"]
-        and all(
-            row.get("id") and row.get("created_at") and row.get("updated_at") for row in fields[1]
-        )
+        and _stable_card_rows(state["cards"])
     ):
         store._search_snapshot = digest, snapshot
     return snapshot
 
 
-def build_context_snapshot(store, state, domains, *, read_search_clients=None):
+def build_context_snapshot(
+    store, state, domains, *, read_search_clients=None, known_clients=None, previous_cards=None
+):
     if domains == ("inventory",):
         try:
             validate_state_shape(state)
@@ -661,7 +726,9 @@ def build_context_snapshot(store, state, domains, *, read_search_clients=None):
     search_cards_need_retention = False
     clients = []
     profile_clients = None
-    if "client_search" in domains:
+    if known_clients is not None:
+        clients = known_clients
+    elif "client_search" in domains:
         _require_raw_search_identities(raw_clients, unique=True)
         if not _safe_to_detach_shallow_json(raw_clients):
             # Tracing can require a copy even when JSON fingerprints remain safe.
@@ -677,19 +744,33 @@ def build_context_snapshot(store, state, domains, *, read_search_clients=None):
         cards_index = _index(raw_cards)
     if needs_cards:
         columns, _ = store._normalize_columns(state)
+        profile_key = _card_inputs(state) if domains == ("client_profile",) else None
+        profile_cache = getattr(store, "_profile_cards", None)
         if cards_index is not None and any(len(rows) > 1 for rows in cards_index.values()):
             # Check candidate relations against the complete source before retention
             # can remove one side of a collision.
             cards = _search_cards_before_retention(deepcopy(raw_cards), columns)
             search_cards_need_retention = True
+        elif previous_cards and previous_cards[1] == previous_cards[2]:
+            cards = previous_cards[0]["cards"]
+        elif profile_key and profile_cache is not None and profile_key == profile_cache[0]:
+            cards = profile_cache[1]
         elif _safe_to_detach_shallow_json(raw_cards):
-            # Detach nested order history without serializing cards for a repair check.
-            cards, _ = store._normalize_cards(
-                {"cards": raw_cards},
-                columns,
-                detach_order_history=True,
-                compare_storage=False,
+            cards = (
+                _refresh_search_cards(store, previous_cards, raw_cards, columns)
+                if previous_cards
+                else None
             )
+            if cards is None:
+                # Detach nested order history without serializing cards for a repair check.
+                cards, _ = store._normalize_cards(
+                    {"cards": raw_cards},
+                    columns,
+                    detach_order_history=True,
+                    compare_storage=False,
+                )
+            if profile_key and _stable_card_rows(raw_cards):
+                store._profile_cards = profile_key, cards
         else:
             cards, _ = store._normalize_cards(
                 {"cards": deepcopy(raw_cards)}, columns, compare_storage=False

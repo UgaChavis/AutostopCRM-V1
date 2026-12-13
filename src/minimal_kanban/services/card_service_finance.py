@@ -561,9 +561,20 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 },
             }
 
+    def _attach_cashbox_view(self, result: dict, bundle: dict, cashbox_id: str) -> None:
+        # A projection failure after commit must never turn an acknowledged
+        # command into an ambiguous write. Old clients already perform a read.
+        try:
+            self._finance_read_core.attach_committed_view(result, bundle, cashbox_id)
+        except Exception:
+            self._logger.warning("cashbox_post_commit_view_unavailable")
+
     def create_cashbox_transfer(self, payload: dict | None = None) -> dict:
         with self._lock:
             payload = payload or {}
+            include_view = self._validated_optional_bool(
+                payload, "include_cashbox_view", default=False
+            )
             bundle = self._read_bundle_for_update("cashboxes")
             cashboxes = self._ordered_cashboxes(bundle["cashboxes"])
             transactions = bundle["cash_transactions"]
@@ -671,12 +682,15 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 cash_transactions=transactions,
                 events=events,
             )
-            return {
+            result = {
                 "from_cashbox": self._serialize_cashbox(source_cashbox, transactions),
                 "to_cashbox": self._serialize_cashbox(target_cashbox, transactions),
                 "source_transaction": self._serialize_cash_transaction(source_transaction),
                 "target_transaction": self._serialize_cash_transaction(target_transaction),
             }
+        if include_view:
+            self._attach_cashbox_view(result, bundle, source_cashbox.id)
+        return result
 
     def delete_cashbox(self, payload: dict | None = None) -> dict:
         with self._lock:
@@ -1103,6 +1117,9 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
     def create_cash_transaction(self, payload: dict | None = None) -> dict:
         with self._lock:
             payload = payload or {}
+            include_view = self._validated_optional_bool(
+                payload, "include_cashbox_view", default=False
+            )
             bundle = self._read_bundle_for_update("cashboxes")
             cashboxes = bundle["cashboxes"]
             transactions = bundle["cash_transactions"]
@@ -1180,10 +1197,13 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 cash_transactions=transactions,
                 events=events,
             )
-            return {
+            result = {
                 "cashbox": self._serialize_cashbox(cashbox, transactions),
                 "transaction": self._serialize_cash_transaction(transaction),
             }
+        if include_view:
+            self._attach_cashbox_view(result, bundle, cashbox.id)
+        return result
 
     def create_employee_salary_transaction(self, payload: dict | None = None) -> dict:
         with self._lock:

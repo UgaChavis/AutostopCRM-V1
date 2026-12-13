@@ -28,7 +28,7 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
             payload["data"]["meta"]["notification_unavailable"] = True
             route.fulfill(response=response, json=payload)
 
-        self.page.route("**/api/list_cashboxes?limit=200", with_unavailable_notification)
+        self.page.route("**/api/get_cashbox?view=workspace**", with_unavailable_notification)
         button = self.page.locator("#cashboxesButton")
         button.click()
         self.page.locator("#cashboxesList [data-cashbox-id]").first.wait_for()
@@ -419,8 +419,17 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
     def test_confirmed_income_with_failed_refresh_retries_only_the_read(self) -> None:
         cashbox_id = self.open_cashbox()
         self.fill_transaction()
+
+        def omit_optional_view(route):
+            response = route.fetch()
+            payload = response.json()
+            self.assertIn("cashbox_view", payload["data"])
+            del payload["data"]["cashbox_view"]
+            route.fulfill(response=response, json=payload)
+
+        self.page.route("**/api/create_cash_transaction", omit_optional_view)
         self.page.route(
-            "**/api/list_cashboxes?**",
+            "**/api/get_cashbox?view=workspace**",
             lambda route: route.fulfill(
                 status=503,
                 content_type="application/json",
@@ -435,12 +444,127 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
         self.page.locator("#cashboxIncomeButton").click()
         self.finish_transaction()
         self.assertEqual(self.page.locator("#cashboxAmountInput").input_value(), "17.35")
-        self.page.unroute("**/api/list_cashboxes?**")
+        self.page.unroute("**/api/get_cashbox?view=workspace**")
         self.page.locator("#cashboxIncomeButton").click()
         self.finish_transaction()
         self.assertEqual(self.writes.count("create_cash_transaction"), 1)
         self.assertEqual(len(self.cashbox(cashbox_id)["transactions"]), self.transaction_count + 1)
         self.assertEqual(self.page.locator("#cashboxAmountInput").input_value(), "")
+
+    def test_desktop_open_and_post_use_one_consistent_response_each(self) -> None:
+        self.load_board()
+        self.page.evaluate("stopSnapshotPolling()")
+        reads = []
+        self.page.on(
+            "request",
+            lambda req: (
+                reads.append(req.url)
+                if "/api/get_cashbox?" in req.url or "/api/list_cashboxes?limit=200" in req.url
+                else None
+            ),
+        )
+        self.page.click("#cashboxesButton")
+        self.page.wait_for_function("state.activeCashbox && !state.cashboxesLoadController")
+        self.assertEqual(len(reads), 1)
+        self.assertIn("view=workspace", reads[0])
+        self.assertEqual(
+            self.page.evaluate(
+                """() => {
+                    const view = structuredClone({
+                        cashboxes: state.cashboxes, detail: state.activeCashbox
+                    });
+                    const valid = () => cashboxViewHasPage(view, state.activeCashboxId);
+                    const result = [valid()];
+                    const meta = view.detail.meta;
+                    meta.has_more = !meta.has_more;
+                    result.push(valid());
+                    meta.has_more = !meta.has_more;
+                    view.cashboxes.push(view.cashboxes[0]);
+                    return [...result, valid()];
+                }"""
+            ),
+            [True, False, False],
+        )
+        box_id = self.page.evaluate("state.activeCashboxId")
+        self.fill_transaction()
+        self.page.click("#cashboxIncomeButton")
+        self.finish_transaction()
+        self.assertEqual(self.page.locator("#cashboxAmountInput").input_value(), "")
+        self.assertEqual(len(reads), 1)
+        stored = self.cashbox(box_id)
+        self.assertEqual(
+            self.page.evaluate("state.activeCashbox.statistics"),
+            stored["cashbox"]["statistics"],
+        )
+        self.assertEqual(
+            self.page.evaluate("state.activeCashbox.transactions.map(row => row.id)"),
+            [row["id"] for row in stored["transactions"][:100]],
+        )
+
+    def test_late_cashbox_page_cannot_change_selection_or_unlock_another_box(self) -> None:
+        first = self.open_cashbox()
+        other = self.page.evaluate("id => state.cashboxes.find(box => box.id !== id).id", first)
+        self.fill_transaction()
+        held = []
+        self.page.route(
+            "**/api/get_cashbox?cashbox_id=" + other + "&**", lambda route: held.append(route)
+        )
+        self.page.click(f'#cashboxesList [data-cashbox-id="{other}"]')
+        self.await_held_request(held)
+        self.assertTrue(self.page.locator("#cashboxIncomeButton").is_disabled())
+        self.page.evaluate("window.staleCashRead = state.cashboxesLoadController")
+        self.page.press("#cashboxAmountInput", "Enter")
+        self.assertTrue(
+            self.page.evaluate(
+                "!state.activeCashbox && !state.cashboxMoneyRequest && !window.staleCashRead.signal.aborted"
+            )
+        )
+        held.pop().fulfill(status=503, json={"ok": False, "error": {"message": "Offline"}})
+        self.page.wait_for_function("!state.cashboxesLoadController")
+        self.page.press("#cashboxAmountInput", "Enter")
+        self.page.evaluate("() => createCashboxTransaction('expense')")
+        self.assertTrue(self.page.evaluate("!state.activeCashbox && !state.cashboxMoneyRequest"))
+        self.assertNotIn("create_cash_transaction", self.writes)
+        self.page.click(f'#cashboxesList [data-cashbox-id="{other}"]')
+        self.await_held_request(held)
+        self.page.evaluate("window.staleCashRead = state.cashboxesLoadController")
+        self.page.click(f'#cashboxesList [data-cashbox-id="{first}"]')
+        self.page.wait_for_function("!state.cashboxesLoadController")
+        self.assertTrue(self.page.evaluate("window.staleCashRead.signal.aborted"))
+        held.pop().fulfill(
+            json={"ok": True, "data": {"cashbox": {"id": other, "name": "Outdated"}}}
+        )
+        self.assertEqual(self.page.evaluate("state.activeCashbox.cashbox.id"), first)
+        self.assertEqual(self.page.locator("#cashboxAmountInput").input_value(), "17.35")
+        self.assertNotIn("Outdated", self.page.locator("#cashboxDetailTitle").inner_text())
+
+    def test_transfer_with_stale_destination_projection_rereads_without_reposting(self) -> None:
+        first = self.open_transfer()
+        second = self.page.evaluate("state.cashboxTransferDraft.targetId")
+        reads = []
+        self.page.on(
+            "request",
+            lambda req: reads.append(req.url) if "/api/get_cashbox?" in req.url else None,
+        )
+
+        def stale_target(route):
+            response = route.fetch()
+            payload = response.json()
+            boxes = payload["data"]["cashbox_view"]["cashboxes"]
+            next(box for box in boxes if box["id"] == second)["updated_at"] = "old"
+            route.fulfill(response=response, json=payload)
+
+        self.page.route("**/api/create_cashbox_transfer", stale_target)
+        self.page.click("#cashboxTransferConfirmButton")
+        self.page.wait_for_function("!state.cashboxMoneyRequest")
+        self.assertEqual(self.writes.count("create_cashbox_transfer"), 1)
+        self.assertEqual(len(reads), 1)
+        self.assertIn("view=workspace", reads[0])
+        for box_id in (first, second):
+            self.assertEqual(
+                self.page.evaluate("id => state.cashboxes.find(box => box.id === id)", box_id),
+                self.cashbox(box_id)["cashbox"],
+            )
 
     def open_transfer(self) -> str:
         cashbox_id = self.open_cashbox()

@@ -59,6 +59,10 @@ class ClientsProfileBrowserTests(UiBrowserTestCase):
 
     def test_lost_update_reply_verifies_normalized_data_without_repeating_write(self) -> None:
         self.create_client_and_open("Client profile update once")
+        reads = []
+        self.page.on(
+            "request", lambda req: reads.append(req.url) if "/api/get_client?" in req.url else None
+        )
         self.page.locator("#clientDisplayNameInput").fill("  Client profile updated once  ")
         self.page.locator("#clientPhoneInput").fill("8 999 123 45 67")
         self.page.locator("#clientPhoneAddButton").click()
@@ -71,12 +75,70 @@ class ClientsProfileBrowserTests(UiBrowserTestCase):
         self.page.route("**/api/update_client", lose_reply)
         self.save_profile()
         self.assertEqual(self.writes.count("update_client"), 1)
+        self.assertEqual(len(reads), 1)
         self.assertEqual(
             self.page.locator("#clientDisplayNameInput").input_value(),
             "Client profile updated once",
         )
         self.assertTrue(self.page.locator("#clientSaveButton").is_disabled())
         self.assertEqual(self.page.locator("[data-client-phone-input]").count(), 1)
+
+    def save_while_reranking(self):
+        client_id = self.create_client_and_open("SYNTHETIC FILTER BEFORE")
+        self.page.locator("#clientsSearchInput").fill("SYNTHETIC FILTER BEFORE")
+        self.page.wait_for_function("state.clientsMetaState?.query === 'SYNTHETIC FILTER BEFORE'")
+        self.page.locator("#clientDisplayNameInput").fill("SYNTHETIC RENAMED")
+        self.page.locator("#clientPhoneInput").fill("89000000002")
+        held = []
+        self.page.route("**/api/search_clients?**", lambda route: held.append(route))
+        with self.page.expect_request("**/api/search_clients?**"):
+            self.page.locator("#clientSaveButton").click()
+        self.page.wait_for_function("!state.clientMutationRequest", timeout=5000)
+        self.assertFalse(self.page.locator("#clientCommentInput").is_disabled())
+        self.assertEqual(self.page.evaluate("state.clientsActiveProfile.client.id"), client_id)
+        self.assertEqual(
+            self.page.evaluate("state.clientsActiveProfile.client.display_name"),
+            "SYNTHETIC RENAMED",
+        )
+        self.assertEqual(
+            self.page.evaluate("state.clientsActiveProfile.client.phone"), "89000000002"
+        )
+        self.page.locator("#clientCommentInput").fill("SYNTHETIC DRAFT")
+        return client_id, held.pop()
+
+    def test_filtered_save_finishes_before_reranking_and_preserves_next_draft(self):
+        client_id, pending = self.save_while_reranking()
+        pending.continue_()
+        self.page.wait_for_function("state.clientsLoaded && state.clientsMetaState?.total === 0")
+        self.assertEqual(self.page.locator("#clientCommentInput").input_value(), "SYNTHETIC DRAFT")
+        self.assertEqual(self.page.evaluate("state.clientsActiveId"), client_id)
+        self.assertEqual(self.writes.count("update_client"), 1)
+
+    def test_cleared_filter_ignores_late_search_after_save(self):
+        client_id, pending = self.save_while_reranking()
+        self.page.locator("#clientsSearchInput").fill("")
+        self.page.wait_for_function("state.clientsMetaState?.include_stats === false")
+        with self.page.expect_response("**/api/search_clients?**") as response:
+            pending.continue_()
+        response.value.body()
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.evaluate("state.clientsQuery"), "")
+        self.assertFalse(self.page.evaluate("state.clientsMetaState.include_stats"))
+        self.assertEqual(self.page.evaluate("state.clientsActiveId"), client_id)
+        self.assertEqual(self.page.locator("#clientCommentInput").input_value(), "SYNTHETIC DRAFT")
+        self.assertEqual(self.writes.count("update_client"), 1)
+
+    def test_changed_operator_ignores_late_search_after_save(self):
+        _, pending = self.save_while_reranking()
+        self.page.evaluate("clearOperatorSession()")
+        with self.page.expect_response("**/api/search_clients?**") as response:
+            pending.continue_()
+        response.value.body()
+        self.page.wait_for_timeout(100)
+        self.assertEqual(self.page.evaluate("state.clientsActiveId"), "")
+        self.assertFalse(self.page.evaluate("state.clientsLoaded"))
+        self.assertIsNone(self.page.evaluate("state.clientsMetaState"))
+        self.assertEqual(self.writes.count("update_client"), 1)
 
     def test_profile_refresh_keeps_controls_locked_until_confirmed_data_is_rendered(self) -> None:
         self.create_client_and_open("Client profile refreshing")

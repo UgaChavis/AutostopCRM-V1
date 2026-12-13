@@ -23,56 +23,9 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         include_markdown: bool = True,
         compact_groups: bool = False,
     ) -> dict[str, object]:
-        entries: list[dict[str, object]] = []
-        for item in transactions:
-            created_at = self._cash_transaction_business_datetime(item.created_at)
-            cashbox = cashboxes_by_id.get(item.cashbox_id)
-            base = self._serialize_cash_transaction(
-                item,
-                repair_order_context=(repair_order_transaction_context or {}).get(item.id),
-            )
-            direction_sign = 1 if item.direction == "income" else -1
-            signed_amount_minor = self._cash_journal_minor_value(item.amount_minor) * direction_sign
-            if created_at is not None:
-                iso_year, iso_week, _ = created_at.isocalendar()
-                date_label = created_at.date().isoformat()
-                time_label = created_at.strftime("%H:%M:%S")
-                short_time_label = created_at.strftime("%H:%M")
-                month_key = created_at.strftime("%Y-%m")
-                week_key = f"{iso_year}-W{iso_week:02d}"
-            else:
-                date_label = "unknown"
-                time_label = ""
-                short_time_label = ""
-                month_key = "unknown"
-                week_key = "unknown"
-            base.update(
-                {
-                    "schema_version": "cash_journal.entry.v2",
-                    "cashbox_name": cashbox.name if cashbox else "Неизвестная касса",
-                    "date": str(base.get("business_date") or date_label),
-                    "time": str(base.get("business_time") or time_label),
-                    "time_short": str(base.get("business_time") or time_label)[:5]
-                    if str(base.get("business_time") or time_label)
-                    else short_time_label,
-                    "month_key": month_key,
-                    "week_key": week_key,
-                    "direction_label": "Поступление" if item.direction == "income" else "Списание",
-                    "direction_sign": direction_sign,
-                    "signed_amount_minor": signed_amount_minor,
-                    "signed_amount_display": self._cash_journal_money_text(
-                        signed_amount_minor, signed=True
-                    ),
-                    "amount_display": self._cash_journal_money_text(item.amount_minor),
-                    "actor_label": normalize_actor_name(item.actor_name),
-                    "source_label": str(
-                        base.get("source_label") or self._cash_transaction_source_label(item)
-                    ),
-                    "note": normalize_text(base.get("note"), default="Без комментария", limit=240),
-                }
-            )
-            entries.append(base)
-
+        entries = self._cash_journal_entries(
+            transactions, cashboxes_by_id, repair_order_transaction_context or {}
+        )
         days = self._cash_journal_group_entries(entries, key="date", kind="day")
         days = self._cash_journal_with_opening_balances(
             days,
@@ -119,6 +72,63 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
             journal["months"] = self._compact_cash_journal_groups(months_grouped)
         return journal
 
+    def _cash_journal_entries(
+        self,
+        transactions: list[CashTransaction],
+        cashboxes_by_id: dict[str, CashBox],
+        repair_order_transaction_context: dict[str, dict[str, object]],
+    ) -> list[dict[str, object]]:
+        entries: list[dict[str, object]] = []
+        for item in transactions:
+            created_at = self._cash_transaction_business_datetime(item.created_at)
+            cashbox = cashboxes_by_id.get(item.cashbox_id)
+            base = self._serialize_cash_transaction(
+                item,
+                repair_order_context=repair_order_transaction_context.get(item.id),
+            )
+            direction_sign = 1 if item.direction == "income" else -1
+            signed_amount_minor = self._cash_journal_minor_value(item.amount_minor) * direction_sign
+            if created_at is not None:
+                iso_year, iso_week, _ = created_at.isocalendar()
+                date_label = created_at.date().isoformat()
+                time_label = created_at.strftime("%H:%M:%S")
+                short_time_label = created_at.strftime("%H:%M")
+                month_key = created_at.strftime("%Y-%m")
+                week_key = f"{iso_year}-W{iso_week:02d}"
+            else:
+                date_label = "unknown"
+                time_label = ""
+                short_time_label = ""
+                month_key = "unknown"
+                week_key = "unknown"
+            base.update(
+                {
+                    "schema_version": "cash_journal.entry.v2",
+                    "cashbox_name": cashbox.name if cashbox else "Неизвестная касса",
+                    "date": str(base.get("business_date") or date_label),
+                    "time": str(base.get("business_time") or time_label),
+                    "time_short": str(base.get("business_time") or time_label)[:5]
+                    if str(base.get("business_time") or time_label)
+                    else short_time_label,
+                    "month_key": month_key,
+                    "week_key": week_key,
+                    "direction_label": "Поступление" if item.direction == "income" else "Списание",
+                    "direction_sign": direction_sign,
+                    "signed_amount_minor": signed_amount_minor,
+                    "signed_amount_display": self._cash_journal_money_text(
+                        signed_amount_minor, signed=True
+                    ),
+                    "amount_display": self._cash_journal_money_text(item.amount_minor),
+                    "actor_label": normalize_actor_name(item.actor_name),
+                    "source_label": str(
+                        base.get("source_label") or self._cash_transaction_source_label(item)
+                    ),
+                    "note": normalize_text(base.get("note"), default="Без комментария", limit=240),
+                }
+            )
+            entries.append(base)
+        return entries
+
     def _compact_cash_journal_groups(
         self, groups: list[dict[str, object]]
     ) -> list[dict[str, object]]:
@@ -127,28 +137,18 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         ]
 
     def _cash_journal_totals(self, entries: list[dict[str, object]]) -> dict[str, object]:
-        income_minor = sum(
-            self._cash_journal_minor_value(item.get("amount_minor"))
-            for item in entries
-            if item.get("direction") == "income"
-        )
-        expense_minor = sum(
-            self._cash_journal_minor_value(item.get("amount_minor"))
-            for item in entries
-            if item.get("direction") == "expense"
-        )
-        external_income_minor = sum(
-            self._cash_journal_minor_value(item.get("amount_minor"))
-            for item in entries
-            if item.get("direction") == "income"
-            and not (item.get("transfer_group_id") or item.get("source_label") == "перемещение")
-        )
-        external_expense_minor = sum(
-            self._cash_journal_minor_value(item.get("amount_minor"))
-            for item in entries
-            if item.get("direction") == "expense"
-            and not (item.get("transfer_group_id") or item.get("source_label") == "перемещение")
-        )
+        income_minor = expense_minor = external_income_minor = external_expense_minor = 0
+        for item in entries:
+            amount = self._cash_journal_minor_value(item.get("amount_minor"))
+            internal = item.get("transfer_group_id") or item.get("source_label") == "перемещение"
+            if item.get("direction") == "income":
+                income_minor += amount
+                if not internal:
+                    external_income_minor += amount
+            elif item.get("direction") == "expense":
+                expense_minor += amount
+                if not internal:
+                    external_expense_minor += amount
         transfer_income_minor = income_minor - external_income_minor
         transfer_expense_minor = expense_minor - external_expense_minor
         balance_minor = income_minor - expense_minor
@@ -204,6 +204,7 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         all_transactions: list[CashTransaction],
         cashboxes_by_id: dict[str, CashBox],
         cashboxes: list[CashBox] | None = None,
+        business_dates: dict[str, str] | None = None,
     ) -> list[dict[str, object]]:
         ordered_cashboxes = self._ordered_cashboxes(
             list(cashboxes) if cashboxes is not None else list(cashboxes_by_id.values())
@@ -220,7 +221,11 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         cashbox_labels.extend((cashbox_id, "Неизвестная касса") for cashbox_id in unknown_ids)
         balances_by_date: dict[str, dict[str, int]] = {}
         for transaction in all_transactions:
-            transaction_date_key = self._cash_journal_transaction_date_key(transaction)
+            transaction_date_key = (
+                business_dates[transaction.created_at]
+                if business_dates is not None
+                else self._cash_journal_transaction_date_key(transaction)
+            )
             if transaction_date_key == "unknown":
                 continue
             direction_sign = 1 if transaction.direction == "income" else -1

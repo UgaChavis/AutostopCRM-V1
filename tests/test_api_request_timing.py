@@ -14,6 +14,7 @@ if str(SRC) not in sys.path:
 
 from minimal_kanban.api.server import JsonRouteDispatcher, _success_log_level  # noqa: E402
 from minimal_kanban.performance import MeasuredRLock  # noqa: E402
+from minimal_kanban.services import board_watch  # noqa: E402
 
 
 class ApiRequestTimingTests(unittest.TestCase):
@@ -63,6 +64,34 @@ class ApiRequestTimingTests(unittest.TestCase):
         self.assertEqual(logs.records[0].levelno, logging.INFO)
         self.assertIn("status=ok", logs.output[0])
         self.assert_timings(logs.output[0])
+
+    def test_board_wait_excludes_only_intended_sleep_from_slow_log_threshold(self) -> None:
+        def watch(_payload):
+            return board_watch.watch_board_revision(
+                {"wait_revision": "same"},
+                lambda _: {"revision": "same", "meta": {}},
+                Mock(side_effect=[1, 1, 2]),
+            )
+
+        self.handler.ROUTES[self.route] = watch
+        for total, expected in ((1.25, logging.DEBUG), (1.5, logging.INFO)):
+            with (
+                self.subTest(total=total),
+                patch("minimal_kanban.api.server.perf_counter", side_effect=[0, total, total]),
+                patch.object(board_watch, "time") as clock,
+                self.assertLogs(self.logger, level=logging.DEBUG) as logs,
+            ):
+                # Simulate a scheduler delay in addition to the requested 500 ms.
+                clock.monotonic.side_effect = [0, 0, 0.75]
+                self.dispatch()
+                clock.sleep.assert_called_once_with(0.5)
+                self.assertEqual(logs.records[0].levelno, expected)
+                self.assertIn("board_wait_ms=500.0", logs.output[0])
+                self.assertIn(f"duration_ms={total * 1000:.1f}", logs.output[0])
+                timing = self.handler._prepare_response_body.call_args.kwargs["server_timing"]
+                self.assertIn("board_wait;dur=500.0", timing)
+                self.assertIn(f"app;dur={total * 1000:.1f}", timing)
+                self.assertIn(f"total;dur={total * 1000:.1f}", timing)
 
     def test_disconnected_body_keeps_delayed_lock_holder_timings(self) -> None:
         self.handler._write_body.return_value = False

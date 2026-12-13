@@ -61,6 +61,7 @@
       }
       state.clientProfileSaveCheckpoint = checkpoint;
       const wasExisting = Boolean(context.clientId);
+      let refreshFilteredList = false;
       try {
         let data;
         if (!wasExisting && checkpoint.effect) {
@@ -166,11 +167,27 @@
         }
         state.clientsActiveId = savedClientId;
         setStatus(wasExisting ? 'КЛИЕНТ СОХРАНЕН.' : data.meta.created ? 'КЛИЕНТ СОЗДАН.' : 'КЛИЕНТ НАЙДЕН.', false);
-        await loadClients({ openModal: false });
-        if (context.ownsRequest() && String(state.clientsActiveId || '').trim() === savedClientId) await selectClient(savedClientId);
+        // A verified readback already contains the full profile. Otherwise fetch
+        // just the confirmed ID before refreshing a potentially expensive search.
+        const filtered = String(els.clientsSearchInput?.value ?? state.clientsQuery ?? '').trim();
+        if (!filtered) await loadClients({ openModal: false });
+        if (!context.ownsRequest() || state.clientsActiveId !== savedClientId) return;
+        if (clientProfileReadValid(data, savedClientId) && clientProfileHasRevision(data.client)) {
+          renderClientProfile(data);
+          if (!syncClientsListSelection()) renderClientsList();
+        } else {
+          await selectClient(savedClientId);
+        }
+        refreshFilteredList = Boolean(filtered && state.clientsActiveId === savedClientId);
       } catch (error) {
         if (context.isCurrent()) setStatus(error.message, true);
       } finally {
-        finishClientMutation(context);
+        if (finishClientMutation(context) && refreshFilteredList) {
+          // Ranking and even membership can change after a rename or phone edit.
+          // The list request has its own viewer and sequence guards and never
+          // replaces the open profile or a new draft.
+          state.clientsLoaded = false;
+          void loadClients({ openModal: false });
+        }
       }
     }

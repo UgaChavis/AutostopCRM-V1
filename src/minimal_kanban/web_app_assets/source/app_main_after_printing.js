@@ -381,7 +381,7 @@
       if (openRepairOrderModalTarget) {
         event.preventDefault();
         event.stopPropagation();
-        openRepairOrderModal();
+        if (!els.repairOrderModal.classList.contains('is-open')) openRepairOrderModal();
         return;
       }
       const openRepairOrderCardTarget = target.closest('[data-open-repair-order-card]');
@@ -650,7 +650,7 @@
     els.cashboxAmountInput.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
         event.preventDefault();
-        createCashboxTransaction('income');
+        if (!els.cashboxIncomeButton.disabled) createCashboxTransaction('income');
       }
     });
     els.inventoryNewButton?.addEventListener('click', resetInventoryForm);
@@ -753,7 +753,6 @@
     els.repairOrderWorkSalaryPopover?.addEventListener('change', syncRepairOrderWorkSalaryPopoverPreview);
     els.repairOrderTagAddButton.addEventListener('click', addRepairOrderTag);
     els.repairOrderTagInput.addEventListener('keydown', handleRepairOrderTagInputKeydown);
-    els.repairOrderButton.addEventListener('click', openRepairOrderModal);
     els.repairOrderCloseButton.addEventListener('click', toggleRepairOrderStatus);
     els.repairOrderSaveButton.addEventListener('click', saveRepairOrderDraft);
     els.repairOrderPaymentsButton.addEventListener('click', openRepairOrderPaymentsModal);

@@ -230,6 +230,13 @@ the file list after an uncertain failure before retrying the operation.
 
 ## Board And Audit History
 
+Active boards may add `wait_revision` with their last revision to the compact
+revision GET. An unchanged revision may wait up to 6.5 seconds for a new file
+generation before the service checks the viewer-specific revision again. A
+response with `meta.watch_supported=true` allows a shorter delay between reads.
+Servers without watch capacity respond immediately using the existing format.
+Do not infer a visible board change from the wait duration.
+
 Use compact board reads for polling:
 
 - `/api/get_board_revision?compact=1&include_archive=0`
@@ -903,6 +910,19 @@ unrelated password or employee-binding changes do not conflict.
   The legacy `cancel_last_cash_transaction` still removes an ordinary latest
   movement, but rejects cancelled movements and reversal rows. Internal
   transfers and their reversals stay excluded from external journal turnover.
+- [Постраничный журнал и проверка ревизии](#постраничный-кассовый-журнал)
+- The optional desktop `get_cashbox?view=workspace` read requires the same
+  cashbox permission as any detail read. It returns the ordinary list,
+  notification and list metadata plus `detail`, the first 100 compact
+  movements of the selected `cashbox_id` or first available cashbox.
+  If the ledger changed between projections, the list omits `detail` and
+  the caller reads fresh detail. The payment reference list cannot opt in.
+- For `create_cash_transaction` and `create_cashbox_transfer`, the optional
+  JSON boolean `include_cashbox_view` requests `cashbox_view.cashboxes` and
+  `cashbox_view.detail` for the source cashbox at the confirmed commit.
+  The receipt and both transfer revisions stay authoritative. A missing
+  projection requires a fresh read. Never retry a confirmed write to
+  refresh the screen. The projection does not acknowledge notifications.
 - `get_cashbox` accepts `transaction_limit` and `transaction_offset`. Use
   `meta.has_more` for pagination. Append pages only when their cashbox
   `updated_at` values match. If the revision changes, reload the first page.
@@ -1154,3 +1174,48 @@ Use `transaction_id` in `/api/get_cashbox` and `movement_id` in
 `meta.issue_counts` относится ко всей выборке. Кандидаты предлагаются
 только для активных карточек без привязки. Перед изменением перечитайте
 обе ревизии и проверьте точный автомобиль.
+
+## Постраничный кассовый журнал
+
+У `GET /api/get_cash_journal` и соответствующего POST сохраняются прежние права
+и проверки кассового доступа. Запрос без новых параметров по-прежнему использует
+`limit`, `compact_groups` и `include_markdown`. Контракт MCP не меняется.
+
+### Открытие в браузере
+
+Пример начального запроса —
+`GET /api/get_cash_journal?months=3&page_size=60&include_markdown=false&compact_groups=true`.
+
+При заданном `page_size` от 1 до 250 сервер возвращает JSON
+`meta.schema_version=cash_journal.page.v1`. Первая страница браузера содержит
+60 проводок, при подгрузке запрашивается до 250. Граница страницы может сдвинуться,
+чтобы обе стороны перемещения и возможные старые пары одной минуты с одинаковой
+суммой остались вместе. Порядок убывающий, по времени операции в часовом поясе
+сервиса и затем по идентификатору.
+
+* `entries` содержит проводки одной страницы. `meta.returned` относится к ней.
+* `days`, `weeks`, `months` и `totals` рассчитаны на весь запрошенный диапазон
+  из `30 × months` суток независимо от `limit` и размера страницы. Группы не
+  дублируют строки. Начальные остатки дня учитывают и более раннюю историю.
+* Для просмотра группы из сводки передайте её `period_kind` (`day`, `week`,
+  `month`) и `period_key` из соответствующего `key`. `meta.period_total`
+  содержит число проводок выбранной группы, `meta.total` относится ко всему
+  диапазону. Один перевод обычно представлен двумя проводками и одной строкой
+  интерфейса.
+* Для продолжения передайте `meta.next_cursor` в `page_cursor` при том же
+  отборе. Пустой курсор означает конец списка. Неполную первую страницу можно
+  использовать и при сужении до первого дня, недели или месяца, если все её
+  операции входят в эту группу.
+* Сервер сверяет ревизию, позицию, время и идентификатор последней проводки.
+  При несовпадении возвращает начало актуального списка с `meta.page_reset=true`.
+  Клиент заменяет предыдущие строки и сводку, показывает уведомление и сохраняет
+  отбор. Курсор не даёт права на доступ. Некорректный формат возвращает ошибку
+  валидации.
+
+### Выгрузка
+
+Запрос `GET /api/get_cash_journal?months=3&export_markdown=true` без
+`page_size` возвращает `markdown` и `meta` за весь период, включая движения
+за пределами видимой страницы и обычного лимита выдачи. Выгрузка формируется
+по новому согласованному снимку на момент скачивания. По этой причине итог
+может измениться, если коллега успел провести операцию после открытия журнала.
