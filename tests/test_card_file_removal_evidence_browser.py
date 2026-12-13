@@ -137,7 +137,8 @@ class CardFileRemovalEvidenceBrowserTests(UiBrowserTestCase):
                             route.fulfill(json=payload)
 
                         page.route("**/api/remove_card_attachment", deletion)
-                        page.route("**/api/get_card?card_id=*", readback)
+                        if read != "fresh":
+                            page.route(f"**/api/get_card?card_id={card}", readback)
                         page.evaluate("window.syntheticStatuses = []")
                         remove.click()
                         page.wait_for_function(
@@ -164,8 +165,8 @@ class CardFileRemovalEvidenceBrowserTests(UiBrowserTestCase):
                             self.stored_card(card)["attachments"][0]["removed"],
                             outcome != "rejected",
                         )
-                        page.unroute("**/api/remove_card_attachment", deletion)
-                        page.unroute("**/api/get_card?card_id=*", readback)
+                        # Finish pending intercepts before the close confirmation opens.
+                        page.unroute_all(behavior="wait")
                         if mobile:
                             page.once("dialog", lambda dialog: dialog.accept())
                             page.evaluate("closeMobileCardDetail()")
