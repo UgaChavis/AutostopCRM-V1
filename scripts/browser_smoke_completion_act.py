@@ -242,6 +242,11 @@ async def _exercise_completion_act_physical_pdf_regression(
         try:
             await pdf_page.emulate_media(media="print")
             await pdf_page.set_content(printable_html, wait_until="load")
+            if (
+                await pdf_page.locator(".document-shell .document-page").count()
+                != logical_page_count
+            ):
+                return False
             await pdf_page.evaluate("() => document.fonts?.ready")
             await pdf_page.pdf(
                 path=str(chromium_path),
@@ -342,12 +347,15 @@ async def _exercise_completion_act_editor_print_export(
         editor_print_html = await _capture_browser_print_html(page, "#completionActPrintButton")
     finally:
         await page.unroute("**/api/preview_repair_order_print_documents", delay_editor_preview)
-    editor_print_logical_pages = editor_print_html.count('class="document-shell"')
+
     editor_print_path = artifact_dir / "completion-act-editor-immediate-print.pdf"
     editor_print_page = await page.context.new_page()
     try:
         await editor_print_page.emulate_media(media="print")
         await editor_print_page.set_content(editor_print_html, wait_until="load")
+        editor_print_logical_pages = await editor_print_page.locator(
+            ".document-shell .document-page"
+        ).count()
         await editor_print_page.evaluate("() => document.fonts?.ready")
         await editor_print_page.pdf(
             path=str(editor_print_path),
@@ -496,7 +504,7 @@ async def _exercise_completion_act_main_print_regression(
             )
         if (
             printable_html.lower().count("<!doctype html>") != 1
-            or printable_html.count('class="document-shell"') != logical_page_count
+            or printable_html.count('class="document-shell"') != 1
             or discarded_marker in printable_html
             or form["document_number"] not in printable_html
         ):
@@ -506,6 +514,11 @@ async def _exercise_completion_act_main_print_regression(
         try:
             await pdf_page.emulate_media(media="print")
             await pdf_page.set_content(printable_html, wait_until="load")
+            if (
+                await pdf_page.locator(".document-shell .document-page").count()
+                != logical_page_count
+            ):
+                return False
             await pdf_page.evaluate("() => document.fonts?.ready")
             await pdf_page.pdf(
                 path=str(chromium_path),
@@ -698,10 +711,24 @@ async def _exercise_completion_act_cross_card_race(page: Any, runtime: TempRunti
             await asyncio.sleep(2.5)
         await route.continue_()
 
-    async def close_repair_order_and_card() -> None:
+    async def close_repair_order_and_card(*, discard_fixture: bool = False) -> None:
+        async def discard_test_edits(dialog: Any) -> None:
+            expected = "Отменить несохранённые изменения заказ-наряда и оплаты?"
+            if dialog.type == "confirm" and dialog.message == expected:
+                await dialog.accept()
+            else:
+                await dialog.dismiss()
+
         if await _is_modal_open(page, "#repairOrderModal"):
-            await page.click('[data-close="repair-order"]')
-            await _wait_modal_closed(page, "#repairOrderModal")
+            # Only A has edits left by the preceding material and act scenarios.
+            if discard_fixture:
+                page.on("dialog", discard_test_edits)
+            try:
+                await page.click('[data-close="repair-order"]')
+                await _wait_modal_closed(page, "#repairOrderModal")
+            finally:
+                if discard_fixture:
+                    page.remove_listener("dialog", discard_test_edits)
         await _close_card_modal_if_open(page)
 
     async def open_card_repair_order(card_id: str) -> None:
@@ -730,7 +757,7 @@ async def _exercise_completion_act_cross_card_race(page: Any, runtime: TempRunti
             await _wait_modal_closed(page, "#completionActEditorModal")
             await page.click("#repairOrderPrintCloseX")
             await _wait_modal_closed(page, "#repairOrderPrintModal")
-            await close_repair_order_and_card()
+            await close_repair_order_and_card(discard_fixture=True)
 
             await open_card_repair_order(card_b_id)
             await page.click("#repairOrderPrintButton")

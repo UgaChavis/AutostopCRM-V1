@@ -1075,7 +1075,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
         refresh_snapshot = _source_section(
             self.source,
             "async function refreshSnapshot(showSuccess = false,",
-            "async function refreshSnapshotRevision()",
+            "async function refreshSnapshotRevision(",
         )
         self._run_node(
             f"""

@@ -472,6 +472,11 @@ const closeCardModal=unexpectedClose,closeCardClientCreateModal=unexpectedClose,
             + close_binding
             + admin_close
             + modal_stack
+            + section(
+                self.source,
+                "    function resumeActiveBoardPoll(",
+                "    function scheduleNextSnapshotPoll(",
+            )
             + """
 runTest((async()=>{
   assert.equal(closeNamedModal('operator-admin'),false);
