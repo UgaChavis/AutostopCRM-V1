@@ -173,4 +173,9 @@ window.addEventListener('resize', () => {
   const obj = (selection?.type === 'element' ? diagram.elements : diagram.relations).find(item => item.id === selection?.id);
   if (obj) focusItem(selection.type, obj); else fit();
 });
-load(true).then(()=>refreshQwen());
+// Measure Cyrillic and Latin only after both local subsets settle.
+Promise.allSettled(['650 20px Inter','550 16px Inter','600 14px "JetBrains Mono"']
+  .map(font=>document.fonts.load(font,'Агент Codex 12'))).then(()=>{
+  labelWidths.clear();
+  return load(true);
+}).then(()=>refreshQwen());

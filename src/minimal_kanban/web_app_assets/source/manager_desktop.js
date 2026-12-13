@@ -134,18 +134,14 @@ function decorateWide(g,n){
   const shell=['C3','D2','D3','E1','F2'].includes(n.id);
   const icon=g.querySelector('.node-icon');
   icon?.remove();
-  const glyph=icons[n.icon]||icons[({A2:'terminal',B4:'bell',M1:'person',M2:'gear',F2:'cart',C3:'people'})[n.id]]||icons.box;
-  const mark=S('g',{class:'module-mark',transform:'translate(16 '+(shell?12:hub?24:16)+')'});
-  const side=hub?56:40;
-  mark.append(S('rect',{width:side,height:side,rx:11,fill:tone,'fill-opacity':.105}),
-    S('path',{d:glyph,transform:hub?'translate(11 11) scale(1.22)':'translate(9 9) scale(.8)',stroke:tone,'stroke-width':1.9,'stroke-linecap':'round','stroke-linejoin':'round',fill:'none'}));
-  g.append(mark);
-  const x=hub?88:68;
+  cardDepth(g,n.width,n.height);
+  g.append(moduleMark(n,tone,hub?56:46,16,hub?23:12));
+  const x=hub?88:76;
   chip.setAttribute('x',x);chip.setAttribute('y',hub?24:12);
   code.setAttribute('x',x+6);code.setAttribute('y',hub?42:30);
   title.setAttribute('x',x);title.setAttribute('y',shell?53:hub?78:57);
   const room=n.id==='E1'?405:n.width-x-15;
-  const size=hub?28:19;
+  const size=hub?31:19;
   title.style.fontSize=Math.min(size,size*room/labelWidth(n.title,size))+'px';
   if(sub){
     sub.setAttribute('x',18);sub.setAttribute('y',hub?112:88);
@@ -158,9 +154,12 @@ function decorateWide(g,n){
     const outer=S('g',{class:'outer-dots'}),inner=S('g',{class:'inner-dots'});
     for(let i=0;i<6;i++){
       const a=i*Math.PI/3,r=[54,38,23][i%3];
-      (r===54?outer:inner).append(S('circle',{cx:r*Math.cos(a),cy:r*Math.sin(a),r:3,fill:tone}));
+      const particle=S('g',{transform:'rotate('+(a*180/Math.PI)+')'});
+      for(let j=5;j>=0;j--)particle.append(S('circle',{cx:r,cy:0,r:j?2.2-j*.27:3.4,
+        transform:'rotate('+(j*(r===54?-4:6))+')',opacity:j?.48-j*.08:1,fill:j?tone:'#acfff0'}));
+      (r===54?outer:inner).append(particle);
     }
-    orbit.append(outer,inner,S('circle',{class:'core',r:7,fill:tone}),
+    orbit.append(outer,inner,S('circle',{class:'core',r:10,fill:'url(#energy)'}),
       S('circle',{class:'hub-wave',r:56,fill:'none',stroke:tone,'stroke-width':2,opacity:0}));
     g.append(orbit);
   }
@@ -274,6 +273,7 @@ function paintStage(moving){
   $('viewport').classList.toggle('grid-plane',gridPlane);
   if(gridPlane){
     const vp=$('viewport'),grid=32*scale*2**Math.round(Math.log2(1/scale));
+    vp.style.setProperty('--grid-fade',String(Math.min(.85,scale*.85)));
     vp.style.setProperty('--grid',grid+'px');
     vp.style.setProperty('--grid-x',((offsetX-grid/2+64)%grid)+'px');
     vp.style.setProperty('--grid-y',((offsetY-grid/2+64)%grid)+'px');

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+from importlib import resources
 
 from ..printing.web_module import (
     PRINTING_WEB_MODULE_HTML,
@@ -83,7 +85,26 @@ DISPLAY_DASHBOARD_HTML = _read_source_chunk("display_dashboard.html")
 # The public shell contains no topology. The API serves this dataset only to
 # authenticated browser operators, using the existing infrastructure route.
 MODULE_MAP_HTML = _read_source_chunk("module_map.html")
-MANAGER_STRUCTURE_HTML = read_browser_source("manager_structure.html")
+
+
+def _manager_fonts() -> str:
+    """Bundle OFL variable fonts only in the standalone map, including offline clients."""
+    root = resources.files(__package__).joinpath("source", "fonts")
+    rules = []
+    for family, slug in (("Inter", "inter"), ("JetBrains Mono", "jetbrains-mono")):
+        for subset, chars in (("latin", "U+0000-03FF,U+2000-2BFF"), ("cyrillic", "U+0400-052F")):
+            data = root.joinpath(f"{slug}-{subset}-wght-normal.woff2").read_bytes()
+            encoded = base64.b64encode(data).decode("ascii")
+            rules.append(
+                f"@font-face{{font-family:'{family}';font-weight:100 800;font-display:swap;"
+                f"unicode-range:{chars};src:url(data:font/woff2;base64,{encoded}) format('woff2')}}"
+            )
+    return "\n".join(rules)
+
+
+MANAGER_STRUCTURE_HTML = read_browser_source("manager_structure.html").replace(
+    "/* manager-fonts */", _manager_fonts()
+)
 MODULE_MAP_INFRASTRUCTURE = json.loads(_read_source_chunk("manager_infrastructure.json"))
 TELEGRAM_AGENT_BEHAVIOR_HTML = _read_source_chunk("telegram_agent_behavior.html")
 TELEGRAM_AGENT_BEHAVIOR = json.loads(_read_source_chunk("telegram_agent_behavior.json"))

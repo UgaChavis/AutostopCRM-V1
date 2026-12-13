@@ -204,10 +204,10 @@ function adaptTitle(g,n,detail){
   g.classList.toggle('only-id',candidate===n.id);
 }
 const labelWidths=new Map();
-function labelWidth(value,size){
-  const key=size+' '+value;
+function labelWidth(value,size,weight=650){
+  const key=weight+' '+size+' '+value;
   if(!labelWidths.has(key)){
-    labelContext.font='700 '+size+'px "Segoe UI",Arial,sans-serif';
+    labelContext.font=weight+' '+size+'px Inter,"Segoe UI",Arial,sans-serif';
     if(labelWidths.size>=900)labelWidths.clear();
     labelWidths.set(key,labelContext.measureText(value).width);
   }
@@ -374,7 +374,7 @@ function buildMiniMap(){
   const mini=$('miniMap');
   mini.replaceChildren();
   const boxes=[...displayGraph().elements],anchor=qwenAnchor();
-  if(anchor)for(const dx of [0,510])boxes.push({x:anchor.x+dx,y:anchor.y,width:368,height:114,color:'#72dfbf'});
+  if(anchor)for(const dx of [0,qCard.width+qCard.gap])boxes.push({x:anchor.x+dx,y:anchor.y,width:qCard.width,height:qCard.height,color:'#72dfbf'});
   if(!boxes.length){viewBounds=null;return}
   const x=Math.min(...boxes.map(n=>n.x))-55,y=Math.min(...boxes.map(n=>n.y))-55;
   const width=Math.max(...boxes.map(n=>n.x+n.width))-x+55,height=Math.max(...boxes.map(n=>n.y+n.height))-y+55;

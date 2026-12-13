@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Конструктор структуры менеджера · AutoStop</title>
 <style>
+/* manager-fonts */
 #mapExplorer{display:none;position:fixed;top:14px;left:14px;width:min(308px,calc(100vw - 184px));z-index:6}
 body.clean #mapExplorer{display:block}
 .explorer-bar{display:flex;gap:6px}
@@ -83,7 +84,7 @@ body.clean #mapMonitor{display:block}
 .monitor-panel small{grid-column:2;color:var(--muted)}
 #monitorManual button::before,.tool-card .tool-status-dot{border-radius:2px}
 .status-light[data-mode=manual]{clip-path:inset(12% round 2px)}
-#diagram .node.monitor-match>rect:first-child{stroke:#97ffdf;stroke-width:4;fill:#185155}
+#diagram .node.monitor-match>rect:first-of-type{stroke:#97ffdf;stroke-width:4;fill:#185155}
 @media(max-width:1023px){#mapMonitor{right:16px;top:64px}}
 #qwenPanel{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;width:min(490px,92vw);padding:22px;max-height:86vh}
 #qwenPanel::backdrop{background:#081320aa}
@@ -94,7 +95,7 @@ body.clean #mapMonitor{display:block}
 #qwenPanel meter{display:block;width:100%;height:14px}
 #qwenPanel .log{font-size:13px;white-space:pre-line;line-height:1.9}
 @keyframes qflow{to{stroke-dashoffset:-28}}
-@media(prefers-reduced-motion:no-preference){#qBranch.running path{stroke-dasharray:8 6;animation:qflow 1s linear infinite}}
+@media(prefers-reduced-motion:no-preference){#qBranch.running .q-flow{stroke-dasharray:8 6;animation:qflow 1s linear infinite}}
 #editor .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 #editor h3{font-size:13px;color:#93d7e6;margin:10px 0 0;border-top:1px solid #40596c;padding-top:12px}
 #editor h3:first-child{border:0;padding:0;margin-top:0}
@@ -402,7 +403,7 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
  body.clean #flowDemo:not([hidden]){display:block;position:absolute;bottom:20px;left:50%;transform:translateX(-50%);color:#ffdf99;background:#3c2b15;border:1px solid #b38846;font-weight:600;z-index:3}
  body.clean #flowLayer{display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden;contain:strict}
  #flowLayer canvas{position:absolute;top:0;left:0;width:80px;height:80px;will-change:transform}
- #qBranch.running path,#diagram .edge.inspected .wire{animation:none}
+ #qBranch.running .q-flow,#diagram .edge.inspected .wire{animation:none}
  body.clean #diagram .flow-neighbor{opacity:1}
  body.clean #diagram .node.flow-neighbor>.body{stroke:#94fbe7;stroke-width:3}
  body.clean #diagram .edge.flow-neighbor .wire{stroke:#94fbe7;stroke-width:3;opacity:1}
@@ -577,7 +578,7 @@ body.clean #diagram .edge:not(.force-label,.inspected,:hover,:focus-within) :is(
 body.clean #diagram .edge .wire{stroke-linejoin:round;stroke-linecap:round}
 body.clean #diagram .edge:not(:hover,.related,.inspected,.nearby) .wire{opacity:.68}
 body.clean #diagram .node>.body{rx:14px}
-body.clean #diagram .node[data-id=Q2][data-busy]>rect:first-child{stroke:#7edaff}
+body.clean #diagram .node[data-id=Q2][data-busy]>rect:first-of-type{stroke:#7edaff}
 body.clean:not(.map-still) #diagram .node[data-id=Q2][data-busy]>circle{animation:jobPulse 1.5s ease-in-out infinite}
 body.clean #diagram .q-port{fill:#9df8dd;stroke:#144f4a;stroke-width:2}
 body.clean #diagram .node:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#cardShade) #112437}
@@ -596,6 +597,48 @@ body.clean #diagram .node[data-id=G1][data-off] .body{opacity:.6}
  body.clean:not(.map-still) #diagram .node[data-id=G1][data-signal=active] .status-light{animation:jobPulse 1.5s ease-in-out infinite}
 }
 @keyframes jobPulse{50%{opacity:.4}}
+
+/* V5 surfaces and typography. Shared by the desktop map and its tools. */
+:root,body.panoramic{
+  --bg:#070f1b;--panel:#0c1929;--panel2:#14283d;--line:#2b455e;--ink:#edf5ff;
+  --muted:#a9bdd0;--accent:#45e8cd;--float:#0e2032fa;--shadow:0 16px 46px #01081280;
+  --v5-face:Inter,"Segoe UI",Arial,sans-serif;--digits:"JetBrains Mono",monospace
+}
+body,button,input,select,textarea,#diagram .node text,#diagram .node :is(.title-main,.title-small),
+body.clean #diagram #qBranch text,.panoramic .zone-title{font-family:var(--v5-face)}
+#diagram .node :is(.code-big,.code-small),body.clean #diagram #qBranch .q-code,#mapScale,.edge text{
+  font-family:var(--digits);font-variant-numeric:tabular-nums
+}
+body.clean #viewport.grid-plane{
+  background:radial-gradient(ellipse at 47% 44%,#10334a70,transparent 59%),
+    radial-gradient(ellipse,#0c1929 15%,var(--bg) 87%)
+}
+body.clean #viewport.grid-plane::before{
+  opacity:var(--grid-fade,.72);
+  background:radial-gradient(circle,#6190b857 1px,transparent 1.35px) 0 0 / var(--grid) var(--grid),
+    linear-gradient(#689fc90c 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid)),
+    linear-gradient(90deg,#689fc90c 1px,transparent 1px) 0 0 / calc(4 * var(--grid)) calc(4 * var(--grid))
+}
+body.clean #diagram .node:not(.in-shell)>.body{rx:16px;stroke-width:1.3;stroke-opacity:.64}
+body.clean #diagram .node:is(.nearby,.related,.inspected,:hover,:focus-visible)>.body{stroke-width:2.4;stroke-opacity:1}
+body.clean #diagram .node[data-id=A2]>.body{stroke-width:2.5;stroke-opacity:1;filter:drop-shadow(0 4px 15px #22d8bd38)}
+#diagram .bevel,#diagram .card-shadow,#diagram .module-mark{pointer-events:none}
+#diagram .bevel{stroke:#e7ffff;stroke-opacity:.16;fill:none}
+#diagram .module-mark{transition:filter .14s}
+#diagram .node:is(.nearby,.inspected,:hover) .module-mark{filter:drop-shadow(0 0 6px var(--tone))}
+body.clean #diagram #qBranch .node>rect:first-of-type{fill:url(#modelShade);rx:16px}
+body.clean #diagram .hub-orbit .core{filter:drop-shadow(0 0 8px #58ffe6)}
+body.clean #diagram .node .sub{fill:var(--muted);font-weight:450}
+#diagram .node .title-main,#diagram .node .title-small{fill:var(--ink)}
+.panoramic #diagram .zone-title{font-weight:600;letter-spacing:1.6px;font-size:14px;fill:#a8c8db}
+body :is(#mapMonitor .monitor-panel,#mapInspector,#viewOptions,#mapLegend,#mapMatches,#toolDialog,#miniMap,#mapTools,#mapNavigation,.panel){
+  background:var(--float);border-color:var(--line);box-shadow:var(--shadow)
+}
+body :is(#mapTools,#mapNavigation,#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting){
+  background:linear-gradient(165deg,#193147,#102034);border:1px solid #304a61;border-radius:12px
+}
+body.clean .mode-toggle{background:linear-gradient(140deg,#82f3d8,#42d8be);color:#052729;border-radius:12px}
+body:not(.map-still) #mapMonitor[open] .monitor-panel{animation-duration:.22s}
 </style>
 </head>
 <body class="clean">
@@ -856,11 +899,15 @@ function bridgePaths(relations){
 function render(){if(!diagram)return;stopCamera();prepareDesktop();const model=displayGraph();const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of model.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
 if(cleanView()){
   const defs=S('defs',{});
-  for(const [id,top,bottom] of [['cardShade','#162d42','#102133'],['hubShade','#12574f','#0e3939']]){
+  for(const [id,top,bottom] of [['cardShade','#193149','#0d1c30'],['hubShade','#105053','#092c39'],['modelShade','#123a3c','#0b222c']]){
     const gradient=S('linearGradient',{id,x1:0,y1:0,x2:1,y2:1});
     gradient.append(S('stop',{offset:0,'stop-color':top}),S('stop',{offset:1,'stop-color':bottom}));
     defs.append(gradient);
   }
+  const core=S('radialGradient',{id:'energy',cx:'.4',cy:'.35'});
+  for(const [offset,ink] of [[0,'#fff'],[.32,'#a1fff0'],[.68,'#45e8cd'],[1,'#139c95']])
+    core.append(S('stop',{offset,'stop-color':ink}));
+  defs.append(core);
   stage.append(defs);
 }
 if(wideGraph)decorateZones(stage);
@@ -1112,6 +1159,7 @@ document.addEventListener('visibilitychange',()=>{
 });
 setInterval(pollDiagram,5000);setInterval(refreshAutomation,15000);refreshAutomation();
 $('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClick=false;return}if(pan?.moved){pan=null;return}const target=event.target.closest('[data-id]');if(!target){if(document.body.classList.contains('clean'))clearInspector();else close();return}const type=target.dataset.type,id=target.dataset.id,obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(obj){if(document.body.classList.contains('clean')){inspectItem(type,id);if(type==='element')openToolDialog(obj);else $('relationTooltip').hidden=true}else select(type,id,obj)}});$('diagram').addEventListener('keydown',event=>{if(!['Enter',' '].includes(event.key))return;const target=event.target.closest('[data-id]');if(target){event.preventDefault();target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
+    // @include manager_graphics.js
     // @include manager_desktop.js
     // @include manager_qwen.js
     // @include manager_monitor.js

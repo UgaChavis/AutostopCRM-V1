@@ -6,12 +6,13 @@ const qStates = {
   transport:'Сбой связи', context:'Лимит контекста', failed:'Ошибка', empty:'Нет ответа', sandbox:'Ограничение среды'
 };
 let qData = {state:'unknown'}, qPending = null, qExpiry;
+const qCard={width:384,height:136,gap:128};
 function qwenAnchor(){
   if(!diagram?.can_edit || !diagramSession || diagramSession!==sessionIdentity() ||
      !document.body.classList.contains('clean')) return null;
   const agent=displayGraph().elements.find(n=>n.id==='A2');
   if(!agent || diagram.elements.some(n=>['Q1','Q2'].includes(n.id))) return null;
-  return {x:agent.x+agent.width/2-184,y:wideGraph?24:Math.min(...diagram.elements.map(n=>n.y))-185,top:agent.y};
+  return {x:agent.x+agent.width/2-qCard.width/2,y:wideGraph?24:Math.min(...diagram.elements.map(n=>n.y))-185,top:agent.y};
 }
 function duration(seconds){
   const s=Math.floor(seconds);
@@ -27,26 +28,29 @@ function drawQwen(){
     return;
   }
   const {x,y,top}=anchor;
+  const {width,height,gap}=qCard,center=width/2,mid=height/2,next=width+gap;
   let branch=$('qBranch');
   if(!branch){
     branch=S('g',{id:'qBranch',transform:'translate('+x+' '+y+')'});
-    for(const d of ['M184 114 V'+(top-y),'M368 57 H510']){
+    for(const d of ['M'+center+' '+height+' V'+(top-y),'M'+width+' '+mid+' H'+next]){
       branch.append(S('path',{class:'q-flow',d,stroke:'#78d5b1','stroke-width':3,fill:'none'}));
     }
-    for(const [id,title,left] of [['Q1','Делегирование',0],['Q2','Qwen · локальная модель',510]]){
+    for(const [id,title,left] of [['Q1','Делегирование',0],['Q2','Qwen · локальная модель',next]]){
       const g=S('g',{class:'node','data-id':id,role:'button',tabindex:0,'aria-label':id+' '+title,transform:'translate('+left+' 0)'});
-      g.append(S('rect',{width:368,height:114,rx:12,fill:'#1e343d',stroke:'#78d5b1','stroke-width':2}),
-        S('text',{x:16,y:27,fill:'#78d5b1','font-size':17},id),
-        S('text',{x:16,y:59,fill:'#eef4f7','font-size':21,'font-weight':700},title),
-        S('text',{id:id+'Info',x:16,y:89,fill:'#cadde4','font-size':16}),
-        S('circle',{cx:340,cy:24,r:7}));
+      g.append(S('rect',{width,height,rx:16,fill:'#1e343d',stroke:'#78d5b1','stroke-width':2}),
+        S('text',{x:78,y:31,class:"q-code",fill:'#78d5b1','font-size':17},id),
+        S('text',{x:78,y:60,fill:'#eef4f7','font-size':21,'font-weight':700},title),
+        S('text',{id:id+'Info',x:18,y:103,fill:'#cadde4','font-size':16}),
+        S('circle',{cx:359,cy:26,r:7}));
+      cardDepth(g,width,height);
+      g.append(moduleMark({id},'#65e6ae',46,16,15));
       g.addEventListener('click',e=>{
         e.stopPropagation();
         if(!pan?.moved && qwenAnchor()){ $('qwenPanel').showModal();drawQwen() }
       });
       branch.append(g);
     }
-    for(const [cx,cy] of [[184,114],[184,top-y],[368,57],[510,57]]){
+    for(const [cx,cy] of [[center,height],[center,top-y],[width,mid],[next,mid]]){
       branch.append(S('circle',{class:'q-port',cx,cy,r:5,'pointer-events':'none'}));
     }
     stage.append(branch);

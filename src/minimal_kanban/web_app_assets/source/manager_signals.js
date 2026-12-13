@@ -11,7 +11,7 @@ signalTheme.textContent=`
 .panoramic #diagram .node[data-signal=warning] {--signal:#ffce7a}
 .panoramic #diagram .node[data-signal=error] {--signal:#ff999e}
 .panoramic #diagram .node[data-signal=missing] {--signal:#90a9bd}
-.panoramic #diagram .node[data-signal]:not(.inspected):not(:hover)>rect:first-child {
+.panoramic #diagram .node[data-signal]:not(.inspected):not(:hover)>rect:first-of-type {
   stroke:var(--signal);stroke-opacity:1;stroke-width:2}
 .panoramic #diagram .node[data-signal=active]>.body {fill:#123f44}
 .panoramic #diagram .edge.muted .wire {opacity:.61}
@@ -44,16 +44,17 @@ function paintSignals(){
     if(labelWidth(value,14)>width)el.setAttribute('textLength',width);
     else el.removeAttribute('textLength');
   }
-  function meter(panel,key,x,ratio,tint){
+  function meter(panel,key,y,ratio,tint){
+    const x=82;
     let bar=panel.querySelector('.'+key);
     if(!bar){
-      bar=S('rect',{class:key,x,y:98,height:4,rx:2});
-      const rail=S('rect',{x,y:98,width:157,height:4,rx:2});
+      bar=S('rect',{class:key,x,y,height:6,rx:3});
+      const rail=S('rect',{x,y,width:158,height:6,rx:3});
       bar.style.fill=tint;
       rail.style.fill='#44616b';
       panel.append(rail,bar);
     }
-    bar.setAttribute('width',157*Math.min(1,Math.max(0,ratio)));
+    bar.setAttribute('width',158*Math.min(1,Math.max(0,ratio)));
   }
   const g=viewNodes.get('G1');
   if(g&&modeFor(byId.get('G1'))==='automation'){
@@ -88,15 +89,27 @@ function paintSignals(){
   line(panel,'agent-task',18,110,running?'Делегировано Qwen   '+elapsed:'CLI / приложение · контекст · решения',running?teal:gray,267);
 
   const worker=overlay($('Q1Info').parentElement,tone);
-  line(worker,'worker-state',84,28,running?'Выполняется':state==='ready'?'Готов к заданию':qStates[state]||qStates.unknown,
+  line(worker,'worker-state',118,30,running?'Выполняется':state==='ready'?'Готов к заданию':qStates[state]||qStates.unknown,
     tone?'var(--signal)':teal,235);
   $('Q1Info').textContent=running?'Прошло   ·   '+elapsed:'Передача задания';
   const model=overlay($('Q2Info').parentElement,tone);
   const valid=Number.isFinite(gpu?.used_mib)&&gpu.total_mib>0&&Number.isFinite(gpu.total_mib);
-  const memory=valid?(gpu.used_mib/1024).toFixed(1)+' / '+(gpu.total_mib/1024).toFixed(1)+' ГиБ':'—';
-  line(model,'memory',84,28,'VRAM   '+memory,blue,234);
-  meter(model,'gpu-load',16,Number.isFinite(gpu?.util_pct)?gpu.util_pct/100:0,teal);
-  meter(model,'gpu-memory',195,valid?gpu.used_mib/gpu.total_mib:0,blue);
+  const memory=valid?(gpu.used_mib/1024).toFixed(1)+' ГиБ':'—';
+  const load=Number.isFinite(gpu?.util_pct)?gpu.util_pct:null;
+  const caption=$('Q2Info');
+  caption.setAttribute('x',118);
+  caption.setAttribute('y',30);
+  caption.style.fontSize='14px';
+  caption.textContent=qStates[state]||qStates.unknown;
+  line(model,'gpu-caption',18,93,'GPU',gray,60);
+  line(model,'memory-caption',18,119,'VRAM',gray,60);
+  line(model,'util',256,93,load==null?'—':load+'%',teal,110);
+  line(model,'memory',256,119,memory,blue,110);
+  meter(model,'gpu-load',85,(load??0)/100,load>=85?'#eabb63':teal);
+  meter(model,'gpu-memory',111,valid?gpu.used_mib/gpu.total_mib:0,blue);
+  const title=caption.parentElement.querySelector('title')||S('title');
+  title.textContent=valid?'VRAM '+gpu.used_mib+' / '+gpu.total_mib+' МиБ':'Нет данных VRAM';
+  if(!title.parentNode)caption.parentElement.append(title);
 }
 
 function activitySignal(source,kind,brief){

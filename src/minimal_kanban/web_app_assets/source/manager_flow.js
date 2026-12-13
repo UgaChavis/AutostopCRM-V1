@@ -185,7 +185,7 @@ const updateFlow=(()=>{
           const tint=demo?'#ffc65c':'#56ffd0';
           if(demo||live){
             add(agent,'reverse',tint,false,anchor,demo?0:sentAt);
-            add(worker,'forward',tint,false,anchor,demo?0:sentAt+(anchor.top-anchor.y-114)*scale);
+            add(worker,'forward',tint,false,anchor,demo?0:sentAt+(anchor.top-anchor.y-qCard.height)*scale);
           }
           if(reply){
             const {begin,brief,tint}=reply;
