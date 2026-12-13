@@ -42,6 +42,7 @@ function drawQwen(){
         S('text',{x:78,y:60,fill:'#eef4f7','font-size':21,'font-weight':700},title),
         S('text',{id:id+'Info',x:18,y:103,fill:'#cadde4','font-size':16}),
         S('circle',{cx:359,cy:26,r:7}));
+      g.append(S('title',{},id+' · '+title));
       cardDepth(g,width,height);
       g.append(moduleMark({id},'#65e6ae',46,16,15));
       g.addEventListener('click',e=>{
@@ -51,7 +52,7 @@ function drawQwen(){
       branch.append(g);
     }
     for(const [cx,cy] of [[center,height],[center,top-y],[width,mid],[next,mid]]){
-      branch.append(S('circle',{class:'q-port',cx,cy,r:5,'pointer-events':'none'}));
+      branch.append(S('circle',{class:cy===top-y?'q-port hub-port':'q-port',cx,cy,r:5,'pointer-events':'none'}));
     }
     stage.append(branch);
   }
@@ -65,10 +66,12 @@ function drawQwen(){
     c.setAttribute('fill',tone);
   });
   mapMotion.sync();
-  const previousLabel=$('Q2Info').textContent;
+  const previousLabel=branch.dataset.reading;
+  const reading=[state,current?.seconds,gpu?.util_pct,gpu?.used_mib,gpu?.total_mib].join('/');
+  branch.dataset.reading=reading;
   $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
-  $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');
-  if(previousLabel!==$('Q2Info').textContent)cameraPreview.schedule();
+  $('Q2Info').textContent=label+(!wideGraph&&gpu?' · GPU '+gpu.util_pct+'%':'');
+  if(previousLabel!==reading)cameraPreview.schedule();
   refreshMonitor();
   updateFlow();
   if(!$('qwenPanel').open)return;

@@ -31,7 +31,7 @@ function paintSignals(){
     }
     return panel;
   }
-  function line(panel,key,x,y,value,color,width){
+  function line(panel,key,x,y,value,color){
     let el=panel.querySelector('.'+key);
     if(!el){
       el=S('text',{class:key,x,y});
@@ -41,8 +41,6 @@ function paintSignals(){
     if(el.textContent===value)return;
     if(el.textContent)mapTween(el,[{opacity:.55},{opacity:1}],{duration:250});
     el.textContent=value;
-    if(labelWidth(value,14)>width)el.setAttribute('textLength',width);
-    else el.removeAttribute('textLength');
   }
   function meter(panel,key,y,ratio,tint){
     const x=82;
@@ -50,10 +48,10 @@ function paintSignals(){
     if(!bar){
       bar=S('rect',{class:key,x,y,height:6,rx:3});
       const rail=S('rect',{x,y,width:158,height:6,rx:3});
-      bar.style.fill=tint;
       rail.style.fill='#44616b';
       panel.append(rail,bar);
     }
+    bar.style.fill=tint;
     bar.setAttribute('width',158*Math.min(1,Math.max(0,ratio)));
   }
   const g=viewNodes.get('G1');
@@ -65,12 +63,12 @@ function paintSignals(){
     g.toggleAttribute('data-off',automationState==='off');
     const panel=overlay(g,state);
     if(!g.querySelector('.job-wave')){
-      g.append(S('rect',{class:'job-wave',width:320,height:112,rx:14,fill:'none',opacity:0,'stroke-width':2}));
+      g.append(S('rect',{class:'job-wave',width:336,height:128,rx:14,fill:'none',opacity:0,'stroke-width':2}));
     }
     const counts=errors>0?'Ошибок '+errors:running>0?'В работе '+running:
       enabled!=null?'Включено '+enabled:'';
-    line(panel,'controller',18,89,status?[status,counts].filter(Boolean).join('   ·   '):'Нет свежих данных',
-      state?'var(--signal)':gray,284);
+    line(panel,'controller',18,107,status?[status,counts].filter(Boolean).join('   ·   '):'Нет свежих данных',
+      state?'var(--signal)':gray);
   }
   const hub=viewNodes.get('A2');
   if(!hub)return;
@@ -86,11 +84,11 @@ function paintSignals(){
     running?'active':['busy','cooldown','disabled'].includes(state)?'warning':'';
   const panel=overlay(hub,running?'active':'');
   const elapsed=running&&Number.isFinite(current.seconds)?duration(current.seconds):'';
-  line(panel,'agent-task',18,110,running?'Делегировано Qwen   '+elapsed:'CLI / приложение · контекст · решения',running?teal:gray,267);
+  line(panel,'agent-task',20,147,running?'Делегировано Qwen   '+elapsed:'CLI / приложение · контекст · решения',running?teal:gray);
 
   const worker=overlay($('Q1Info').parentElement,tone);
   line(worker,'worker-state',118,30,running?'Выполняется':state==='ready'?'Готов к заданию':qStates[state]||qStates.unknown,
-    tone?'var(--signal)':teal,235);
+    tone?'var(--signal)':teal);
   $('Q1Info').textContent=running?'Прошло   ·   '+elapsed:'Передача задания';
   const model=overlay($('Q2Info').parentElement,tone);
   const valid=Number.isFinite(gpu?.used_mib)&&gpu.total_mib>0&&Number.isFinite(gpu.total_mib);
@@ -101,15 +99,14 @@ function paintSignals(){
   caption.setAttribute('y',30);
   caption.style.fontSize='14px';
   caption.textContent=qStates[state]||qStates.unknown;
-  line(model,'gpu-caption',18,93,'GPU',gray,60);
-  line(model,'memory-caption',18,119,'VRAM',gray,60);
-  line(model,'util',256,93,load==null?'—':load+'%',teal,110);
-  line(model,'memory',256,119,memory,blue,110);
+  line(model,'gpu-caption',18,93,'GPU',gray);
+  line(model,'memory-caption',18,119,'VRAM',gray);
+  line(model,'util',256,93,load==null?'—':load+'%',teal);
+  line(model,'memory',256,119,memory,blue);
   meter(model,'gpu-load',85,(load??0)/100,load>=85?'#eabb63':teal);
   meter(model,'gpu-memory',111,valid?gpu.used_mib/gpu.total_mib:0,blue);
-  const title=caption.parentElement.querySelector('title')||S('title');
-  title.textContent=valid?'VRAM '+gpu.used_mib+' / '+gpu.total_mib+' МиБ':'Нет данных VRAM';
-  if(!title.parentNode)caption.parentElement.append(title);
+  const title=caption.parentElement.querySelector('title');
+  title.textContent='Qwen · локальная модель — '+(valid?'VRAM '+gpu.used_mib+' / '+gpu.total_mib+' МиБ':'Нет данных VRAM');
 }
 
 function activitySignal(source,kind,brief){
@@ -128,6 +125,7 @@ function activitySignal(source,kind,brief){
   }
   if(kind==='warning')return;
   if(kind!=='start')return updateFlow.reply(tint,brief);
+  mapTween($('qBranch')?.querySelector('.hub-port'),[{stroke:tint,strokeWidth:9},{}],{duration:360});
   mapTween(viewNodes.get('A2')?.querySelector('.hub-wave'),
     [{stroke:tint,opacity:1,transform:'scale(.2)'},{stroke:tint,opacity:0,transform:'scale(1)'}],
     {duration:500,easing:'ease-out'});

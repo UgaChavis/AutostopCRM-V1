@@ -79,9 +79,10 @@ const updateFlow=(()=>{
     if(ctx.canvas.hidden)ctx.canvas.hidden=false;
     ctx.canvas.style.transform='translate3d('+(x-40)+'px,'+(y-40)+'px,0)';
     // On straight sections move the compositor layer without repainting it.
-    const tail=distance>=30&&point(distance-30);
+    const tail=distance>=36&&point(distance-36);
     const port=Math.min(distance,route.length*scale-distance);
-    const heading=port>=28&&tail&&(tail.x===head.x||tail.y===head.y)
+    const straight=tail&&Math.abs(Math.hypot(head.x-tail.x,head.y-tail.y)*scale-36)<.001;
+    const heading=port>=28&&straight&&(tail.x===head.x||tail.y===head.y)
       ? tint+':'+Math.sign(head.x-tail.x)+','+Math.sign(head.y-tail.y) : null;
     if(heading&&ctx.canvas.heading===heading)return true;
     ctx.canvas.heading=heading;
@@ -99,19 +100,26 @@ const updateFlow=(()=>{
       ctx.stroke();
     }
     let previous=head;
-    for(let i=1;i<=10&&distance>3*(i-1);i++){
-      const p=point(Math.max(0,distance-i*3));
-      const strength=(11-i)/10;
+    for(let i=1;i<=18&&distance>2*(i-1);i++){
+      const p=point(Math.max(0,distance-i*2));
+      const strength=(19-i)/18;
       ctx.globalAlpha=strength*strength;
-      ctx.lineWidth=1+strength*2.5;
+      ctx.lineWidth=1+strength*3.2;
       ctx.beginPath();
       ctx.moveTo((previous.x-head.x)*scale,(previous.y-head.y)*scale);
       ctx.lineTo((p.x-head.x)*scale,(p.y-head.y)*scale);
       ctx.stroke();
       previous=p;
     }
-    for(const r of [10,6,3.5,2]){
-      ctx.globalAlpha=r===10 ? .1 : r===6 ? .22 : 1;
+    const halo=ctx.createRadialGradient(0,0,2,0,0,16);
+    halo.addColorStop(0,tint);
+    halo.addColorStop(1,tint+'00');
+    ctx.globalAlpha=.48;
+    ctx.fillStyle=halo;
+    ctx.fillRect(-16,-16,32,32);
+    ctx.fillStyle=tint;
+    for(const r of [6,4,2]){
+      ctx.globalAlpha=r===6 ? .3 : 1;
       if(r===2)ctx.fillStyle='#fff';
       ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
     }
@@ -127,7 +135,9 @@ const updateFlow=(()=>{
       const hub=viewNodes.get('A2');
       mapTween(hub?.querySelector('.body'),[{stroke:tint,strokeWidth:5},{}],{duration:440});
       mapTween(hub?.querySelector('.hub-wave'),
-        [{stroke:tint,opacity:1,transform:'scale(.2)'},{opacity:0,transform:'scale(1)'}],{duration:440});
+        [{stroke:tint,opacity:1,transform:'scale(.2)'},{opacity:0,transform:'scale(1)'}],{duration:600,easing:'ease-out'});
+      const port=$('qBranch')?.querySelector('.hub-port');
+      mapTween(port,[{fill:tint,stroke:tint,strokeWidth:10},{}],{duration:380});
       update();
       return;
     }
@@ -182,7 +192,7 @@ const updateFlow=(()=>{
         const anchor=qwenAnchor();
         if(anchor){
           const [agent,worker]=q.querySelectorAll('.q-flow');
-          const tint=demo?'#ffc65c':'#56ffd0';
+          const tint=demo?'#ffc65c':'#77ddff';
           if(demo||live){
             add(agent,'reverse',tint,false,anchor,demo?0:sentAt);
             add(worker,'forward',tint,false,anchor,demo?0:sentAt+(anchor.top-anchor.y-qCard.height)*scale);
