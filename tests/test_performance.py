@@ -75,6 +75,7 @@ class RequestPerformanceTraceTests(unittest.TestCase):
             "write",
             "change_feed_commit",
             "storage",
+            "board_wait",
         }
         parsed = {
             part.split(";", 1)[0]: float(part.split("=", 1)[1]) for part in header.split(", ")

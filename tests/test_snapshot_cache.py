@@ -19,6 +19,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from minimal_kanban.logging_setup import close_logger  # noqa: E402
+from minimal_kanban.services import board_watch  # noqa: E402
 from minimal_kanban.services import snapshot_service as snapshot_service_module  # noqa: E402
 from minimal_kanban.services.card_service import CardService  # noqa: E402
 from minimal_kanban.services.snapshot_cache import (  # noqa: E402
@@ -113,6 +114,52 @@ class SnapshotCacheTests(unittest.TestCase):
 
         self.assertEqual(first["revision"], second["revision"])
         self.assertEqual(build_revision.call_count, 1)
+
+    def test_revision_watch_yields_to_business_writes_and_returns_new_view(self):
+        view = self._compact_view()
+        revision = self.service.get_board_revision(view)["revision"]
+        waiting = Event()
+        resume = Event()
+
+        def pause(_):
+            waiting.set()
+            self.assertTrue(resume.wait(5))
+
+        with (
+            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False),
+            patch.object(board_watch.time, "sleep", side_effect=pause),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            pending = pool.submit(
+                self.service.get_board_revision, dict(view, wait_revision=revision)
+            )
+            try:
+                self.assertTrue(waiting.wait(5))
+                self._create_card()
+            finally:
+                resume.set()
+            result = pending.result(timeout=5)
+        self.assertTrue(result["meta"]["watch_supported"])
+        self.assertNotEqual(result["revision"], revision)
+        self.assertEqual(result["revision"], self.service.get_board_revision(view)["revision"])
+
+    def test_revision_watch_timeout_capacity_and_stale_version(self):
+        view = self._compact_view()
+        revision = self.service.get_board_revision(view)["revision"]
+        watching = dict(view, wait_revision=revision)
+        with (
+            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False),
+            patch.object(board_watch, "_BOARD_WAIT_SECONDS", 0),
+        ):
+            result = self.service.get_board_revision(watching)
+            self.assertEqual(result["revision"], revision)
+            self.assertTrue(result["meta"]["watch_supported"])
+            with patch.object(board_watch._BOARD_WAITERS, "acquire", return_value=False):
+                full = self.service.get_board_revision(watching)
+                self.assertNotIn("watch_supported", full["meta"])
+                stale = self.service.get_board_revision(dict(view, wait_revision="old"))
+                self.assertEqual(stale["revision"], revision)
+        self.assertNotIn("watch_supported", self.service.get_board_revision(view)["meta"])
 
     def test_cold_snapshot_counts_events_once_and_matches_revision_only_read(self) -> None:
         for state in ("empty", "active", "archived"):

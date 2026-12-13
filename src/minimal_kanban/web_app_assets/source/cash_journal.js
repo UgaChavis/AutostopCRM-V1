@@ -1,8 +1,18 @@
     async function loadCashJournalData({ includeMarkdown = false } = {}) {
-      const journalPath = includeMarkdown
-        ? '/api/get_cash_journal?months=3&limit=5000&include_markdown=true'
-        : '/api/get_cash_journal?months=3&limit=5000&include_markdown=false&compact_groups=true';
-      return await api(journalPath) || {};
+      if (includeMarkdown) {
+        return await api('/api/get_cash_journal?months=3&include_markdown=true&export_markdown=true') || {};
+      }
+      return loadCashJournalPage();
+    }
+
+    async function loadCashJournalPage(filters = {}, cursor = '') {
+      const query = new URLSearchParams({
+        page_size: String(cursor ? CASH_JOURNAL_RENDER_BATCH_SIZE : 60),
+        period_kind: filters.periodKind || '',
+        period_key: filters.periodKey || '',
+        page_cursor: cursor,
+      });
+      return await api('/api/get_cash_journal?months=3&limit=5000&include_markdown=false&compact_groups=true&' + query.toString()) || {};
     }
 
     function renderCashJournalLoading() {
@@ -560,7 +570,50 @@
       return 'Показать еще ' + String(Math.min(CASH_JOURNAL_RENDER_BATCH_SIZE, remaining));
     }
 
+    function cashJournalPageDays(data) {
+      const byDate = new Map();
+      for (const entry of data.entries) {
+        const day = cashJournalEntryDateKey(entry);
+        if (!byDate.has(day)) byDate.set(day, []);
+        byDate.get(day).push(entry);
+      }
+      // Always show the server's full day totals, even across page boundaries.
+      return data.days.filter(day => byDate.has(day.key))
+        .map(day => ({ ...day, entries: byDate.get(day.key) }));
+    }
+
+    function cashJournalPageFooter(data) {
+      if (!data.meta.next_cursor) return '';
+      return '<div data-cash-journal-footer>'
+        + renderCashJournalLoadMore(data.entries.length, data.meta.period_total)
+        + '<div class="cashbox-journal-status-line">Проводок загружено ' + String(data.entries.length)
+        + ' из ' + escapeHtml(String(data.meta.period_total)) + '. Итоги рассчитаны за весь период.</div></div>';
+    }
+
+    function appendCashJournalPage(page, combined, button) {
+      const body = button.closest('[data-cash-journal-region="body"]');
+      const footer = button.closest('[data-cash-journal-footer]');
+      if (!body || !footer) return refreshCashJournalView();
+      const days = cashJournalPageDays(page);
+      const tail = body.querySelector('.cashbox-journal-day:last-of-type');
+      if (tail && days.length && tail.querySelector('[data-cash-journal-compact-day]')?.dataset.cashJournalCompactDay === days[0].key) {
+        const added = cashJournalDisplayRows(days.shift().entries);
+        tail.querySelector('.cashbox-journal-entries').insertAdjacentHTML('beforeend', added.map(renderCashJournalRow).join(''));
+      }
+      footer.insertAdjacentHTML('beforebegin', days.map(renderCashJournalDay).join('') + cashJournalPageFooter(combined));
+      footer.remove();
+    }
+
     function cashJournalLedgerParts(data) {
+      if (data?.meta?.schema_version === 'cash_journal.page.v1') {
+        const days = cashJournalPageDays(data);
+        const notice = data.meta.page_reset
+          ? '<div class="cashbox-journal-status-line" role="status">Журнал изменился. Показаны актуальные операции с начала периода.</div>' : '';
+        const content = days.length
+          ? cashJournalOperationHeaderHtml() + days.map(renderCashJournalDay).join('')
+          : '<div class="cashbox-journal-empty">За выбранный период движений нет.</div>';
+        return { bodyHtml: notice + content + cashJournalPageFooter(data) };
+      }
       const rows = cashJournalDisplayRows(cashJournalFlatEntries(data));
       const totalRowCount = rows.length;
       const filteredEntries = cashJournalFilteredEntries(data, rows);
@@ -624,6 +677,22 @@
       nextFilters.periodKind = String(periodKind || '');
       nextFilters.periodKey = String(periodKey || '');
       nextFilters.periodLabel = String(periodLabel || periodKey || '');
+      const current = state.cashboxJournalData;
+      if (current?.meta?.schema_version === 'cash_journal.page.v1') {
+        const group = current[periodKind + 's']?.find(item => item.key === periodKey);
+        const entries = current.entries.filter(item => cashJournalEntryMatchesExactPeriod(item, periodKind, periodKey));
+        const samePrefix = !current.meta.period_kind && entries.length > 0
+          && entries.length === current.entries.length && current.meta.next_cursor;
+        if (!group || (entries.length !== group.count && !samePrefix)) {
+          requestCashJournalPage(nextFilters);
+          return;
+        }
+        state.cashboxJournalData = { ...current, entries, meta: {
+          ...current.meta, next_cursor: entries.length < group.count ? current.meta.next_cursor : '',
+          page_reset: false, period_kind: periodKind, period_key: periodKey,
+          period_total: group.count, returned: entries.length,
+        } };
+      }
       state.cashboxJournalFilters = nextFilters;
       state.cashboxJournalVisibleRowLimit = CASH_JOURNAL_RENDER_BATCH_SIZE;
       setCashJournalView('journal');
@@ -647,8 +716,40 @@
       const button = target.closest('[data-cash-journal-load-more]');
       if (!(button instanceof HTMLElement)) return;
       event.preventDefault();
+      if (state.cashboxJournalData?.meta?.next_cursor) {
+        if (!button.disabled) requestCashJournalPage(cashJournalFilters(), button);
+        return;
+      }
       state.cashboxJournalVisibleRowLimit = cashJournalVisibleRowLimit() + CASH_JOURNAL_RENDER_BATCH_SIZE;
       if (!refreshCashJournalLedgerBody()) refreshCashJournalView();
+    }
+
+    async function requestCashJournalPage(filters, button = null) {
+      const prior = state.cashboxJournalData;
+      const isCurrent = cashJournalAsyncContext('cashJournalPageRequest');
+      if (button) button.disabled = true;
+      try {
+        const page = await loadCashJournalPage(filters, button ? prior.meta.next_cursor : '');
+        if (!isCurrent() || state.cashboxJournalData !== prior) return;
+        if (page?.meta?.schema_version !== 'cash_journal.page.v1'
+            || page.meta.period_kind !== filters.periodKind || page.meta.period_key !== filters.periodKey
+            || (button && !page.meta.page_reset && page.meta.revision !== prior.meta.revision)) {
+          throw new Error('Журнал изменился. Откройте его заново.');
+        }
+        if (button && !page.meta.page_reset) {
+          state.cashboxJournalData = { ...page, entries: prior.entries.concat(page.entries) };
+          appendCashJournalPage(page, state.cashboxJournalData, button);
+          return;
+        }
+        state.cashboxJournalFilters = filters;
+        state.cashboxJournalData = page;
+        setCashJournalView('journal');
+        els.cashboxJournalText.scrollTop = 0;
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (button) button.disabled = false;
+        setStatus(String(error?.message || 'НЕ УДАЛОСЬ ЗАГРУЗИТЬ ЖУРНАЛ.'), true);
+      }
     }
 
     function syncCashJournalModeButtons() {
@@ -664,6 +765,7 @@
     }
 
     function setCashJournalView(view) {
+      state.cashJournalPageRequest = null;
       state.cashboxJournalView = view === 'stats' ? 'stats' : 'journal';
       syncCashJournalModeButtons();
       refreshCashJournalView();
@@ -693,6 +795,8 @@
 
     async function openCashJournalModal() {
       const isCurrent = cashJournalAsyncContext('cashJournalOpenRequest');
+      state.cashJournalPageRequest = null;
+      state.cashboxJournalData = null;
       state.cashboxJournalFilters = cashJournalDefaultFilters();
       state.cashboxJournalVisibleRowLimit = CASH_JOURNAL_RENDER_BATCH_SIZE;
       syncCashJournalModeButtons();
@@ -711,6 +815,9 @@
     }
 
     function closeCashJournalModal() {
+      state.cashJournalPageRequest = null;
+      state.cashboxJournalData = null;
+      els.cashboxJournalText.textContent = '';
       state.cashJournalOpenRequest = null;
       state.cashJournalDownloadRequest = null;
       popModal('cashbox-journal');

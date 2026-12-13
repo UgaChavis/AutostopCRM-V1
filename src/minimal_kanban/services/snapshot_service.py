@@ -25,6 +25,7 @@ from ..models import (
 )
 from ..storage.json_store import JsonStore
 from .board_read_projection import BoardReadProjection
+from .board_watch import watch_board_revision
 from .card_log_projection import CARD_JOURNAL_COMPACT_DEFAULT_LIMIT, CardLogProjection
 from .card_search_index import CardSearchIndex
 from .operator_visibility import (
@@ -419,7 +420,11 @@ class SnapshotService:
             return result
 
     def get_board_revision(self, payload: dict | None = None) -> dict:
-        payload = payload or {}
+        return watch_board_revision(
+            payload, self._current_board_revision, self._store._current_read_bundle_cache_signature
+        )
+
+    def _current_board_revision(self, payload: dict) -> dict:
         compact_cards = self._validated_optional_bool(payload, "compact", default=False)
         include_archive = self._validated_optional_bool(payload, "include_archive", default=True)
         archive_limit = (

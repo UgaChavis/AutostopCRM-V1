@@ -4,6 +4,32 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
+    def test_card_button_uses_one_request_for_click_and_keyboard(self):
+        card_id = self.create_card("SYNTHETIC ORDER SINGLE OPEN")
+        self.load_board()
+        self.open_card(card_id)
+        requests = []
+
+        def count_open(route):
+            requests.append(route.request.post_data_json["card_id"])
+            route.continue_()
+
+        self.page.route("**/api/get_repair_order", count_open)
+        button = self.page.locator("#repairOrderButton")
+        button.click()
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.assertEqual(requests, [card_id])
+        self.page.locator("#repairOrderComment").fill("unsaved synthetic note")
+        self.page.evaluate("els.repairOrderButton.click()")
+        self.assertEqual(
+            self.page.locator("#repairOrderComment").input_value(), "unsaved synthetic note"
+        )
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.page.click('[data-close="repair-order"]')
+        button.press("Enter")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.assertEqual(requests, [card_id, card_id])
+
     def test_partial_or_wrong_card_response_does_not_open_or_write(self):
         order_card = self.create_card("SYNTHETIC ORDER A")
         other_card = self.create_card("SYNTHETIC CARD B")

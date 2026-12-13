@@ -1671,7 +1671,9 @@ class JsonRouteDispatcher:
                     return
                 app_duration_ms = max(perf_counter() - started_at, 0.0) * 1000
                 self._logger.log(
-                    _success_log_level(route, app_duration_ms) if delivered else logging.WARNING,
+                    _success_log_level(route, app_duration_ms, performance_trace)
+                    if delivered
+                    else logging.WARNING,
                     "api_request route=%s request_id=%s status=%s duration_ms=%.1f "
                     "body_bytes=%s encoded_bytes=%s gzip=%s %s",
                     route,

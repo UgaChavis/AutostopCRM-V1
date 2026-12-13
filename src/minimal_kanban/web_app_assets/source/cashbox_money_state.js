@@ -22,17 +22,43 @@
         && (state.cashboxes || []).find((cashbox) => cashbox.id === id)?.updated_at === expected);
     }
 
+    function applyCommittedCashboxView(data, body, sourceId) {
+      const view = data?.cashbox_view;
+      if (!cashboxViewHasPage(view, sourceId)) return false;
+      const movement = data.source_transaction || data.transaction;
+      const row = view.detail.transactions.find(item => item.id === movement?.id);
+      if (!row || movement.cashbox_id !== sourceId || row.amount_minor !== movement.amount_minor
+        || row.direction !== movement.direction
+        || !currentCashboxSummary(data.from_cashbox || data.cashbox, view.detail.cashbox)) return false;
+      if (body.to_cashbox_id) {
+        const target = data.target_transaction;
+        const summary = view.cashboxes.find(box => box.id === body.to_cashbox_id);
+        if (!currentCashboxSummary(data.to_cashbox, summary) || target?.cashbox_id !== summary.id
+          || movement.related_transaction_id !== target.id || target.related_transaction_id !== movement.id
+          || !movement.transfer_group_id || movement.transfer_group_id !== target.transfer_group_id
+          || movement.direction !== 'expense' || target.direction !== 'income'
+          || movement.amount_minor !== target.amount_minor) return false;
+      }
+      state.cashboxes = view.cashboxes;
+      state.cashboxesLoaded = true;
+      state.cashboxesReferencesOnly = false;
+      showCashboxPage(view.detail, sourceId);
+      return true;
+    }
+
     async function runCashboxMoneyMutation(path, body, { receipt, verifyRead, onSuccess, onError } = {}) {
       if (state.cashboxMoneyRequest) return false;
+      const accessCurrent = cashboxNotificationViewerGuard();
       const viewer = state.viewerStateGeneration;
       const session = state.operatorSessionToken;
       const mobile = Boolean(state.mobileLite);
       const parent = (state.modalStack || []).find((entry) => entry?.key === 'cashboxes');
       const original = state.activeCashbox;
       const cashboxId = String(body.cashbox_id || body.from_cashbox_id || '');
+      if (!cashboxId || cashboxId !== original?.cashbox?.id || !operatorCanAccessEmployeesCashboxes()) return false;
       const cashboxIds = [cashboxId, body.to_cashbox_id].filter(Boolean);
       const key = JSON.stringify([viewer, session, path, body]);
-      const ownsViewer = () => state.viewerStateGeneration === viewer && state.operatorSessionToken === session;
+      const ownsViewer = () => accessCurrent() && operatorCanAccessEmployeesCashboxes();
       const ownsUi = () => ownsViewer()
         && (mobile ? state.mobileView === 'cashboxes' : !parent || (state.modalStack || []).includes(parent))
         && String(state.activeCashbox?.cashbox?.id || state.activeCashboxId || '') === cashboxId;
@@ -54,6 +80,7 @@
         return data;
       };
       let completed = false;
+      let rendered = false;
       try {
         if (unresolved) {
           throw new Error('РЕЗУЛЬТАТ ПРЕДЫДУЩЕЙ ОПЕРАЦИИ НЕ ПОДТВЕРЖДЁН. ПОВТОР ОСТАНОВЛЕН; СВЕРЬТЕ ДВИЖЕНИЯ ПО КАССЕ.');
@@ -65,7 +92,9 @@
           const controller = new AbortController();
           const timeout = globalThis.setTimeout(() => controller.abort(), 90000);
           try {
-            const data = await api(path, { method: 'POST', body: checkpoint.body, signal: controller.signal });
+            const useView = !mobile && (path === '/api/create_cash_transaction' || path === '/api/create_cashbox_transfer');
+            const write = useView ? { ...checkpoint.body, include_cashbox_view: true } : checkpoint.body;
+            const data = await api(path, { method: 'POST', body: write, signal: controller.signal });
             if (!ownsViewer() || state.cashboxMoneyRequest !== request) return false;
             if (!receipt?.(data)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ РЕЗУЛЬТАТ ОПЕРАЦИИ.');
             checkpoint.confirmed = data;
@@ -78,9 +107,14 @@
           } finally {
             globalThis.clearTimeout(timeout);
           }
+          // Only this request's freshly confirmed response is eligible.
+          // A retry after an interrupted read must obtain a new revision.
+          if (ownsUi() && !mobile && original === state.activeCashbox) {
+            rendered = applyCommittedCashboxView(checkpoint.confirmed, body, cashboxId);
+          }
         }
         if (!ownsUi()) return false;
-        if (!await reload()) throw new Error('ОПЕРАЦИЯ ЗАПИСАНА, НО ЭКРАН НЕ ОБНОВИЛСЯ. ПОВТОРИТЕ ОБНОВЛЕНИЕ.');
+        if (!rendered && !await reload()) throw new Error('ОПЕРАЦИЯ ЗАПИСАНА, НО ЭКРАН НЕ ОБНОВИЛСЯ. ПОВТОРИТЕ ОБНОВЛЕНИЕ.');
         if (!ownsUi()) return false;
         cashboxMoneyCheckpoints.delete(key);
         completed = true;

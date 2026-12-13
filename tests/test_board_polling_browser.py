@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from unittest.mock import patch
 
 from tests.browser_ui_support import UiBrowserTestCase
 
@@ -37,6 +38,9 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertTrue(before)
         self.assertEqual(self.page.evaluate("state.cashboxes"), before)
 
+    # The browser clock is advanced in 8 s steps. Do not also add real server
+    # waiting time, which would expire the intentionally held 10 s cash read.
+    @patch("minimal_kanban.services.board_watch._BOARD_WAIT_SECONDS", 0)
     def test_board_poll_continues_while_cash_read_and_receipt_are_held(self) -> None:
         self.page.clock.install()
         self.load_board()
@@ -192,6 +196,31 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.page.evaluate("state.cashboxesReferencesOnly"))
         self.assertTrue(all("statistics" not in item for item in data["cashboxes"]))
         self.assertTrue(self.page.locator("#cashboxesButton").is_hidden())
+
+    def test_closing_profile_advances_only_the_board_timer(self):
+        self.page.clock.install()
+        self.load_board()
+        self.page.evaluate(
+            """() => {
+                Object.defineProperty(document, 'hidden', {configurable:true, get: () => false});
+                pushModal('operator-profile', els.operatorProfileModal);
+                startSnapshotPolling();
+                window.receiptTimer = state.cashboxNotificationPollHandle;
+                window.profileTimer = state.pollHandle;
+                popModal('operator-profile');
+            }"""
+        )
+        self.assertTrue(self.page.evaluate("window.profileTimer !== state.pollHandle"))
+        self.assertTrue(
+            self.page.evaluate("window.receiptTimer === state.cashboxNotificationPollHandle")
+        )
+        self.page.route(
+            "**/api/get_board_revision?**",
+            lambda route: route.fulfill(json={"ok": True, "data": {"revision": "test"}}),
+        )
+        with self.page.expect_request("**/api/get_board_revision?**") as request:
+            self.page.clock.run_for(2500)
+        self.assertIn("wait_revision=", request.value.url)
 
     def test_resume_coalesces_revision_and_late_failure_cannot_affect_new_session(self) -> None:
         self.page.clock.install()

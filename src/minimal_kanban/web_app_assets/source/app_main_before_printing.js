@@ -202,6 +202,8 @@
       snapshotPollGeneration: 0,
       refreshInFlight: null,
       snapshotRevisionRequest: null,
+      snapshotWatchSupported: null,
+      snapshotPollDueAt: 0,
       boardMoveQueue: null,
       boardMoveRequest: null,
       boardMutationGeneration: 0,
@@ -468,6 +470,7 @@
     }
 
     const SNAPSHOT_POLL_INTERVAL_MS = 8000;
+    const SNAPSHOT_WATCH_DELAY_MS = 2400;
     const SNAPSHOT_POLL_MODAL_INTERVAL_MS = 15000;
     const SNAPSHOT_POLL_HIDDEN_INTERVAL_MS = 120000;
     const API_READ_RETRY_LIMIT = 1;
@@ -2740,6 +2743,7 @@
       state.lastSnapshotRevision = '';
       state.refreshInFlight = null;
       state.snapshotRevisionRequest = null;
+      state.snapshotWatchSupported = null;
       state.boardMoveQueue = null;
       state.boardMoveRequest = null;
       state.archiveCards = [];
@@ -3549,6 +3553,7 @@
       if (!options.keepOpen) modalEl?.classList.remove('is-open');
       if (normalizedKey === 'card') modalEl?.classList.remove('card-parent-employees');
       if (!options.skipFocus) restoreModalFocus(entry);
+      if (!options.keepOpen) resumeActiveBoardPoll();
     }
 
     function closeModalAndChildren(closeKey) {
@@ -3581,6 +3586,7 @@
       modalElementForKey(normalizedKey)?.classList.remove('is-open');
       if (closingKeys.has('card')) els.cardModal?.classList?.remove('card-parent-employees');
       if (closingKeys.has('card') && state.cardOpeningShell) resetCardModalState();
+      resumeActiveBoardPoll();
       return true;
     }
 
@@ -8494,7 +8500,8 @@
     }
 
     function beginCashboxMoneyRequest() {
-      if (state.cashboxMoneyRequest) return null;
+      if (state.cashboxMoneyRequest || !state.activeCashbox?.cashbox?.id
+        || state.activeCashbox.cashbox.id !== state.activeCashboxId) return null;
       const request = {
         controls: new Map(), inert: new Map(),
         lock() {
@@ -15253,7 +15260,7 @@
       });
     }
 
-    async function refreshSnapshotRevision() {
+    async function refreshSnapshotRevision({ watch = false } = {}) {
       if (!state.operatorSessionToken) return null;
       const pending = state.snapshotRevisionRequest;
       if (pending?.isCurrent()) return pending.promise;
@@ -15268,7 +15275,9 @@
             return;
           }
           if (els.statusLine?.dataset.connection === 'offline') showConnectionPendingStatus();
-          const data = await api('/api/get_board_revision?compact=1&include_archive=0', { retryRead: false });
+          const suffix = watch ? '&wait_revision=' + encodeURIComponent(previousRevision) : '';
+          const data = await api('/api/get_board_revision?compact=1&include_archive=0' + suffix, { retryRead: false });
+          if (watch && viewer.isCurrent()) state.snapshotWatchSupported = data?.meta?.watch_supported === true;
           if (!viewer.isCurrent()
             || previousRevision !== state.lastSnapshotRevision
             || mutationGeneration !== state.boardMutationGeneration) return;
@@ -15279,6 +15288,7 @@
           }
           updateSnapshotStatusLine();
         } catch (error) {
+          if (watch && viewer.isCurrent()) state.snapshotWatchSupported = false;
           if (viewer.isCurrent() && previousRevision === state.lastSnapshotRevision
             && mutationGeneration === state.boardMutationGeneration) setStatus(error.message, true);
         }
@@ -15656,18 +15666,37 @@
       return SNAPSHOT_POLL_INTERVAL_MS;
     }
 
+    function resumeActiveBoardPoll() {
+      // The profile opens during sign-in. Its 15-second timer must not survive
+      // a return to the board. Never postpone an earlier poll or restart an
+      // in-flight read, and leave the notification timer independent.
+      if (!state.operatorSessionToken || state.pollHandle == null || document.hidden) return;
+      const delay = state.snapshotWatchSupported === false ? SNAPSHOT_POLL_INTERVAL_MS : SNAPSHOT_WATCH_DELAY_MS;
+      if (state.snapshotPollDueAt - Date.now() <= delay || hasOpenWorkspaceModal()) return;
+      window.clearTimeout(state.pollHandle);
+      scheduleNextSnapshotPoll(state.snapshotPollGeneration, captureViewerRequestContext());
+    }
+
     function scheduleNextSnapshotPoll(generation, viewer) {
       if (generation !== state.snapshotPollGeneration || !viewer.isCurrent()) return;
+      const interval = snapshotPollIntervalMs();
+      const active = interval === SNAPSHOT_POLL_INTERVAL_MS;
+      const delay = active && state.snapshotWatchSupported !== false ? SNAPSHOT_WATCH_DELAY_MS : interval;
+      state.snapshotPollDueAt = Date.now() + delay;
       state.pollHandle = window.setTimeout(async () => {
         if (generation !== state.snapshotPollGeneration || !viewer.isCurrent()) return;
         state.pollHandle = null;
         void refreshOperatorProfileIfDue();
         try {
-          await refreshSnapshotRevision();
+          if (active && !document.hidden && !hasOpenWorkspaceModal()) {
+            await refreshSnapshotRevision({ watch: true });
+          } else {
+            await refreshSnapshotRevision();
+          }
         } finally {
           scheduleNextSnapshotPoll(generation, viewer);
         }
-      }, snapshotPollIntervalMs());
+      }, delay);
     }
 
     function scheduleNextCashboxNotificationPoll(generation, viewer) {
@@ -16170,13 +16199,13 @@
     // @include inventory_material_state.js
     // @include inventory_workspace.js
 
+    const cashboxRubles = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 });
+
     function cashboxFormatMinorAmount(value) {
       const amount = finiteNumber(value);
       const rounded = Math.round(Math.abs(amount) / 100);
       const sign = amount < 0 && rounded > 0 ? '-' : '';
-      return sign + rounded.toLocaleString('ru-RU', {
-        maximumFractionDigits: 0,
-      }) + ' ₽';
+      return sign + cashboxRubles.format(rounded) + ' ₽';
     }
 
     function filteredCashboxTransactions() {
@@ -16199,11 +16228,15 @@
     }
 
     function cashboxTransactionCanBeCancelled(item) {
+      return cashboxCancellationAllowed(item, cashboxCancelledTransactionIds());
+    }
+
+    function cashboxCancellationAllowed(item, cancelled) {
       const transactionId = String(item?.id || '').trim();
       if (!transactionId) return false;
       const kind = String(item?.transaction_kind || '').trim();
       if (kind === 'cashbox_cancellation' || kind === 'cashbox_cancelled') return false;
-      return !cashboxCancelledTransactionIds().has(transactionId);
+      return !cancelled.has(transactionId);
     }
 
     function cashboxTransactionById(transactionId) {
@@ -16370,6 +16403,7 @@
       state.cashboxNotificationHighlightTimers.clear();
       state.cashboxNotificationHighlights.clear();
       document.querySelectorAll('[data-cashbox-notification-transaction-id]').forEach((row) => {
+        cashboxRowMarkup.delete(row);
         row.removeAttribute('data-cashbox-notification-tone');
         row.removeAttribute('data-cashbox-notification-transaction-id');
       });
@@ -16395,6 +16429,7 @@
           state.cashboxNotificationHighlightTimers.delete(transactionId);
           state.cashboxNotificationHighlights.delete(transactionId);
           document.querySelectorAll('[data-cashbox-notification-transaction-id="' + CSS.escape(transactionId) + '"]').forEach((currentRow) => {
+            cashboxRowMarkup.delete(currentRow);
             currentRow.removeAttribute('data-cashbox-notification-tone');
             currentRow.removeAttribute('data-cashbox-notification-transaction-id');
           });
@@ -16645,10 +16680,59 @@
       renderMobileShell({ skipRepairOrderList: true });
     }
 
+    const cashboxRowMarkup = new WeakMap();
+
+    function updateCashboxRows(rows, moreHtml) {
+      const list = els.cashboxTransactions;
+      if (!rows.length) {
+        list.innerHTML = '<div class="cashboxes-empty">ПО ФИЛЬТРУ НИЧЕГО НЕ НАЙДЕНО.</div>';
+        return;
+      }
+      // Reuse unchanged rows across appends, refreshes and insertion at the head.
+      // Match complete markup so cancellation state and changed order links render too.
+      const available = new Map();
+      for (const row of list.children) {
+        const markup = cashboxRowMarkup.get(row);
+        if (markup) available.set(markup, row);
+      }
+      let anchor = list.firstElementChild;
+      let pending = [];
+      function flush() {
+        if (!pending.length) return;
+        const html = pending.join('');
+        if (anchor) anchor.insertAdjacentHTML('beforebegin', html);
+        else list.insertAdjacentHTML('beforeend', html);
+        let node = anchor ? anchor.previousElementSibling : list.lastElementChild;
+        for (let i = pending.length - 1; i >= 0; i--, node = node.previousElementSibling) {
+          cashboxRowMarkup.set(node, pending[i]);
+        }
+        pending = [];
+      }
+      for (const markup of rows) {
+        const row = available.get(markup);
+        if (!row) {
+          pending.push(markup);
+          continue;
+        }
+        available.delete(markup);
+        flush();
+        if (row !== anchor) list.insertBefore(row, anchor);
+        anchor = row.nextElementSibling;
+      }
+      flush();
+      while (anchor) {
+        const next = anchor.nextElementSibling;
+        anchor.remove();
+        anchor = next;
+      }
+      if (moreHtml) list.insertAdjacentHTML('beforeend', moreHtml);
+    }
+
     function renderCashboxTransactions() {
       const transactions = filteredCashboxTransactions();
       const meta = state.activeCashbox?.meta || {};
-      const rowsHtml = transactions.length ? transactions.map((item) => {
+      const cancelled = cashboxCancelledTransactionIds();
+      const rows = transactions.map((item) => {
         const transactionId = String(item?.id || '').trim();
         const notificationAttributes = cashboxTransactionNotificationAttributes(transactionId);
         const direction = item?.direction === 'expense' ? 'expense' : 'income';
@@ -16662,7 +16746,7 @@
         const contextLabel = 'Источник: ' + sourceLabel + (linkParts.length ? ' · ' + linkParts.join(' · ') : '');
         const contextHtml = escapeHtml(contextLabel) + (flags.length ? '<div class="cashbox-journal-link-flags">' + flags.map((flag) => '<span class="cashbox-journal-link-flag">' + escapeHtml(flag) + '</span>').join('') + '</div>' : '');
         const absoluteAmount = cashboxFormatMinorAmount(item?.amount_minor ?? 0).replace(/^-/, '');
-        const canCancel = cashboxTransactionCanBeCancelled(item);
+        const canCancel = cashboxCancellationAllowed(item, cancelled);
         const cancelHtml = canCancel
           ? '<button class="cashbox-transaction__cancel" type="button" data-cashbox-transaction-cancel="' + escapeHtml(item.id || '') + '" title="Отменить платеж" aria-label="Отменить платеж">&times;</button>'
           : '<button class="cashbox-transaction__cancel" type="button" hidden aria-hidden="true" tabindex="-1">&times;</button>';
@@ -16672,13 +16756,13 @@
           + '<div class="cashbox-transaction__amount" data-direction="' + escapeHtml(direction) + '">' + escapeHtml(direction === 'expense' ? '-' : '+') + escapeHtml(absoluteAmount) + '</div>'
           + cancelHtml
           + '</div>';
-      }).join('') : '<div class="cashboxes-empty">ПО ФИЛЬТРУ НИЧЕГО НЕ НАЙДЕНО.</div>';
+      });
       const hasMore = Boolean(meta?.has_more);
       const total = finiteNonNegativeNumber(meta?.transactions_total, transactions.length);
       const moreHtml = hasMore
         ? '<button class="btn btn--ghost cashbox-transactions__more" type="button" data-cashbox-transactions-load-more="true">ПОКАЗАТЬ ЕЩЁ · ' + escapeHtml(String(transactions.length)) + '/' + escapeHtml(String(total)) + '</button>'
         : '';
-      els.cashboxTransactions.innerHTML = rowsHtml + moreHtml;
+      updateCashboxRows(rows, moreHtml);
       scheduleCashboxNotificationHighlightTimers();
     }
 
@@ -16750,6 +16834,61 @@
       }
     }
 
+    function showCashboxPage(data, normalizedId, transactionOffset = 0) {
+      const nextTransactions = Array.isArray(data?.transactions) ? data.transactions : [];
+      const transactions = transactionOffset ? visibleCashboxTransactions().concat(nextTransactions) : nextTransactions;
+      state.activeCashboxId = data?.cashbox?.id || normalizedId;
+      state.activeCashbox = {
+        cashbox: data?.cashbox || null,
+        transactions,
+        mobileExpanded: state.mobileLite && transactionOffset > 0,
+        meta: data?.meta || {},
+        statistics: data?.cashbox?.statistics || {},
+      };
+      if (data?.cashbox) syncCashboxInList(data.cashbox);
+      renderCashboxesList();
+      renderCashboxDetail();
+    }
+
+    function currentCashboxSummary(box, summary) {
+      return box?.id && box.id === summary?.id && box.updated_at === summary.updated_at
+        && Boolean(box.updated_at) && Number.isSafeInteger(box.statistics?.balance_minor)
+        && box.statistics.balance_minor === summary.statistics?.balance_minor;
+    }
+
+    function distinctCashboxes(boxes) {
+      return Array.isArray(boxes) && boxes.every(box => box?.id)
+        && new Set(boxes.map(box => box.id)).size === boxes.length;
+    }
+
+    function cashboxViewHasPage(view, cashboxId) {
+      const detail = view?.detail;
+      const page = detail?.transactions;
+      const meta = detail?.meta;
+      return distinctCashboxes(view?.cashboxes) && Array.isArray(page)
+        && view.cashboxes.every(box => box?.id && box.updated_at && Number.isSafeInteger(box.statistics?.balance_minor))
+        && currentCashboxSummary(detail?.cashbox, view.cashboxes.find(box => box?.id === cashboxId))
+        && meta?.transaction_offset === 0 && meta.transaction_limit === CASHBOX_TRANSACTION_PAGE_SIZE
+        && Number.isSafeInteger(meta.transactions_total)
+        && meta.has_more === (meta.transactions_total > page.length)
+        && meta.transactions_total === detail.cashbox.statistics.transactions_total
+        && page.length === Math.min(meta.transactions_total, CASHBOX_TRANSACTION_PAGE_SIZE)
+        && page.every(row => row?.id && row.cashbox_id === cashboxId)
+        && new Set(page.map(row => row.id)).size === page.length;
+    }
+
+    function cashboxLoading() {
+      // Keep the selection hint for a retry, never a writable previous detail.
+      state.activeCashbox = null;
+      if (state.cashboxCancelTransactionId) closeCashboxCancelPopover();
+      els.cashboxIncomeButton.disabled = true;
+      els.cashboxExpenseButton.disabled = true;
+      els.cashboxTransferButton.disabled = true;
+      els.cashboxDetailTitle.textContent = 'ЗАГРУЖАЮ КАССЫ...';
+      els.cashboxDetailMeta.textContent = '';
+      els.cashboxTransactions.innerHTML = '<div class="cashboxes-empty">ЗАГРУЖАЮ ДВИЖЕНИЯ...</div>';
+    }
+
     async function loadCashboxDetail(cashboxId, { openModal = false, offset = 0, append = false, loadContext = null, notification, background = false } = {}) {
       const normalizedId = String(cashboxId || '').trim();
       if (!normalizedId) return null;
@@ -16759,6 +16898,7 @@
       const previousRevision = previous?.cashbox?.updated_at;
       if (!loadContext) {
         loadContext = beginCashboxesLoad();
+        if (!state.mobileLite && !background && !append) cashboxLoading();
         if (notification === undefined && (append || state.activeCashboxId !== normalizedId)) notification = state.cashboxNotification;
         prepareCashboxAcknowledgement(normalizedId, notification);
       }
@@ -16781,19 +16921,8 @@
           data = await readPage(0);
           if (!current()) return null;
         }
-        const nextTransactions = Array.isArray(data?.transactions) ? data.transactions : [];
-        const transactions = transactionOffset ? visibleCashboxTransactions().concat(nextTransactions) : nextTransactions;
-        state.activeCashboxId = data?.cashbox?.id || normalizedId;
-        state.activeCashbox = {
-          cashbox: data?.cashbox || null,
-          transactions,
-          mobileExpanded: state.mobileLite && transactionOffset > 0,
-          meta: data?.meta || {},
-          statistics: data?.cashbox?.statistics || {},
-        };
-        if (data?.cashbox) syncCashboxInList(data.cashbox);
-        renderCashboxesList();
-        renderCashboxDetail();
+        if (data?.cashbox?.id !== normalizedId) throw new Error('НЕ УДАЛОСЬ ПОДТВЕРДИТЬ ВЫБРАННУЮ КАССУ.');
+        showCashboxPage(data, normalizedId, transactionOffset);
         maybeOpenModal(els.cashboxesModal, openModal);
         if (!previouslyShown || previouslyShown !== paintedCashboxBoundary(notification, normalizedId)) {
           scheduleCashboxNotificationAcknowledgement(loadContext, state.activeCashboxId);
@@ -16840,9 +16969,20 @@
       state.cashboxNotificationForOpen = null;
       try {
         resetCashboxDragState();
-        const data = await api('/api/list_cashboxes?limit=200', {
-          retryRead: false, readController: loadContext.controller,
-        });
+        const options = { retryRead: false, readController: loadContext.controller };
+        const selected = state.activeCashboxId || '';
+        let data;
+        if (!state.mobileLite) {
+          const path = '/api/get_cashbox?view=workspace&cashbox_id=' + encodeURIComponent(selected);
+          try {
+            data = await api(path, options);
+          } catch (error) {
+            // During version skew an older server may require an existing ID.
+            if (![400, 404].includes(error?.status)) throw error;
+          }
+          if (!isCurrentCashboxesLoad(loadContext)) return null;
+        }
+        if (!distinctCashboxes(data?.cashboxes)) data = await api('/api/list_cashboxes?limit=200', options);
         if (!isCurrentCashboxesLoad(loadContext)) return null;
         const notification = data?.notification || null;
         const notificationUnavailable = !notification && data?.meta?.notification_unavailable === true;
@@ -16863,9 +17003,13 @@
           ? state.activeCashboxId
           : (state.cashboxes[0]?.id || '');
         if (consumeNotifications) prepareCashboxAcknowledgement(nextId, notification);
-        renderCashboxesList();
+        if (nextId && cashboxViewHasPage(data, nextId)) {
+          showCashboxPage(data.detail, nextId);
+          scheduleCashboxNotificationAcknowledgement(loadContext, nextId);
+          return data;
+        }
         if (nextId) {
-          if (deferDetail) {
+          if (deferDetail && state.mobileLite) {
             const summaryCashbox = state.cashboxes.find((item) => item.id === nextId) || null;
             state.activeCashboxId = nextId;
             state.activeCashbox = {
@@ -16889,6 +17033,7 @@
         state.activeCashboxId = '';
         state.activeCashbox = null;
         state.cashboxesLoaded = true;
+        renderCashboxesList();
         renderCashboxDetail();
         maybeOpenModal(els.cashboxesModal, openModal);
         scheduleCashboxNotificationAcknowledgement(loadContext, '');
@@ -16911,30 +17056,8 @@
     function openCashboxesModal() {
       if (!requireEmployeesCashboxesAccess()) return;
       maybeOpenModal(els.cashboxesModal, true);
-      els.cashboxDetailTitle.textContent = 'ЗАГРУЖАЮ КАССЫ...';
-      els.cashboxDetailMeta.textContent = '';
-      els.cashboxTransactions.innerHTML = '<div class="cashboxes-empty">ЗАГРУЖАЮ ДВИЖЕНИЯ...</div>';
-      if (!state.cashboxesLoaded || !Array.isArray(state.cashboxes) || !state.cashboxes.length) {
-        els.cashboxesList.innerHTML = '<div class="cashboxes-empty">ЗАГРУЖАЮ КАССЫ...</div>';
-      }
-      if (!state.activeCashbox) {
-        renderCashboxDetail();
-      }
-      if (state.cashboxesLoaded) {
-        const cachedId = String(state.activeCashboxId || state.cashboxes[0]?.id || '').trim();
-        if (!state.activeCashbox && cachedId) {
-          const summaryCashbox = state.cashboxes.find((item) => item.id === cachedId) || null;
-          state.activeCashboxId = cachedId;
-          state.activeCashbox = {
-            cashbox: summaryCashbox,
-            transactions: [],
-            meta: summaryCashbox?.statistics || {},
-            statistics: summaryCashbox?.statistics || {},
-          };
-        }
-        renderCashboxesList();
-        renderCashboxDetail();
-      }
+      cashboxLoading();
+      els.cashboxesList.innerHTML = '<div class="cashboxes-empty">ЗАГРУЖАЮ КАССЫ...</div>';
       loadCashboxes(false, { deferDetail: true, consumeNotifications: true });
     }
 

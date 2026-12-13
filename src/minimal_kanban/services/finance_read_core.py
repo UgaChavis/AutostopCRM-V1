@@ -50,7 +50,7 @@ class FinanceReadCore:
         self._cashbox_list_memo: _CashboxListMemo | None = None
         self._cashbox_list_lock = Lock()
 
-    def list_cashboxes(self, payload: dict | None = None) -> dict:
+    def list_cashboxes(self, payload: dict | None = None, *, workspace: bool = False) -> dict:
         service = self._service
         payload = payload or {}
         limit = service._validated_limit(payload.get("limit"), default=200, maximum=1000)
@@ -89,7 +89,7 @@ class FinanceReadCore:
             active_revision["active_cashbox_updated_at"] = next(
                 (box.updated_at for box in cashboxes if box.id == active_id), None
             )
-        return {
+        result = {
             "cashboxes": serialized,
             "notification": notification,
             "meta": {
@@ -102,6 +102,20 @@ class FinanceReadCore:
                 **({"notification_unavailable": True} if notification is None else {}),
             },
         }
+
+        if workspace and serialized:
+            # The actor receipt and the order links must describe the same ledger.
+            # When an external writer wins between snapshots, fall back to the
+            # ordinary guarded detail read instead of joining unrelated versions.
+            details = self._read_cashbox_details()
+            if details.version == snapshot.version:
+                selected = next(
+                    (box for box in serialized if box["id"] == active_id), serialized[0]
+                )
+                result["detail"] = self._cashbox_page(
+                    details, selected["id"], compact=True, summary=selected
+                )
+        return result
 
     def _cashbox_list_memo_for(self, transactions: tuple[CashTransaction, ...]) -> _CashboxListMemo:
         zone = business_timezone()
@@ -239,10 +253,22 @@ class FinanceReadCore:
             with store._lock:
                 bundle = store.read_bundle()
                 source = store._cashbox_receipt_source
+            version = source[0] if source is not None else None
+            receipt = store._cashbox_receipt_snapshot
+            # Like the cold reader, reuse the detached list projection only for
+            # the same verified ledger. Never expose writable bundle objects.
+            transactions = (
+                list(receipt.transactions)
+                if version is not None
+                and receipt is not None
+                and receipt.version == version
+                and receipt.dates_valid
+                else [copy(transaction) for transaction in bundle["cash_transactions"]]
+            )
             details = _CashboxDetails(
-                source[0] if source is not None else None,
+                version,
                 service._ordered_cashboxes([copy(box) for box in bundle["cashboxes"]]),
-                [copy(transaction) for transaction in bundle["cash_transactions"]],
+                transactions,
                 service._repair_order_transaction_context(
                     bundle["cards"], bundle["cash_transactions"], bundle["cashboxes"]
                 ),
@@ -254,15 +280,54 @@ class FinanceReadCore:
     def get_cashbox(self, payload: dict | None = None) -> dict:
         service = self._service
         payload = payload or {}
+        if payload.get("view") == "workspace":
+            return self.list_cashboxes(payload, workspace=True)
         transaction_limit = service._validated_limit(
             payload.get("transaction_limit"), default=300, maximum=5000
         )
         transaction_offset = _validated_offset(payload.get("transaction_offset"))
         compact = service._validated_optional_bool(payload, "compact", default=False)
-        details = self._read_cashbox_details()
-        cashbox = service._find_cashbox(details.cashboxes, payload.get("cashbox_id"))
+        return self._cashbox_page(
+            self._read_cashbox_details(),
+            payload.get("cashbox_id"),
+            compact=compact,
+            transaction_limit=transaction_limit,
+            transaction_offset=transaction_offset,
+            transaction_id=payload.get("transaction_id"),
+        )
+
+    def attach_committed_view(self, result: dict, bundle: dict, active_id: str) -> None:
+        """Optional UI projection from this command's detached, saved mutation input."""
+        service = self._service
+        boxes = service._ordered_cashboxes(bundle["cashboxes"])
+        transactions = bundle["cash_transactions"]
+        summaries = service._serialize_cashboxes(boxes, transactions)
+        selected = next(box for box in summaries if box["id"] == active_id)
+        details = _CashboxDetails(
+            None,
+            boxes,
+            transactions,
+            service._repair_order_transaction_context(bundle["cards"], transactions, boxes),
+        )
+        result["cashbox_view"] = {
+            "cashboxes": summaries,
+            "detail": self._cashbox_page(details, active_id, compact=True, summary=selected),
+        }
+
+    def _cashbox_page(
+        self,
+        details: _CashboxDetails,
+        cashbox_id: object,
+        *,
+        compact: bool,
+        transaction_limit: int = 100,
+        transaction_offset: int = 0,
+        transaction_id: object = None,
+        summary: dict | None = None,
+    ) -> dict:
+        service = self._service
+        cashbox = service._find_cashbox(details.cashboxes, cashbox_id)
         transactions = service._cashbox_transactions(details.transactions, cashbox.id)
-        transaction_id = payload.get("transaction_id")
         matching = (
             transactions
             if transaction_id is None
@@ -277,7 +342,7 @@ class FinanceReadCore:
             else service._serialize_cash_transaction
         )
         return {
-            "cashbox": service._serialize_cashbox(cashbox, transactions),
+            "cashbox": summary or service._serialize_cashbox(cashbox, transactions),
             "transactions": [
                 serialize_transaction(item, repair_order_context=details.order_context.get(item.id))
                 for item in returned_transactions
@@ -301,8 +366,13 @@ class FinanceReadCore:
             payload, "include_markdown", default=True
         )
         compact_groups = service._validated_optional_bool(payload, "compact_groups", default=False)
-        details = self._read_cashbox_details()
         period_start = datetime.now(tz=business_timezone()) - timedelta(days=30 * months)
+        if "page_size" in payload:
+            from .cash_journal_pages import journal_page
+
+            return journal_page(self, payload, months, period_start)
+        export = service._validated_optional_bool(payload, "export_markdown", default=False)
+        details = self._read_cashbox_details()
         recent_transactions: list[CashTransaction] = []
         for item in details.transactions:
             created_at = service._cash_transaction_business_datetime(item.created_at)
@@ -316,6 +386,8 @@ class FinanceReadCore:
             ),
             reverse=True,
         )
+        if export:
+            limit = max(1, len(recent_transactions))
         journal = service._build_cash_journal(
             recent_transactions[:limit],
             {cashbox.id: cashbox for cashbox in details.cashboxes},
@@ -326,9 +398,11 @@ class FinanceReadCore:
             all_transactions=details.transactions,
             cashboxes=details.cashboxes,
             repair_order_transaction_context=details.order_context,
-            include_markdown=include_markdown,
+            include_markdown=export or include_markdown,
             compact_groups=compact_groups,
         )
+        if export:
+            return {"markdown": journal["markdown"], "meta": journal["meta"]}
         result = {
             "entries": journal["entries"],
             "days": journal["days"],

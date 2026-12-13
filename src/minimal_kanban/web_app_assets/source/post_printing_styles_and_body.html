@@ -779,6 +779,13 @@
       padding: 6px 7px;
       background: rgba(255,255,255,0.02);
     }
+    @supports (content-visibility: auto) and (contain-intrinsic-block-size: auto 50px) {
+      .cashbox-transactions > .cashbox-transaction:not([data-cashbox-notification-tone]) {
+        content-visibility: auto;
+        contain-intrinsic-block-size: auto 50px;
+        flex-shrink: 0;
+      }
+    }
     .cashbox-transaction[data-cashbox-notification-tone],
     .mobile-cashbox-transaction[data-cashbox-notification-tone] {
       animation: cashbox-notification-highlight 3s ease-out forwards;

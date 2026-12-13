@@ -280,6 +280,21 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
             with self.subTest(reference_route=reference_route):
                 self.assertEqual(policy_for_route(reference_route).required_permission, "")
 
+    def test_cashbox_workspace_requires_financial_permission(self) -> None:
+        path = f"/api/get_cashbox?view=workspace&cashbox_id={self.cashbox['id']}"
+        status, denied = self.api.request(path, method="GET", headers=self.restricted_headers)
+        self.assertEqual(status, 403)
+        self.assertEqual(denied["error"]["code"], "forbidden")
+        status, allowed = self.api.request(path, method="GET", headers=self.allowed_headers)
+        self.assertEqual(status, 200)
+        self.assertEqual(allowed["data"]["detail"]["cashbox"]["id"], self.cashbox["id"])
+        status, refs = self.api.request(
+            "/api/list_cashboxes?view=workspace", method="GET", headers=self.restricted_headers
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(refs["data"]["meta"]["references_only"])
+        self.assertNotIn("detail", refs["data"])
+
     def test_admin_role_without_permission_is_also_restricted(self) -> None:
         status, denied = self.api.request(
             f"/api/get_cashbox?cashbox_id={self.cashbox['id']}",

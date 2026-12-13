@@ -292,6 +292,91 @@ class FinanceClientReadIndexTests(unittest.TestCase):
         self.assertEqual(persisted["cards"][0].client_id, "")
         self.assertEqual(persisted["clients"][0].vehicles, [])
 
+    def test_cashbox_workspace_preserves_versions_and_context_after_both_commands(self):
+        a = self.service.create_cashbox({"name": "Source"})["cashbox"]["id"]
+        b = self.service.create_cashbox({"name": "Destination"})["cashbox"]["id"]
+        payload = {"cashbox_id": a, "direction": "income", "amount_minor": 1337}
+        self.assertNotIn("cashbox_view", self.service.create_cash_transaction(payload))
+        compact = {"cashbox_id": a, "compact": True, "transaction_limit": 100}
+        opened = self.service.get_cashbox({"view": "workspace", "cashbox_id": a})
+        receipt = self.service._store._cashbox_receipt_snapshot
+        details = self.service._finance_read_core._read_cashbox_details()
+        self.assertEqual(details.version, receipt.version)
+        self.assertIs(details.transactions[0], receipt.transactions[0])
+        self.assertIsNot(
+            details.transactions[0], self.service._store.read_bundle()["cash_transactions"][0]
+        )
+        self.assertEqual(opened["detail"], self.service.get_cashbox(compact))
+        self.assertEqual(opened["cashboxes"], self.service.list_cashboxes()["cashboxes"])
+        self.assertEqual(
+            self.service.get_cashbox({"view": "workspace"})["detail"]["cashbox"]["id"],
+            opened["cashboxes"][0]["id"],
+        )
+        with patch.object(
+            self.service._finance_read_core,
+            "_read_cashbox_details",
+            side_effect=AssertionError("unexpected read after commit"),
+        ):
+            income = self.service.create_cash_transaction({**payload, "include_cashbox_view": True})
+            self.assertIn("cashbox_view", income)
+        self.assertEqual(income["cashbox_view"]["detail"], self.service.get_cashbox(compact))
+        transfer = self.service.create_cashbox_transfer(
+            {
+                "from_cashbox_id": a,
+                "to_cashbox_id": b,
+                "amount_minor": 737,
+                "include_cashbox_view": True,
+            }
+        )
+        view = transfer["cashbox_view"]
+        self.assertEqual(view["detail"], self.service.get_cashbox(compact))
+        self.assertEqual(view["cashboxes"], self.service.list_cashboxes()["cashboxes"])
+        self.assertIn(
+            transfer["source_transaction"]["id"], [t["id"] for t in view["detail"]["transactions"]]
+        )
+        self.assertEqual(transfer["from_cashbox"]["statistics"]["balance_minor"], 1937)
+        self.assertEqual(transfer["to_cashbox"]["statistics"]["balance_minor"], 737)
+        self.assertEqual(
+            income["cashbox_view"]["detail"]["cashbox"]["statistics"]["balance_minor"], 2674
+        )
+
+    def test_cashbox_workspace_never_combines_versions(self):
+        box_id = self.service.create_cashbox({"name": "Before"})["cashbox"]["id"]
+        core = self.service._finance_read_core
+        read_details = core._read_cashbox_details
+
+        def intervening_write():
+            self.service.create_cash_transaction(
+                {"cashbox_id": box_id, "direction": "income", "amount_minor": 120}
+            )
+            return read_details()
+
+        with patch.object(core, "_read_cashbox_details", side_effect=intervening_write):
+            view = self.service.get_cashbox({"view": "workspace", "cashbox_id": box_id})
+        self.assertNotIn("detail", view)
+        self.assertEqual(view["cashboxes"][0]["statistics"]["balance_minor"], 0)
+        fresh = self.service.get_cashbox({"view": "workspace", "cashbox_id": box_id})
+        self.assertEqual(fresh["detail"]["cashbox"]["statistics"]["balance_minor"], 120)
+
+    def test_optional_projection_failure_still_returns_the_confirmed_receipt(self):
+        box_id = self.service.create_cashbox({"name": "Optional view"})["cashbox"]["id"]
+        with patch.object(
+            self.service._finance_read_core,
+            "attach_committed_view",
+            side_effect=ValueError("injected"),
+        ):
+            command = self.service.create_cash_transaction(
+                {
+                    "cashbox_id": box_id,
+                    "direction": "income",
+                    "amount_minor": 123,
+                    "include_cashbox_view": True,
+                }
+            )
+        self.assertNotIn("cashbox_view", command)
+        rows = self.service.get_cashbox({"cashbox_id": box_id})["transactions"]
+        self.assertEqual(rows, [command["transaction"]])
+
     def test_failed_finance_write_does_not_publish_cashbox_revision_or_transaction(self) -> None:
         cashbox = self.service.create_cashbox({"name": "Test box"})["cashbox"]
         source = self.store.read_bundle()

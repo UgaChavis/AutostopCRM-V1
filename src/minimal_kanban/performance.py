@@ -29,6 +29,7 @@ SERVER_TIMING_ORDER = (
     "write",
     "change_feed_commit",
     "storage",
+    "board_wait",
 )
 LOCK_TIMING_NAMES = ("service_lock", "store_lock", "client_search_lock", "file_lock")
 

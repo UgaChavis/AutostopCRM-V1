@@ -193,9 +193,10 @@ class CardServiceClientSearchMixin:
             )
             for vehicle in client.vehicles
         )
+        # Recency is read from the current model at ranking time. A comment-only
+        # update changes that timestamp, but none of the normalized search terms.
         return (
             client.id,
-            client.updated_at,
             client.client_type,
             client.last_name,
             client.first_name,

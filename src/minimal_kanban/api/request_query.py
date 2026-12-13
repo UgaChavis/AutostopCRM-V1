@@ -7,6 +7,7 @@ BOOLEAN_QUERY_KEYS = frozenset(
         "compact_groups",
         "create_vehicle_from_card",
         "dry_run",
+        "export_markdown",
         "include_archive",
         "include_archived",
         "include_base64",

@@ -1258,7 +1258,9 @@ class WebAssetsTests(unittest.TestCase):
             "function scheduleNextCashboxNotificationPoll(generation, viewer)", BOARD_WEB_APP_HTML
         )
         self.assertIn("function handleSnapshotVisibilityChange()", BOARD_WEB_APP_HTML)
-        self.assertIn("function refreshSnapshotRevision()", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "function refreshSnapshotRevision({ watch = false } = {})", BOARD_WEB_APP_HTML
+        )
         self.assertIn(
             "document.addEventListener('visibilitychange', handleSnapshotVisibilityChange);",
             BOARD_WEB_APP_HTML,
@@ -5002,7 +5004,8 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn(
             "!cashboxWorkspaceIsOpen() || state.activeCashboxId !== cashboxId", BOARD_WEB_APP_HTML
         )
-        self.assertIn("if (state.cashboxesLoaded) {", BOARD_WEB_APP_HTML)
+        self.assertIn("if (nextId && cashboxViewHasPage(data, nextId))", BOARD_WEB_APP_HTML)
+        self.assertIn("showCashboxPage(data.detail, nextId)", BOARD_WEB_APP_HTML)
         self.assertIn(
             "scheduleCashboxDetailLoad(nextId, { openModal, loadContext });", BOARD_WEB_APP_HTML
         )

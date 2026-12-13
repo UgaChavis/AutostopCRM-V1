@@ -366,6 +366,10 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
                 with self.subTest(warm=warm.__name__):
                     self.service.update_card({"card_id": self.card_id, "title": warm.__name__})
                     expected = warm()
+                    if cold is clients:
+                        # The previous iteration may otherwise refresh only the
+                        # changed card, bypassing the cold normalization barrier.
+                        self.store._search_snapshot = None
                     parsing, release = threading.Event(), threading.Event()
 
                     def pause(*args, **kwargs):
