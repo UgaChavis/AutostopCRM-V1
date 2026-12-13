@@ -107,6 +107,11 @@ _CASHBOX_OPS_SHARED_NAMES = (
     "cashboxBalanceMinor",
     "cashboxBalanceSign",
     "cashboxExpenseNoteIsValid",
+    "cashboxNotificationViewerGuard",
+    "cashboxViewHasPage",
+    "currentCashboxSummary",
+    "operatorCanAccessEmployeesCashboxes",
+    "showCashboxPage",
     "cashboxFormatMinorAmount",
     "cashboxTransactionById",
     "cashboxTransactionCanBeCancelled",
@@ -358,4 +363,17 @@ def build_board_module_assets(
         )
     )
 
+    # Hundreds of fixed ID lookups share the same receiver. Keep the source
+    # readable and shorten just the literal bindings in the shipped element map.
+    before, marker, rest = runtime_document.partition("    const els = {\n")
+    bindings, end, tail = rest.partition("\n    };")
+    if marker and end:
+        bindings = re.sub(
+            r"^(      [\w$]+: )document\.getElementById(?=\('[\w-]+'\),$)",
+            r"\1byBoardId",
+            bindings,
+            flags=re.MULTILINE,
+        )
+        lookup = "    const byBoardId = id => document.getElementById(id);\n"
+        runtime_document = before + lookup + marker + bindings + end + tail
     return runtime_document, modules, manifest
