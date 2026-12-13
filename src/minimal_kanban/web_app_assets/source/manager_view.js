@@ -136,7 +136,9 @@ function rebuildView(){
       g.append(S('circle',{class:'flow-point',cx:point.x,cy:point.y,r:4,fill:color(edge)}));
     }
     if(!g.querySelector('text')&&$('viewLabels').checked){
-      const path=g.querySelector('.hit'),point=path.getPointAtLength(path.getTotalLength()/2);
+      const path=g.querySelector('.hit');
+      const point=wideGraph&&wideRoutes[edge.id].length===5
+        ?{x:edge.label_x,y:edge.label_y}:path.getPointAtLength(path.getTotalLength()/2);
       const width=Math.max(38,edge.id.length*8+12);
       if(g.querySelector('.extra-id'))continue;
       const badge=S('g',{class:'extra-id'});
@@ -187,15 +189,18 @@ function adaptTitle(g,n,detail){
   const topRow=n.height>=65;
   const limit=Math.max(1,n.width-(topRow?20:modeFor(n)==='none'?16:52));
   const onlyCode=scale<.35;
-  const size=onlyCode?Math.min(54,n.height*.55):n.id==='A2'?26:20;
+  const size=onlyCode?Math.min(54,n.height*.55):n.id==='A2'?26:n.height<80?17:20;
   const candidate=onlyCode?n.id:n.title;
   const lines=mapLines(candidate,limit,size,650);
   const group=g.classList.contains('folded')&&n.height>=160;
   const center=group&&!onlyCode?58:n.height/2+size*.34;
-  const first=onlyCode?center:Math.max(topRow?46:16,center-(lines.length-1)*11);
-  mapTitle(mini,candidate,n.width/2,first,limit,size,650,22);
+  const leading=size+2;
+  const showCode=topRow&&n.height>=36+lines.length*leading;
+  const start=center-(lines.length-1)*leading/2;
+  const first=onlyCode||!showCode?start:Math.max(36+size,start);
+  mapTitle(mini,candidate,n.width/2,first,limit,size,650,leading);
   g.classList.toggle('adaptive',terse&&n.kind!=='item');
-  g.classList.toggle('short-card',!topRow);
+  g.classList.toggle('short-card',!showCode);
   g.classList.toggle('only-id',candidate===n.id);
 }
 const labelWidths=new Map();
@@ -486,13 +491,8 @@ for(const field of viewFields)$(field).onchange=()=>{
   if(field==='flowMode'){mapMotion.sync();updateMotionLabel();rememberView();updateFlow();return}
   if(field==='desktopLayout'){clearInspector();render();fit();rememberView();return}
   clearInspector();
-  if(field==='viewDetail'){
-    foldChoices.clear();
-    if($('viewDetail').value==='full'){
-      $('viewLabels').checked=$('viewLinks').checked=true;
-      rebuildView();
-    }
-  }
+  // Detail adjusts text density without overriding independent wire settings.
+  if(field==='viewDetail')foldChoices.clear();
   if(field==='viewLabels')rebuildView();
   syncView(true);
 };

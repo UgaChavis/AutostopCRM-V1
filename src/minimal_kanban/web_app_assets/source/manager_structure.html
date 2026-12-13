@@ -870,23 +870,17 @@ function S(tag,attrs={},text){const el=document.createElementNS(svgNS,tag);for(c
 function color(item){return item.color||palette[item.tone]||palette[item.group]||'#91b8ca'}
 // Measure without forcing an SVG layout for every label.
 const labelContext=document.createElement('canvas').getContext('2d');
-function drawLabel(g,text,cls,x,y,width,size,wrap=false){
-
-  const measure=value=>labelWidth(value,cls==='title-small'?Math.max(14,size):size);
-  let lines=[text];
-  if(wrap && measure(text)>width){
-    let best=Infinity;
-    for(const split of text.matchAll(/ +/g)){
-      const pair=[text.slice(0,split.index),text.slice(split.index+split[0].length)];
-      const length=Math.max(...pair.map(measure));
-      if(length<best){best=length;lines=pair}
-    }
-  }
-  for(const [i,line] of lines.entries()){
-    const attrs={class:cls,x,y:y+(i-(lines.length-1)/2)*14};
-    if(measure(line)>width)Object.assign(attrs,{textLength:Math.max(1,width),lengthAdjust:'spacingAndGlyphs'});
-    g.append(S('text',attrs,line));
-  }
+function drawLabel(g,text,cls,x,y,width,size,small=false){
+  const label=S('text',{class:cls,x,y},text);
+  g.append(label);
+  // The panoramic renderer owns its layout. Original diagrams keep the saved bounds.
+  if(wideGraph)return;
+  const weight=small?550:cls==='sub'?450:650;
+  const font=cls==='sub'?13:small?13:size;
+  const rows=mapLines(text,width,font,weight);
+  const lineHeight=small?14:font+1;
+  const first=small?y-(rows.length-1)*lineHeight/2:y;
+  mapTitle(label,text,x,first,width,font,weight,lineHeight);
 }
 function routeSegments(path){
   const tokens=String(path||'').match(/[MLHVQC]|[+-]?(?:\d+(?:\.\d*)?|\.\d+)/g)||[],points=[];
@@ -962,7 +956,7 @@ function decorateNode(g,node){
     const x=small?codeWidth+16:12;
     const y=small?node.height/2+4:Math.min(node.height-10,50);
     drawLabel(g,node.title,small?'title-small':'title-main',x,y,
-      node.width-x-(small&&mode!=='none'?30:9),small?(wideGraph?15:13):17,small);
+      node.width-x-(small&&mode!=='none'?30:9),node.id==='A2'?22:17,small);
     const symbol=node.icon||({M1:'person',M2:'gear',B4:'bell'})[node.id];
     if(!small&&symbol&&icons[symbol])g.append(S('path',{d:icons[symbol],class:'node-icon',transform:`translate(${node.width-(mode==='none'?34:61)} 9) scale(.6)`,fill:'none',stroke:color(node),'stroke-width':2,'stroke-linecap':'round','stroke-linejoin':'round'}));
     if(!small&&node.height>=83&&node.lines?.length)

@@ -39,7 +39,8 @@ const cameraPreview=(()=>{
     const graph=S('g',{id:'diagram',class:$('diagram').getAttribute('class')||'','data-detail':level()});
     const stage=$('stage').cloneNode(true);
     stage.removeAttribute('transform');
-    stage.querySelectorAll('.flow-neighbor').forEach(n=>n.classList.remove('flow-neighbor'));
+    stage.classList.remove('spotlight');
+    stage.querySelectorAll('.flow-neighbor,.nearby').forEach(n=>n.classList.remove('flow-neighbor','nearby'));
     graph.append($('diagram').querySelector('defs').cloneNode(true),stage);
     wrap.append(graph);svg.append(style,wrap);
     const blob=new Blob([new XMLSerializer().serializeToString(svg)],{type:'image/svg+xml;charset=utf-8'});

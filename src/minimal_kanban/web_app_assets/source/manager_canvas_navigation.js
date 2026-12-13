@@ -18,7 +18,7 @@ function fit(animate=false) {
   const branch = qwenAnchor();
   if (branch) {
     minY = Math.min(minY, branch.y - 24);
-    maxX = Math.max(maxX, branch.x + 910);
+    maxX = Math.max(maxX, branch.x + qCard.width * 2 + qCard.gap + 16);
   }
   const width=Math.max(1,maxX-minX),height=Math.max(1,maxY-minY),clean=document.body.classList.contains('clean');
   const top=clean?Math.max(0,$('modeToggle').getBoundingClientRect().bottom-box.top+8):0;
