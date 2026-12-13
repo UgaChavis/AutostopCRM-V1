@@ -167,6 +167,7 @@ CANONICAL_DOCS = frozenset(
         "CHATGPT_CONNECTOR_SETUP.md",
         "MCP_GUIDE.md",
         "README.md",
+        "docs/MANAGER_MAP_UPGRADE.md",
         "docs/OPERATIONS_RUNBOOK.md",
         "docs/PRINTING_MONEY_POLICY.md",
         "docs/agent/module_operations/README.md",
