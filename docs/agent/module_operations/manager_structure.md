@@ -78,6 +78,25 @@ Choose **Без движения** to stop desktop effects. The browser remember
 this choice with the other view settings. The system reduced-motion
 preference takes priority over every mode, including demo.
 
+## Desktop activity and monitoring
+
+On desktop, **Активность** shows up to 100 observations in the current
+tab. Filter by Qwen or automations, toggle **Только ошибки** or select
+a row to open its source. **Очистить** clears this tab's list. Reloading
+can restore recent Qwen history. Switching operator clears the list.
+The newest successful poll time in the panoramic toolbar is local to
+the browser and displayed in Krasnoyarsk time. See **Мониторинг** for
+individual source timestamps, manual marks and modules without telemetry.
+
+The toolbar and cards reuse the existing polls. The Qwen branch is
+restricted to diagram editors. Its totals are for today. A confirmed job
+sends pulses towards Q2 and a new completion returns a short pulse to A2.
+A busy model alone does not indicate delegation. The automation controller
+reports state and totals. Detailed job and timer fields require management
+access. Only an explicit running job counts as running. Observed changes
+of last-run timestamps mark launches. Multiple launches between polls
+may appear as one observation. The list is not a durable audit trail.
+
 ## Drafts and recovery
 
 Changing a selected module, closing properties or creating another element asks
