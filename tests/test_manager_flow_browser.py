@@ -1,0 +1,79 @@
+"""Motion represents real telemetry or an explicit inspection/demo, never writes."""
+
+import json
+import unittest
+from pathlib import Path
+
+from tests import test_manager_structure_browser as support
+
+
+class ManagerFlowTests(unittest.TestCase):
+    setUpClass = classmethod(support.ManagerStructureBrowserTests.setUpClass.__func__)
+    setUp = support.ManagerStructureBrowserTests.setUp
+    read = support.ManagerStructureBrowserTests.read
+
+    def test_confirmed_live_motion_inspection_and_demo(self):
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text("utf-8")
+        )
+        result = self.context.request.post(
+            self.runtime.base_url + "/api/manager_structure/apply",
+            headers={"X-Operator-Session": self.admin},
+            data={
+                "operation": "replace",
+                "diagram": graph,
+                "expected_version": self.read()["version"],
+                "idempotency_key": "flow-sample",
+            },
+        )
+        self.assertEqual(result.status, 200)
+        before = self.read()
+        page = self.page
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        status = {"state": "ready"}
+        page.route(
+            "**/api/manager_structure/qwen",
+            lambda route: route.fulfill(json={"ok": True, "data": status}),
+        )
+        page.reload()
+        page.locator("#mapFit:enabled").click()
+        page.locator("#Q2Info", has_text="Свободна").wait_for()
+        pulses = page.locator("#flowLayer canvas:not([hidden])")
+        self.assertEqual(pulses.count(), 0)
+        page.locator(".edge[data-id=L29]").focus()
+        self.assertIn("A2 ↔ H1", page.locator("#relationTooltip").inner_text())
+        self.assertEqual(page.locator(".node.flow-neighbor").count(), 2)
+        status.update(state="running", current={"id": "sample", "seconds": 2})
+        page.wait_for_function(
+            "()=>document.querySelectorAll('#flowLayer canvas:not([hidden])').length===2",
+            timeout=7000,
+        )
+        status.update(state="ready", current=None)
+        pulses.first.wait_for(state="hidden", timeout=7000)
+        settings = page.locator("#viewSettings")
+        mode = page.locator("#flowMode")
+        settings.click()
+        mode.select_option("inspect")
+        settings.click()
+        query = page.locator("#mapQuery")
+        query.fill("L29")
+        query.press("Enter")
+        pulses.nth(1).wait_for()
+        page.emulate_media(reduced_motion="reduce")
+        pulses.first.wait_for(state="hidden")
+        page.emulate_media(reduced_motion="no-preference")
+        pulses.first.wait_for()
+        page.keyboard.press("Escape")
+        pulses.first.wait_for(state="hidden")
+        settings.click()
+        mode.select_option("demo")
+        page.locator("#flowDemo").wait_for()
+        pulses.nth(3).wait_for()
+        page.locator("#flowDemo").click()
+        pulses.first.wait_for(state="hidden")
+        self.assertEqual(mode.input_value(), "live")
+        page.set_viewport_size({"width": 820, "height": 1180})
+        settings.click()
+        self.assertTrue(mode.is_hidden())
+        self.assertEqual(before, self.read())
+        self.assertEqual(self.errors, [])

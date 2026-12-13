@@ -84,3 +84,43 @@ class ManagerReaderTests(unittest.TestCase):
         page.locator('.node[data-id="E1"].inspected').wait_for()
         self.assertEqual(result.json()["data"]["version"], self.read()["version"])
         self.assertEqual(self.errors, [])
+
+    def test_ultrawide_sheets_resize_and_follow_selection_without_writes(self):
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text("utf-8")
+        )
+        result = self.context.request.post(
+            self.runtime.base_url + "/api/manager_structure/apply",
+            headers={"X-Operator-Session": self.admin},
+            data={
+                "operation": "replace",
+                "diagram": graph,
+                "expected_version": self.read()["version"],
+                "idempotency_key": "reader-ultrawide",
+            },
+        )
+        self.assertEqual(result.status, 200)
+        page = self.page
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        page.reload()
+        page.locator("#mapFit:enabled").wait_for()
+        sheet = page.locator("#mapInspector")
+        self.assertTrue(sheet.is_hidden())
+        page.locator("#viewHub").click()
+        grip = sheet.get_by_role("separator")
+        grip.press("End")
+        self.assertEqual(sheet.bounding_box()["width"], 520)
+        grip.press("Home")
+        self.assertEqual(sheet.bounding_box()["width"], 420)
+        self.assertIn("Двусторонние", sheet.text_content())
+        sheet.get_by_text("Открыть инструкцию").click()
+        panel = page.locator("#toolDialog")
+        page.locator("#readerBar").wait_for()
+        panel.get_by_role("separator", name="Ширина инструкции").press("End")
+        self.assertEqual(panel.bounding_box()["width"], 900)
+        self.assertTrue(sheet.is_hidden())
+        page.keyboard.press("Escape")
+        sheet.get_by_text("Изменить свойства").click()
+        page.wait_for_function("()=>document.getElementById('jump').value==='element:A2'")
+        self.assertEqual(self.read()["version"], result.json()["data"]["version"])
+        self.assertEqual(self.errors, [])

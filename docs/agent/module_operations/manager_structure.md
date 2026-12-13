@@ -46,6 +46,31 @@ a total to highlight matching cards, or a row to go to its source.
 In an instruction use the outline, search results, related modules and
 expanded reading mode. Reading position is kept in memory for the session.
 
+## Panoramic desktop view
+
+On the standard map, a viewport at least 2000 CSS pixels wide with a
+width-to-height ratio of 2 or more opens the panoramic overview automatically.
+At 3440×1440 use **Вместить** to see the full map around A2. The E1 tools
+are arranged in two columns. Select an object to open its details. Resize
+the side panel using its divider and open instructions beside the map.
+
+From 1280 CSS pixels, **Вид → Раскладка** lets you switch between the
+automatic, original and panoramic layouts. Automatic mode keeps custom
+positions and manual routes in their saved layout. An incompatible set
+of nodes or endpoints always uses the original view. The projection is
+local to the viewer. Editing uses the saved coordinates and routes.
+
+Use Ctrl+K for search, A for the agent, F to fit, 1 for actual size,
+Shift+F for fullscreen and M for the miniature. The miniature normally
+hides when the map fits. During navigation on wide screens a cached
+preview can replace the SVG until the gesture ends.
+
+**Вид → Потоки** controls direction cues. In live mode a selected link
+gets a brief indication of direction. Continuous live motion requires
+an active Qwen job reported by the monitor. Inspection repeats the
+selected direction. Amber demo motion illustrates the topology only.
+Choose **Без движения** to stop pulses. Reduced motion is respected.
+
 ## Drafts and recovery
 
 Changing a selected module, closing properties or creating another element asks

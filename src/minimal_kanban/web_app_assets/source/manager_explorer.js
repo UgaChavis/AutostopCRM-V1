@@ -1,6 +1,61 @@
 // A read-only selection must never replace an unsaved editor draft.
 let inspected=null;
 const query=$('mapQuery'), matches=$('mapMatches'), inspector=$('mapInspector');
+// Desktop sheets reserve camera space without changing the saved diagram.
+function desktopInset(){
+  if(!desktopMedia.matches||!cleanView())return 0;
+  const dialog=$('toolDialog');
+  if(dialog.open)return dialog.classList.contains('expanded')?0:dialog.offsetWidth+32;
+  return inspector.hidden?0:inspector.offsetWidth+32;
+}
+let sheetInset=0;
+function refreshSheet(){
+  const next=desktopInset();
+  if(sheetInset===next)return;
+  sheetInset=next;
+  document.body.style.setProperty('--sheet-inset',next+'px');
+  desktopPanelChanged();
+}
+function sheetGrip(panel,name,minimum,maximum){
+  const handle=textElement('span','','sheet-grip');
+  handle.tabIndex=0;
+  handle.setAttribute('role','separator');
+  handle.setAttribute('aria-label',name);
+  handle.setAttribute('aria-orientation','vertical');
+  handle.setAttribute('aria-valuemin',minimum);
+  handle.setAttribute('aria-valuemax',maximum);
+  const apply=width=>{
+    panel.style.setProperty('--sheet-width',Math.max(minimum,Math.min(width,maximum))+'px');
+  };
+  handle.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    e.preventDefault();
+    e.stopPropagation();
+    apply(e.key==='Home'?minimum:e.key==='End'?maximum:panel.offsetWidth+(e.key==='ArrowLeft'?20:-20));
+  };
+  handle.onpointerdown=e=>{
+    if(e.button!==0)return;
+    handle.setPointerCapture(e.pointerId);
+  };
+  handle.onpointermove=e=>{
+    if(handle.hasPointerCapture(e.pointerId))apply(innerWidth-16-e.clientX);
+  };
+  handle.ondblclick=()=>panel.style.removeProperty('--sheet-width');
+  if(panel===inspector)panel.prepend(handle);
+  else $('closeToolDialog').after(handle);
+  return handle;
+}
+const sheetObserver=new ResizeObserver(entries=>{
+  for(const {target} of entries){
+    const grip=target.querySelector('.sheet-grip');
+    if(grip&&grip.offsetWidth)grip.setAttribute('aria-valuenow',target.offsetWidth);
+  }
+  refreshSheet();
+});
+sheetGrip($('toolDialog'),'Ширина инструкции',560,900);
+sheetObserver.observe($('toolDialog'));
+sheetObserver.observe(inspector);
+desktopMedia.addEventListener('change',refreshSheet);
 function setLegend(open){
   $('legendToggle').setAttribute('aria-expanded',String(open));
   $('mapLegend').hidden=!open;
@@ -39,12 +94,18 @@ function inspectItem(type,id,center=false){
   syncView(true);
   refreshInspector();
   if(center){
-    focusItem(type,obj);rememberView();
+    focusItem(type,displayGraph()[type==='element'?'elements':'relations'].find(item=>item.id===id)||obj);rememberView();
     if(cleanView()&&innerWidth<650){offsetY-=innerHeight*.17;transform()}
     inspector.querySelector('button').focus({preventScroll:true});
   }
 }
 function refreshInspector(){
+  drawInspector();
+  cameraPreview.schedule();
+  refreshSheet();
+  updateFlow();
+}
+function drawInspector(){
   const stage=$('stage');
   stage?.querySelectorAll('.inspected,.related,.muted').forEach(g=>g.classList.remove('inspected','related','muted','incoming','outgoing'));
   $('innerFlow')?.remove();
@@ -88,17 +149,37 @@ function refreshInspector(){
       }
     }else g.classList.add('muted');
   }
-  if(!node)traceInternal(obj);
+  if(!node)traceInternal(displayGraph().relations.find(edge=>edge.id===id)||obj);
   const dismiss=textElement('button','×','dismiss');
   dismiss.setAttribute('aria-label','Снять выделение');
   dismiss.onclick=clearInspector;
-  inspector.append(dismiss,textElement('strong',id+' · '+(obj.title||obj.label||'Связь')));
+  inspector.append(dismiss,textElement('small',node?'Модуль':'Связь','sheet-kicker'),
+    textElement('strong',id+' · '+(obj.title||obj.label||'Связь'),'sheet-heading'));
   if(!node){
     const direction={reverse:'←',both:'↔',none:'—',forward:'→'}[obj.direction]||'→';
-    inspector.append(textElement('p',[obj.from,direction,obj.to].join(' ')));
+    inspector.append(textElement('p',[obj.from,direction,obj.to].join(' '),'sheet-route'));
     if(obj.protocol)inspector.append(textElement('strong',obj.protocol));
   }
   if(obj.description)inspector.append(textElement('p',obj.description));
+  if(node&&modeFor(obj)!=='none'){
+    const badge=textElement('span','','sheet-status');
+    inspector.append(badge);
+    updateSheetStatus(obj);
+  }
+  if(editorAllowed()&&!editorHasDraft()&&!editorMutationBusy()){
+    const edit=textElement('button','Изменить свойства','sheet-edit');
+    edit.onclick=()=>{
+      if(!editorAllowed()||editorHasDraft()||editorMutationBusy())return;
+      $('modeToggle').click();
+      requestAnimationFrame(()=>{
+        if(cleanView()||!editorAllowed()||editorHasDraft()||editorMutationBusy())return;
+        const jump=$('jump');
+        jump.value=type+':'+id;
+        if(jump.value)jump.dispatchEvent(new Event('change'));
+      });
+    };
+    inspector.append(edit);
+  }
   if(node){
     const open=textElement('button','Открыть инструкцию','result');
     open.onclick=()=>openToolDialog(obj);
@@ -113,10 +194,21 @@ function refreshInspector(){
     trail.onclick=()=>{expandedTrail=!expandedTrail;refreshInspector()};
     if(edges.length){
       inspector.append(trail,textElement('p','Связи · '+edges.length,'trail'));
+      const sections=new Map();
       for(const edge of edges){
-        const button=itemButton('relation',edge);
-        button.textContent=edge.id+' · '+edge.from+' '+directionSign(edge)+' '+edge.to+' · '+(edge.label||edge.protocol||'Связь');
-        inspector.append(button);
+        const direction=!desktopMedia.matches?'':![edge.from,edge.to].includes(id)?'Дальше по цепочке':
+          edge.direction==='both'?'Двусторонние':edge.direction==='none'?'Без направления':
+          (edge.from===id)!==(edge.direction==='reverse')?'Исходящие':'Входящие';
+        if(!sections.has(direction))sections.set(direction,[]);
+        sections.get(direction).push(edge);
+      }
+      for(const [section,items] of sections){
+        if(section)inspector.append(textElement('small',section+' · '+items.length,'sheet-kicker'));
+        for(const edge of items){
+          const button=itemButton('relation',edge);
+          button.textContent=edge.id+' · '+edge.from+' '+directionSign(edge)+' '+edge.to+' · '+(edge.label||edge.protocol||'Связь');
+          inspector.append(button);
+        }
       }
     }
   }else{
@@ -125,11 +217,25 @@ function refreshInspector(){
       group.onclick=()=>showGroup(byId.get(obj.from).parent);
       inspector.append(group);
     }
-    for(const endpoint of diagram.elements.filter(item=>neighbors.has(item.id)))
-      inspector.append(itemButton('element',endpoint));
+    const endpoints=desktopMedia.matches?[byId.get(obj.from),byId.get(obj.to)].filter(Boolean):
+      diagram.elements.filter(item=>neighbors.has(item.id));
+    for(const endpoint of endpoints)inspector.append(itemButton('element',endpoint));
   }
   inspector.hidden=false;
+  const grip=sheetGrip(inspector,'Ширина свойств',420,520);
+  if(desktopMedia.matches)grip.setAttribute('aria-valuenow',inspector.offsetWidth);
   inspector.scrollTop=0;
+}
+function updateSheetStatus(node){
+  const badge=inspector.querySelector('.sheet-status');
+  if(!badge||!node)return;
+  const [tone,label]=lampStates[stateFor(node)]||lampStates.unknown;
+  const source=modeFor(node)==='automation'?'Автоматизации CRM'+automationStamp:'Ручная отметка';
+  const text=label+' · '+source;
+  if(badge.textContent!==text){
+    badge.textContent=text;
+    badge.style.setProperty('--tone',tone);
+  }
 }
 function searchMap(){
   const term=query.value.trim().toLowerCase();

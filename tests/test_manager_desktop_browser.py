@@ -1,0 +1,120 @@
+"""Panoramic view keeps graph data and editor coordinates independent."""
+
+import json
+import unittest
+from pathlib import Path
+
+from tests import test_manager_structure_browser as support
+
+
+class ManagerDesktopTests(unittest.TestCase):
+    setUpClass = classmethod(support.ManagerStructureBrowserTests.setUpClass.__func__)
+    setUp = support.ManagerStructureBrowserTests.setUp
+    read = support.ManagerStructureBrowserTests.read
+
+    def load_map(self, graph, key):
+        result = self.context.request.post(
+            self.runtime.base_url + "/api/manager_structure/apply",
+            headers={"X-Operator-Session": self.admin},
+            data={
+                "operation": "replace",
+                "diagram": graph,
+                "expected_version": self.read()["version"],
+                "idempotency_key": key,
+            },
+        )
+        self.assertEqual(result.status, 200)
+        self.page.reload()
+        self.page.locator("#mapFit:enabled").wait_for()
+
+    def test_desktop_projection_navigation_and_original_editor(self):
+        page = self.page
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text()
+        )
+        self.load_map(graph, "panoramic-template")
+        before = self.read()
+        page.locator("body.panoramic").wait_for()
+        stage = page.locator("#stage")
+        self.assertTrue(page.locator("#miniMap").is_hidden())
+        self.assertEqual(stage.locator(".node[data-type]:visible").count(), 48)
+        self.assertEqual(stage.locator(".edge").count(), 38)
+        self.assertLessEqual(stage.locator(".bridge").count(), 2)
+        self.assertEqual(page.locator("#mapScale").inner_text(), "102%")
+        self.assertTrue(0.82 <= stage.bounding_box()["width"] / 3440 <= 0.92)
+        bad_labels = stage.evaluate("""stage=>[...stage.querySelectorAll(
+          '.title-main,.title-small,.sub,.code-big,.code-small'
+        )].filter(t=>{
+          const a=t.getBoundingClientRect(),b=t.closest('.node').querySelector('.body').getBoundingClientRect();
+          return a.width>0&&(parseFloat(getComputedStyle(t).fontSize)*t.getScreenCTM().a<14||
+            a.right>b.right||a.left<b.left||a.top<b.top||a.bottom>b.bottom);
+        }).map(t=>t.textContent)""")
+        self.assertEqual(bad_labels, [])
+        self.assertEqual(
+            stage.evaluate(
+                """(stage,endpoints)=>[...stage.querySelectorAll('.edge')].filter(edge=>{
+          const hit=edge.querySelector('.hit'),id=edge.dataset.id;
+          const data=endpoints[id];
+          return data.some((key,i)=>{
+            const node=stage.querySelector('.node[data-id="'+key+'"]');
+            const b=node.querySelector('.body').getBBox(),m=node.transform.baseVal.getItem(0).matrix;
+            const p=hit.getPointAtLength(i?hit.getTotalLength():0);
+            const x=p.x-m.e,y=p.y-m.f;
+            return x<0||x>b.width||y<0||y>b.height||Math.min(x,b.width-x,y,b.height-y)>.01
+          })
+        }).map(edge=>edge.dataset.id)""",
+                {e["id"]: [e["from"], e["to"]] for e in graph["relations"]},
+            ),
+            [],
+        )
+        original = stage.get_attribute("transform")
+        page.keyboard.press("Control+k")
+        page.keyboard.type("L29")
+        page.keyboard.press("Enter")
+        page.wait_for_function(
+            """()=>document.querySelector('#stage').transform.baseVal.consolidate().matrix.a>1.3"""
+        )
+        for key in ["A2", "H1"]:
+            box = page.locator(f'.related[data-id="{key}"]').bounding_box()
+            self.assertGreater(box["x"], 0)
+            self.assertLess(
+                box["x"] + box["width"], page.locator("#mapInspector").bounding_box()["x"]
+            )
+        page.keyboard.press("Escape")
+        page.wait_for_function(
+            "t=>document.querySelector('#stage').getAttribute('transform')===t", arg=original
+        )
+        page.locator("#mapQuery").fill("A2")
+        page.locator("#mapQuery").press("Enter")
+        page.locator('.related[data-id="G1"]').wait_for()
+        page.wait_for_function(
+            "t=>document.querySelector('#stage').getAttribute('transform')!==t", arg=original
+        )
+        for neighbor in page.locator(".node.related").all():
+            box = neighbor.bounding_box()
+            self.assertGreater(box["y"], 0)
+            self.assertLess(box["y"] + box["height"], 1440)
+        page.keyboard.press("Escape")
+        page.wait_for_function(
+            "t=>document.querySelector('#stage').getAttribute('transform')===t", arg=original
+        )
+        page.keyboard.press("m")
+        self.assertTrue(page.locator("#miniMap").is_visible())
+        page.locator(".structure-button").click()
+        self.assertEqual(page.locator("#groupBody [data-edge]").count(), 7)
+        page.locator("#groupBody [data-edge=L32]").click()
+        page.locator("#innerFlow").wait_for()
+        page.keyboard.press("Escape")
+        page.locator("#modeToggle").click()
+        stored = next(n for n in graph["elements"] if n["id"] == "A2")
+        self.assertEqual(
+            stage.locator("[data-id=A2]").get_attribute("transform"),
+            f"translate({stored['x']} {stored['y']})",
+        )
+        self.assertEqual(self.read(), before)
+        # Preserve a custom layout with identical IDs and topology.
+        next(n for n in graph["elements"] if n["id"] == "C4")["width"] += 1
+        self.load_map(graph, "panoramic-personal")
+        self.assertFalse(page.locator("body.panoramic").count())
+        self.assertEqual(self.errors, [])

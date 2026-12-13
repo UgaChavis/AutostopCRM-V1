@@ -1,0 +1,194 @@
+// Pulses explain direction. Only fresh Qwen job telemetry drives ongoing live motion.
+const updateFlow=(()=>{
+  const desktop=desktopMedia;
+  const reduced=matchMedia('(prefers-reduced-motion:reduce)');
+  const mode=document.createElement('select');
+  mode.id='flowMode';
+  for(const [value,title] of [['live','Живой режим'],['inspect','Исследование'],['static','Без движения'],['demo','Демо всех связей']]){
+    mode.add(new Option(title,value));
+  }
+  const label=textElement('label','Потоки');
+  label.id='flowControl';
+  label.append(mode);
+  $('viewReset').before(label);
+  const hint=textElement('button','ДЕМО · направления связей  ×');
+  hint.id='flowDemo';
+  hint.title='Демонстрация направлений без телеметрии. Вернуться в живой режим';
+  hint.hidden=true;
+  hint.onclick=()=>{mode.value='live';mode.dispatchEvent(new Event('change'))};
+  const layer=document.createElement('div');
+  layer.id='flowLayer';
+  layer.setAttribute('aria-hidden','true');
+  $('viewport').append(layer,hint);
+  const paths=new WeakMap();
+  let width=0,height=0,tracks=[],frame=0,last=0,elapsed=0,lastInspection=null,started=0;
+  let highlighted=[],slow=0,limit=64;
+
+  // Cache distances in diagram units. No SVG layout reads on animation frames.
+  function geometry(path,anchor){
+    const d=path.getAttribute('d');
+    let route=paths.get(path);
+    if(route?.d===d)return route;
+    const pieces=[];
+    let length=0;
+    const absolute=p=>anchor?{x:p.x+anchor.x,y:p.y+anchor.y}:p;
+    for(const [from,to] of routeSegments(d)){
+      const a=absolute(from),b=absolute(to);
+      const distance=Math.hypot(b.x-a.x,b.y-a.y);
+      if(!distance)continue;
+      pieces.push({a,b,start:length,end:length+distance});
+      length+=distance;
+    }
+    route={d,length,pieces};
+    paths.set(path,route);
+    return route;
+  }
+  function at(route,distance){
+    const p=route.pieces.find(piece=>piece.end>=distance)||route.pieces.at(-1);
+    const t=(distance-p.start)/(p.end-p.start);
+    return {x:p.a.x+(p.b.x-p.a.x)*t,y:p.a.y+(p.b.y-p.a.y)*t};
+  }
+
+  // Small transparent tiles keep paint cost independent of monitor resolution.
+  const tiles=[];
+  function tileAt(index){
+    if(!tiles[index]){
+      const canvas=document.createElement('canvas');
+      layer.append(canvas);
+      tiles.push(canvas);
+    }
+    const canvas=tiles[index],size=Math.ceil(80*Math.min(2,devicePixelRatio));
+    const ctx=canvas.getContext('2d');
+    if(canvas.width!==size){
+      canvas.width=canvas.height=size;
+      canvas.heading=null;
+      ctx.setTransform(size/80,0,0,size/80,size/2,size/2);
+    }
+    return ctx;
+  }
+  function pulse(track,index,distance){
+    const {route,tint,reverse}=track;
+    const point=d=>at(route,reverse?route.length-d/scale:d/scale);
+    const head=point(distance);
+    const x=head.x*scale+offsetX,y=head.y*scale+offsetY;
+    if(x<-40||y<-40||x>width+40||y>height+40)return false;
+    const ctx=tileAt(index);
+    if(ctx.canvas.hidden)ctx.canvas.hidden=false;
+    ctx.canvas.style.transform='translate3d('+(x-40)+'px,'+(y-40)+'px,0)';
+    // On straight sections move the compositor layer without repainting it.
+    const tail=distance>=30&&point(distance-30);
+    const heading=tail&&(tail.x===head.x||tail.y===head.y)
+      ? tint+':'+Math.sign(head.x-tail.x)+','+Math.sign(head.y-tail.y) : null;
+    if(heading&&ctx.canvas.heading===heading)return true;
+    ctx.canvas.heading=heading;
+    ctx.clearRect(-40,-40,80,80);
+    ctx.strokeStyle=ctx.fillStyle=tint;
+    ctx.lineWidth=3;
+    ctx.lineCap='round';
+    let previous=head;
+    for(let i=1;i<=10&&distance>3*(i-1);i++){
+      const p=point(Math.max(0,distance-i*3));
+      ctx.globalAlpha=(11-i)/11;
+      ctx.beginPath();
+      ctx.moveTo((previous.x-head.x)*scale,(previous.y-head.y)*scale);
+      ctx.lineTo((p.x-head.x)*scale,(p.y-head.y)*scale);
+      ctx.stroke();
+      previous=p;
+    }
+    for(const r of [10,6,3.5,2]){
+      ctx.globalAlpha=r===10 ? .1 : r===6 ? .22 : 1;
+      if(r===2)ctx.fillStyle='#fff';
+      ctx.beginPath();ctx.arc(0,0,r,0,Math.PI*2);ctx.fill();
+    }
+    return true;
+  }
+  function paint(now){
+    frame=0;
+    const dt=last?now-last:0;
+    last=now;
+    elapsed+=Math.min(dt,80)*.15;
+    if(dt>25&&++slow>=4){limit=Math.max(8,Math.floor(Math.min(limit,tracks.length)*.55));slow=0}
+    // With a limited frame budget, rotate the demo routes so each remains discoverable.
+    let count=0,again=false;
+    const start=tracks.length>limit?Math.floor(elapsed/450)*limit:0;
+    for(let i=0;i<tracks.length&&count<limit;i++){
+      const t=tracks[(start+i)%tracks.length];
+      const length=t.route.length*scale;
+      const distance=t.once?elapsed-started:(elapsed+t.phase*length)%length;
+      if(distance>length)continue;
+      again=true;
+      if(pulse(t,count,distance))count++;
+    }
+    for(let i=count;i<tiles.length;i++)if(!tiles[i].hidden)tiles[i].hidden=true;
+    if(again)frame=requestAnimationFrame(paint);
+    else last=0;
+  }
+  function add(path,direction,tint,once=false,anchor=null){
+    if(!path||direction==='none')return;
+    const route=geometry(path,anchor);
+    if(!route.length||!route.pieces.some(({a,b})=>
+      Math.max(a.x,b.x)*scale+offsetX>=0&&Math.min(a.x,b.x)*scale+offsetX<=width&&
+      Math.max(a.y,b.y)*scale+offsetY>=0&&Math.min(a.y,b.y)*scale+offsetY<=height))return;
+    const phase=(tracks.length*.38197)%1;
+    if(direction!=='reverse')tracks.push({route,tint,once,phase,reverse:false});
+    if(direction!=='forward')tracks.push({route,tint,once,phase,reverse:true});
+  }
+  function update(){
+    const selected=inspected?.type==='relation'?inspected.id:null;
+    const live=mode.value==='live'&&qData.state==='running'&&qData.current;
+    if(!selected&&!live&&mode.value!=='demo'&&hint.hidden&&!frame&&!tracks.length)return;
+    const enabled=desktop.matches&&cleanView()&&!document.hidden&&!reduced.matches&&
+      mode.value!=='static'&&diagram&&diagramSession===sessionIdentity()&&$('viewLinks').checked;
+    const demo=enabled&&mode.value==='demo';
+    if(hint.hidden===demo)hint.hidden=!demo;
+    tracks=[];
+    if(enabled){
+      if(lastInspection!==inspected){lastInspection=inspected;started=elapsed}
+      const q=$('qBranch');
+      if(q&&!q.classList.contains('is-hidden')&&(demo||live)){
+        const anchor=qwenAnchor();
+        if(anchor){
+          const [agent,worker]=q.querySelectorAll('.q-flow');
+          const tint=demo?'#ffc65c':'#56ffd0';
+          add(agent,'reverse',tint,false,anchor);
+          add(worker,'forward',tint,false,anchor);
+        }
+      }
+      if(selected||demo){
+        for(const e of displayGraph().relations){
+          const current=e.id===selected;
+          if(!current&&!demo)continue;
+          const group=viewEdges.get(e.id);
+          if(!group||group.classList.contains('is-hidden'))continue;
+          const a=byId.get(e.from),b=byId.get(e.to);
+          const internal=(a?.parent||e.from)===(b?.parent||e.to)&&
+            [e.from,e.to].some(id=>viewNodes.get(id)?.classList.contains('in-shell'));
+          if(internal&&!current)continue;
+          const path=current&&$('innerFlow')||group.querySelector('.wire');
+          add(path,e.direction,demo?'#ffc65c':'#73dfff',mode.value==='live');
+        }
+      }
+    }
+    if(!tracks.length){
+      cancelAnimationFrame(frame);frame=last=slow=0;limit=64;
+      for(const tile of tiles)if(!tile.hidden)tile.hidden=true;
+    }else if(!frame)frame=requestAnimationFrame(paint);
+  }
+  function highlight(edge){
+    for(const g of highlighted)g.classList.remove('flow-neighbor');
+    highlighted=[];
+    if(!edge||!desktop.matches||!cleanView())return;
+    const e=displayGraph().relations.find(r=>r.id===edge.dataset.id);
+    if(!e)return;
+    highlighted=[edge,viewNodes.get(e.from),viewNodes.get(e.to)].filter(Boolean);
+    for(const g of highlighted)g.classList.add('flow-neighbor');
+  }
+  for(const event of ['pointerover','focusin'])$('diagram').addEventListener(event,e=>highlight(e.target.closest('.edge')));
+  for(const event of ['pointerleave','focusout','maprender'])$('diagram').addEventListener(event,()=>highlight(null));
+  new ResizeObserver(([entry])=>{
+    width=entry.contentRect.width;height=entry.contentRect.height;update();
+  }).observe($('viewport'));
+  for(const query of [desktop,reduced])query.addEventListener('change',update);
+  document.addEventListener('visibilitychange',update);
+  return update;
+})();

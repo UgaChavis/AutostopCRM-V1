@@ -82,6 +82,7 @@ $('readerExpand').onclick=()=>{
   const expanded=$('toolDialog').classList.toggle('expanded');
   $('readerExpand').setAttribute('aria-pressed',String(expanded));
   $('readerExpand').title=expanded?'Вернуть размер':'На весь экран';
+  refreshSheet();
 };
 function clearReaderMatches(){
   readerHits=[];

@@ -1,3 +1,31 @@
+// Desktop-only editor hints. Icons supplement the native button labels.
+const editorSymbols={
+  module:'M3 4H21V20H3Z M8 12H16 M12 8V16',
+  item:'M12 4H3V20H21V14 M15 4H21V10H15Z M8 9V14H13',
+  compact:'M3 7H21V17H3Z M9 12H15 M12 9V15',
+  relation:'M2 3H8V9H2Z M16 15H22V21H16Z M8 6H12V18H16',
+  multiMap:'M4 8V4H8 M16 4H20V8 M20 16V20H16 M8 20H4V16 M8 8H16V16H8Z',
+  fit:'M3 9V4H9 M15 4H21V9 M21 15V20H15 M9 20H3V15 M8 9H16V15H8Z'
+};
+for(const button of document.querySelectorAll('.toolbar [data-create],#multiMap,#fit')){
+  const icon=S('svg',{class:'editor-symbol',width:18,height:18,viewBox:'0 0 24 24','aria-hidden':true});
+  icon.append(S('path',{d:editorSymbols[button.dataset.create||button.id],'stroke-width':1.7}));
+  button.title ||= button.textContent;
+  button.prepend(icon);
+}
+function syncEditorGrid(){
+  const canvas=$('viewport');
+  if(document.body.classList.contains('clean'))return;
+  const show=desktopMedia.matches&&$('snapMap').checked;
+  canvas.classList.toggle('snap-grid',show);
+  if(!show)return;
+  // The dot occupies the centre of the tile. Thin out the grid when zoomed out.
+  const step=10*scale*Math.max(1,Math.ceil(1/scale));
+  canvas.style.setProperty('--snap-step',step+'px');
+  canvas.style.setProperty('--snap-origin',(offsetX-step/2)+'px '+(offsetY-step/2)+'px');
+}
+$('snapMap').addEventListener('change',syncEditorGrid);
+
 // Property navigation remains scrollable so keyboard focus and validation reach every field.
 const panelScroll=$('panel').querySelector('.panel-scroll');
 let editorSections=[];
@@ -385,7 +413,7 @@ function updateGroupGesture(event,dx,dy){
     active.dx=snapped(anchor.x+dx)-anchor.x;
     active.dy=snapped(anchor.y+dy)-anchor.y;
     for(const node of active.nodes){
-      $('stage').querySelector('.node[data-id="'+node.id+'"]')?.setAttribute('transform',`translate(${node.x+active.dx} ${node.y+active.dy})`);
+      viewNodes.get(node.id)?.setAttribute('transform',`translate(${node.x+active.dx} ${node.y+active.dy})`);
     }
     alignmentGuides({...anchor,x:anchor.x+active.dx,y:anchor.y+active.dy},active.nodes);
   }
@@ -406,13 +434,17 @@ function finishGroupGesture(active){
   }else if(active.adding)toggleSelected(active.id);
   else refreshMapTools();
 }
-function alignmentGuides(node,excluded=[node]){
+function alignmentGuides(node,excluded=[node],routed=false){
   const stage=$('stage');
   stage.querySelectorAll('.editor-guide').forEach(guide=>guide.remove());
   const excludedIds=new Set(excluded.map(item=>item.id));
+  const other=diagram.elements.filter(item=>!excludedIds.has(item.id));
+  if(desktopMedia.matches){
+    if(!routed)dragWires(node,excluded);
+    showDragMeasurements(node,other);
+  }
   for(const [axis,size] of [['x','width'],['y','height']]){
     const vertical=axis==='x';
-    const other=diagram.elements.filter(item=>!excludedIds.has(item.id));
     for(const fraction of [0,.5,1]){
       const pos=node[axis]+node[size]*fraction;
       if(!other.some(n=>Math.abs(n[axis]+n[size]*fraction-pos)<2))continue;
@@ -421,4 +453,97 @@ function alignmentGuides(node,excluded=[node]){
       break;
     }
   }
+}
+
+// Wire feedback is provisional. Only the server preview determines the route
+// used for saving. Geometry here never mutates the stored edge or its anchors.
+function dragWires(node,excluded){
+  const active=gesture,stage=$('stage');
+  if(!active||!stage)return;
+  if(active.stage!==stage){
+    const moved=new Set(excluded.map(n=>n.id));
+    active.stage=stage;
+    active.initial=active.original.elements.find(n=>n.id===node.id);
+    active.incident=[];
+    for(const edge of active.original.relations){
+      const start=moved.has(edge.from),end=moved.has(edge.to),g=viewEdges.get(edge.id);
+      if(!g||(!start&&!end))continue;
+      const segments=routeSegments(edge.path);
+      if(!segments.length)continue;
+      const points=[segments[0][0],...segments.map(pair=>pair[1])];
+      g.classList.add('moving-wire');
+      active.incident.push({start,end,points,path:edge.path,wire:g.querySelector('.wire')});
+    }
+  }
+  stage.classList.toggle('measuring',active.incident.length>0);
+  const base=active.initial,dx=node.x-base.x,dy=node.y-base.y;
+  const movePort=p=>({x:node.x+(p.x-base.x)*node.width/base.width,
+                     y:node.y+(p.y-base.y)*node.height/base.height});
+  for(const {wire,path,points,start,end} of active.incident){
+    if(start&&end){
+      wire.setAttribute('d',shiftedPath(path,dx,dy));
+      continue;
+    }
+    const coords=points.slice();
+    const i=start?0:coords.length-1,j=start?1:i-1;
+    const a=points[i],b=points[j],p=movePort(a);
+    coords[i]=p;
+    if(a.x===b.x||a.y===b.y){
+      const elbow=a.x===b.x?{x:p.x,y:b.y}:{x:b.x,y:p.y};
+      if(points.length>2)coords[j]=elbow;
+      else{
+        // Split a straight segment in the middle, so both terminals
+        // keep their original approach while their ports are offset.
+        const [first,last]=coords;
+        const midX=(first.x+last.x)/2,midY=(first.y+last.y)/2;
+        if(a.x===b.x)coords.splice(1,0,{x:first.x,y:midY},{x:last.x,y:midY});
+        else coords.splice(1,0,{x:midX,y:first.y},{x:midX,y:last.y});
+      }
+    }
+    wire.setAttribute('d','M'+coords.map(c=>c.x+' '+c.y).join(' L'));
+  }
+}
+function showDragMeasurements(node,other){
+  const stage=$('stage');
+  $('dragMeasurements')?.remove();
+  const hints=S('g',{id:'dragMeasurements','pointer-events':'none'});
+  const label=(x,y,text,colour='#ffe2a0')=>{
+    const chip=S('g',{transform:'translate('+x+' '+y+') scale('+(1/scale)+')'});
+    const width=text.length*7.8+20;
+    chip.append(S('rect',{x:-width/2,y:-12,width,height:24,rx:6,fill:'#182a39',stroke:colour,'stroke-opacity':.6}),
+      S('text',{x:0,y:4,fill:colour,'font-size':12,'font-weight':600,'font-family':'monospace','text-anchor':'middle'},text));
+    hints.append(chip);
+  };
+  const round=value=>Math.round(value*10)/10;
+  for(const [axis,length,cross,span] of [['x','width','y','height'],['y','height','x','width']]){
+    let nearest=null;
+    for(const n of other){
+      const low=Math.max(node[cross],n[cross]),high=Math.min(node[cross]+node[span],n[cross]+n[span]);
+      if(high<=low)continue;
+      const [left,right]=node[axis]<n[axis]?[node,n]:[n,node];
+      const a=left[axis]+left[length],b=right[axis],gap=b-a;
+      if(gap<=0||nearest&&nearest.gap<=gap)continue;
+      nearest={a,b,gap,mid:(low+high)/2};
+    }
+    if(!nearest||nearest.gap*scale>460)continue;
+    const {a,b,gap,mid}=nearest,vertical=axis==='y';
+    const point=u=>vertical?[mid,u]:[u,mid];
+    const [x1,y1]=point(a),[x2,y2]=point(b);
+    hints.append(S('line',{x1,y1,x2,y2,stroke:'#ffdb86','vector-effect':'non-scaling-stroke'}));
+    const [x,y]=point((a+b)/2);
+    label(x,y,round(gap)+'');
+  }
+  const title=gesture?.kind==='resize'?round(node.width)+' × '+round(node.height):'X '+round(node.x)+'  Y '+round(node.y);
+  const above=node.y*scale+offsetY>38;
+  label(node.x+node.width/2,above?node.y-21/scale:node.y+node.height+21/scale,
+    title+($('snapMap').checked?'  ·  Шаг 10':''),'#99f6da');
+  stage.append(hints);
+}
+function markConnectionTarget(id,rejected=false){
+  if(!desktopMedia.matches)return;
+  const stage=$('stage');
+  stage?.querySelectorAll('.link-target,.link-rejected,.link-pending').forEach(g=>g.classList.remove('link-target','link-rejected','link-pending'));
+  if(!id)return;
+  const state=rejected||gesture.rejected?'link-rejected':gesture.validPreview?'link-target':'link-pending';
+  viewNodes.get(id)?.classList.add(state);
 }

@@ -9,9 +9,9 @@ let qData = {state:'unknown'}, qPending = null, qExpiry;
 function qwenAnchor(){
   if(!diagram?.can_edit || !diagramSession || diagramSession!==sessionIdentity() ||
      !document.body.classList.contains('clean')) return null;
-  const agent=diagram.elements.find(n=>n.id==='A2');
+  const agent=displayGraph().elements.find(n=>n.id==='A2');
   if(!agent || diagram.elements.some(n=>['Q1','Q2'].includes(n.id))) return null;
-  return {x:agent.x+agent.width/2-184,y:Math.min(...diagram.elements.map(n=>n.y))-185,top:agent.y};
+  return {x:agent.x+agent.width/2-184,y:wideGraph?24:Math.min(...diagram.elements.map(n=>n.y))-185,top:agent.y};
 }
 function duration(seconds){
   const s=Math.floor(seconds);
@@ -23,13 +23,16 @@ function drawQwen(){
     $('qBranch')?.remove();
     $('qwenPanel').close();
     refreshMonitor();
+    updateFlow();
     return;
   }
   const {x,y,top}=anchor;
   let branch=$('qBranch');
   if(!branch){
     branch=S('g',{id:'qBranch',transform:'translate('+x+' '+y+')'});
-    branch.append(S('path',{d:'M184 114 V'+(top-y)+' M368 57 H510',stroke:'#78d5b1','stroke-width':3,fill:'none'}));
+    for(const d of ['M184 114 V'+(top-y),'M368 57 H510']){
+      branch.append(S('path',{class:'q-flow',d,stroke:'#78d5b1','stroke-width':3,fill:'none'}));
+    }
     for(const [id,title,left] of [['Q1','Делегирование',0],['Q2','Qwen · локальная модель',510]]){
       const g=S('g',{class:'node','data-id':id,role:'button',tabindex:0,'aria-label':id+' '+title,transform:'translate('+left+' 0)'});
       g.append(S('rect',{width:368,height:114,rx:12,fill:'#1e343d',stroke:'#78d5b1','stroke-width':2}),
@@ -50,9 +53,12 @@ function drawQwen(){
   branch.classList.toggle('running',state==='running');
   const tone=({running:'#6fe4bb',ready:'#6fe4bb',offline:'#ff958e',unknown:'#a6b5be'})[state]||'#edbd73';
   branch.querySelectorAll('circle').forEach(c=>c.setAttribute('fill',tone));
+  const previousLabel=$('Q2Info').textContent;
   $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
   $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');
+  if(previousLabel!==$('Q2Info').textContent)cameraPreview.schedule();
   refreshMonitor();
+  updateFlow();
   if(!$('qwenPanel').open)return;
   const metrics=$('qMetrics');
   metrics.replaceChildren();

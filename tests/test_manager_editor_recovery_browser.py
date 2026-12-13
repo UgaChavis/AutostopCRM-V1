@@ -221,6 +221,55 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
         p.locator("#undoMap:disabled").wait_for(timeout=8500)
         self.assertTrue(p.locator("#redoMap").is_disabled())
 
+    def test_desktop_measurements_follow_drag_without_editing_saved_route(self):
+        page = self.page
+        self.write(
+            operation="layout_relation",
+            relation={
+                "id": "R1",
+                "from": "T1",
+                "to": "T2",
+                "kind": "exchange",
+                "direction": "both",
+            },
+        )
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        page.reload()
+        page.locator("#modeToggle").click()
+        page.locator("#fit").click()
+        page.locator("#snapMap").check()
+        page.locator("#viewport.snap-grid").wait_for()
+        self.assertEqual(page.locator(".toolbar .editor-symbol:visible").count(), 6)
+        self.assertTrue(page.locator("#editorTips").is_visible())
+        before = self.read()
+        wire = page.locator('.edge[data-id="R1"] .wire')
+        path = wire.get_attribute("d")
+        # A malformed preview must not replace the diagram during the drag.
+        page.route(
+            "**/api/manager_structure/apply",
+            lambda route: route.fulfill(json={"ok": True, "data": {}}),
+        )
+        page.locator("#diagram").evaluate("""svg => svg.addEventListener("pointerdown",
+            e => window.probePointerId = e.pointerId, {once:true})""")
+        body = page.locator('.node[data-id="T1"] .body').bounding_box()
+        x, y = body["x"] + 45, body["y"] + 40
+        page.mouse.move(x, y)
+        page.mouse.down()
+        with page.expect_response("**/api/manager_structure/apply") as preview:
+            page.mouse.move(x + 56, y, steps=4)
+        preview.value.finished()
+        page.locator("#dragMeasurements").wait_for()
+        self.assertIn("Шаг 10", page.locator("#dragMeasurements").text_content())
+        self.assertGreaterEqual(page.locator("#dragMeasurements text").count(), 2)
+        self.assertGreater(page.locator(".editor-guide").count(), 0)
+        self.assertNotEqual(path, wire.get_attribute("d"))
+        page.locator("#diagram").evaluate("""svg => svg.dispatchEvent(new PointerEvent(
+            "pointercancel", {bubbles:true,pointerId:window.probePointerId,pointerType:"mouse"}))""")
+        page.mouse.up()
+        self.assertEqual(path, wire.get_attribute("d"))
+        self.assertEqual(page.locator("#dragMeasurements,.editor-guide,.moving-wire").count(), 0)
+        self.assertEqual(self.read(), before)
+
     def test_group_rectangle_drag_and_snap(self):
         p = self.page
         p.locator("#cancel").click()

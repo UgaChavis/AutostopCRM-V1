@@ -22,7 +22,7 @@ const shortNames=new Map([
   ['Сайт автосервиса','Автосервис'],
   ['Технический инженер','Инженер']
 ]);
-const viewFields=['viewDetail','viewGroup','viewStatus','viewLinks','viewLabels','viewMini'];
+const viewFields=['desktopLayout','flowMode','viewDetail','viewGroup','viewStatus','viewLinks','viewLabels','viewMini'];
 let foldChoices=new Map(),viewNodes=new Map(),viewEdges=new Map(),families=new Map(),byId=new Map();
 let viewStamp='',viewBounds,saveTimer,viewUser='',viewKey='',expandedTrail=false;
 const cleanView=()=>document.body.classList.contains('clean');
@@ -38,7 +38,10 @@ function level(){
   return detail!=='auto'?detail:scale<.5?'overview':scale<.8?'structure':scale<1.2?'work':'full';
 }
 function folded(id){
-  return cleanView()&&families.has(id)&&(foldChoices.get(id)??(level()==='overview'));
+  if(!cleanView()||!families.has(id))return false;
+  // Folding a single child in a small drawing makes its only entry unreachable.
+  const compact=level()==='overview'&&($('viewDetail').value!=='auto'||byId.size>12||families.get(id).length>1);
+  return foldChoices.get(id)??compact;
 }
 function viewRoot(id){
   const parent=byId.get(id)?.parent;
@@ -75,7 +78,7 @@ function foldControl(g,node,children){
     });
   }
   g.append(overview);
-  if(node.height>=160&&node.width>=170){
+  if(!wideGraph&&node.height>=160&&node.width>=170){
     const detail=S('g',{class:'inner-view',role:'button',tabindex:0,'aria-label':'Структура '+node.id,
       transform:'translate(16 '+(node.height-49)+')'});
     const room=node.height-Math.max(...children.map(n=>n.y+n.height-node.y));
@@ -92,8 +95,8 @@ function rebuildView(){
   if(viewUser!==diagramSession&&cleanView())restoreView();
   viewStamp='';
   families=new Map();
-  byId=new Map(diagram.elements.map(n=>[n.id,n]));
-  for(const n of diagram.elements){
+  byId=new Map(displayGraph().elements.map(n=>[n.id,n]));
+  for(const n of displayGraph().elements){
     if(!n.parent)continue;
     if(!families.has(n.parent))families.set(n.parent,[]);
     families.get(n.parent).push(n);
@@ -105,7 +108,7 @@ function rebuildView(){
     g.querySelectorAll(':scope > .inner-view,:scope > .fold,:scope > .fold-info,:scope > .mini-title,:scope > .technical,:scope > title').forEach(child=>child.remove());
     g.style.setProperty('--tone',n.id==='A2'?'#69efd5':color(n));
     if(n.height>=105&&!families.has(id)){
-      const count=diagram.relations.filter(e=>e.from===id||e.to===id).length;
+      const count=displayGraph().relations.filter(e=>e.from===id||e.to===id).length;
       g.append(S('text',{class:'technical',x:12,y:n.height-10},'Связей · '+count));
     }
     g.classList.toggle('has-shell',families.has(id));
@@ -125,12 +128,12 @@ function rebuildView(){
   }
   $('viewHub').disabled=!byId.has('A2');
   const select=$('viewGroup'),current=select.value;
-  const groups=new Set(diagram.elements.map(familyKey));
+  const groups=new Set(displayGraph().elements.map(familyKey));
   if(qwenAnchor())groups.add('Q');
   select.replaceChildren(new Option('Все группы',''));
   for(const key of [...groups].sort())select.add(new Option(key+' · '+(groupNames[key]||key),key));
   select.value=groups.has(current)?current:'';
-  for(const edge of diagram.relations){
+  for(const edge of displayGraph().relations){
     const g=viewEdges.get(edge.id);
     const wire=g.querySelector('.wire');
     wire.setAttribute('d',smoothWire(edge));
@@ -159,7 +162,7 @@ function rebuildView(){
   if($('groupMap').open){
     const {id,edges}=$('groupMap').dataset;
     const keys=edges&&new Set(JSON.parse(edges));
-    showGroup(id,keys?diagram.relations.filter(e=>keys.has(e.id)):null);
+    showGroup(id,keys?displayGraph().relations.filter(e=>keys.has(e.id)):null);
   }
 }
 function smoothWire(edge){
@@ -214,6 +217,7 @@ let detailTimer,lastViewScale;
 function syncView(force=false){
   if(!diagram||!$('stage'))return;
   positionMiniMap();
+  updateMotionLabel();
   const detail=level(),editing=detail==='edit';
   // Pan and continuous zoom should not rebuild bundles or remeasure SVG text.
   const compact=cleanView()&&scale<.24;
@@ -248,7 +252,9 @@ function syncView(force=false){
     const filtered=!matchesNode(n)&&!children.some(matchesNode);
     const hide=!editing&&(folded(n.parent)||filtered)&&!g.classList.contains('inspected');
     if(!hide)visible.add(id);
+    const revealed=!hide&&g.classList.contains('is-hidden');
     g.classList.toggle('is-hidden',hide);
+    if(revealed&&wideGraph&&n.parent&&!motionOff())g.animate([{opacity:0},{opacity:1}],{duration:220,easing:'ease-out'});
     g.classList.toggle('folded',fold);
     if(children.length){
       const button=g.querySelector('.fold');
@@ -264,7 +270,7 @@ function syncView(force=false){
   $('qBranch')?.classList.toggle('is-hidden',Boolean((category&&category!=='Q')||(status&&qstate!==status)));
   const links=editing||$('viewLinks').checked;
   const bundles=new Map();
-  for(const edge of diagram.relations){
+  for(const edge of displayGraph().relations){
     const g=viewEdges.get(edge.id),a=viewRoot(edge.from),b=viewRoot(edge.to);
     const projected=a!==edge.from||b!==edge.to;
     const key=JSON.stringify([a,b,edge.direction]);
@@ -280,8 +286,10 @@ function syncView(force=false){
     bridge.classList.toggle('is-hidden',!links||(!editing&&Boolean(category||status||bundles.size)));
   }
   drawBundles(bundles);
-  $('miniMap').hidden=!$('viewMini').checked||!viewBounds;
+  syncMiniVisibility();
+  updateFlow();
   if(monitorGroup)monitorHighlight();
+  cameraPreview.schedule();
   if(!editing)rememberView();
 }
 function drawBundles(bundles){
@@ -320,7 +328,7 @@ function traceInternal(edge){
   const path=viewEdges.get(edge.id).querySelector('.wire').cloneNode(false);
   path.removeAttribute('class');
   path.setAttribute('id','innerFlow');
-  path.setAttribute('d','M'+ax+' '+ay+(ax===x?'':' H'+x)+' V'+by+(bx===x?'':' H'+bx));
+  if(!wideGraph)path.setAttribute('d','M'+ax+' '+ay+(ax===x?'':' H'+x)+' V'+by+(bx===x?'':' H'+bx));
   path.setAttribute('fill','none');
   path.setAttribute('stroke-width','2.5');
   path.setAttribute('pointer-events','none');
@@ -332,14 +340,14 @@ function showGroup(id,subset){
   dialog.dataset.id=id;
   dialog.dataset.edges=subset?JSON.stringify(subset.map(e=>e.id)):'';
   const members=new Set([id,...children.map(n=>n.id)]);
-  const edges=subset||diagram.relations.filter(e=>members.has(e.from)&&members.has(e.to));
+  const edges=subset||displayGraph().relations.filter(e=>members.has(e.from)&&members.has(e.to));
   $('groupTitle').textContent=subset?'Связи групп':id+' · '+byId.get(id).title;
   const left=document.createElement('div'),right=document.createElement('div');
   const jump=(kind,key)=>{
     dialog.close();inspectItem(kind,key,true);
   };
   const categories={E2:'Автомобиль и подбор',E5:'Замены и обслуживание',E9:'Предложения и цены',E12:'Работы и диагностика'};
-  for(const n of subset?diagram.elements.filter(n=>edges.some(e=>[e.from,e.to].includes(n.id))):[byId.get(id),...children]){
+  for(const n of subset?displayGraph().elements.filter(n=>edges.some(e=>[e.from,e.to].includes(n.id))):[byId.get(id),...children]){
     if(id==='E1'&&Object.hasOwn(categories,n.id))left.append(textElement('h3',categories[n.id]));
     const button=textElement('button',n.id+' · '+n.title);
     button.onclick=()=>jump('element',n.id);
@@ -362,16 +370,24 @@ $('groupClose').onclick=()=>$('groupMap').close();
 function buildMiniMap(){
   const mini=$('miniMap');
   mini.replaceChildren();
-  const boxes=[...diagram.elements],anchor=qwenAnchor();
+  const boxes=[...displayGraph().elements],anchor=qwenAnchor();
   if(anchor)for(const dx of [0,510])boxes.push({x:anchor.x+dx,y:anchor.y,width:368,height:114,color:'#72dfbf'});
   if(!boxes.length){viewBounds=null;return}
   const x=Math.min(...boxes.map(n=>n.x))-55,y=Math.min(...boxes.map(n=>n.y))-55;
   const width=Math.max(...boxes.map(n=>n.x+n.width))-x+55,height=Math.max(...boxes.map(n=>n.y+n.height))-y+55;
   viewBounds={x,y,width,height};
   mini.setAttribute('viewBox',[x,y,width,height].join(' '));
-  for(const edge of diagram.relations)mini.append(S('path',{d:edge.path,stroke:color(edge),'stroke-width':9,fill:'none',opacity:.55}));
+  for(const edge of displayGraph().relations)mini.append(S('path',{d:edge.path,stroke:color(edge),'stroke-width':9,fill:'none',opacity:.55}));
   for(const n of boxes)mini.append(S('rect',{x:n.x,y:n.y,width:n.width,height:n.height,fill:color(n),rx:12,opacity:n.parent ? .65 : .82}));
   mini.append(S('rect',{id:'miniWindow',fill:'#58f3c423',stroke:'#9affde','stroke-width':1.5,'vector-effect':'non-scaling-stroke'}));
+}
+function syncMiniVisibility(){
+  const vp=$('viewport');
+  const fits=desktopMedia.matches&&viewBounds&&
+    offsetX+(viewBounds.x+55)*scale>=0&&offsetY+(viewBounds.y+55)*scale>=0&&
+    offsetX+(viewBounds.x+viewBounds.width-55)*scale<=vp.clientWidth-(wideGraph?desktopInset():0)&&
+    offsetY+(viewBounds.y+viewBounds.height-55)*scale<=vp.clientHeight;
+  $('miniMap').toggleAttribute('hidden',!$('viewMini').checked||!viewBounds||Boolean(fits&&!manualMini));
 }
 function positionMiniMap(){
   const rect=$('miniWindow');
@@ -385,6 +401,7 @@ function positionMiniMap(){
 }
 function miniMove(e){
   if(!viewBounds||!$('miniMap').hasPointerCapture(e.pointerId))return;
+  stopCamera();
   const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform($('miniMap').getScreenCTM().inverse());
   offsetX=$('viewport').clientWidth/2-pt.x*scale;
   offsetY=$('viewport').clientHeight/2-pt.y*scale;
@@ -398,8 +415,9 @@ function rememberView(){
   const key=viewKey;
   saveTimer=setTimeout(()=>{
     if(key!==viewKey||!cleanView()||viewUser!==sessionIdentity())return;
-    const settings={folds:[...foldChoices].filter(([id])=>families.has(id)),scale,
-      x:($('viewport').clientWidth/2-offsetX)/scale,y:($('viewport').clientHeight/2-offsetY)/scale};
+    const pose=wideGraph&&previousCamera||cameraPose();
+    const settings={panoramic:Boolean(wideGraph),folds:[...foldChoices].filter(([id])=>families.has(id)),scale:pose.k,
+      x:($('viewport').clientWidth/2-pose.x)/pose.k,y:($('viewport').clientHeight/2-pose.y)/pose.k};
     for(const field of viewFields)settings[field]=$(field).type==='checkbox'?$(field).checked:$(field).value;
     try{localStorage.setItem(key,JSON.stringify(settings))}catch{}
   },220);
@@ -409,7 +427,7 @@ async function restoreView(){
   const token=sessionIdentity();
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(token));
   if(token!==sessionIdentity()||diagramSession!==token)return;
-  viewUser=token;viewKey='map.view.2.'+Array.from(new Uint8Array(digest).slice(0,16),b=>b.toString(16).padStart(2,'0')).join('');
+  viewUser=token;viewKey='map.view.2.'+(desktopMedia.matches?'pc.':'')+Array.from(new Uint8Array(digest).slice(0,16),b=>b.toString(16).padStart(2,'0')).join('');
   try{
     const stored=JSON.parse(localStorage.getItem(viewKey));
     if(!stored||!cleanView())return;
@@ -419,7 +437,8 @@ async function restoreView(){
       else if([...el.options].some(o=>o.value===v))el.value=v;
     }
     for(const [key,v] of stored.folds)if(families.has(key)&&typeof v==='boolean')foldChoices.set(key,v);
-    if(viewBounds&&Number.isFinite(stored.x)&&Number.isFinite(stored.y)&&stored.scale>=.1&&stored.scale<=4){
+    if(standardMap&&Boolean(wideGraph)!==wantsPanorama()){render();fit()}
+    if(Boolean(stored.panoramic)===Boolean(wideGraph)&&viewBounds&&Number.isFinite(stored.x)&&Number.isFinite(stored.y)&&stored.scale>=.1&&stored.scale<=4){
       scale=Number(stored.scale);
       offsetX=$('viewport').clientWidth/2-stored.x*scale;
       offsetY=$('viewport').clientHeight/2-stored.y*scale;
@@ -465,6 +484,9 @@ document.addEventListener('pointerdown',e=>{
   if(!e.target.closest('#viewOptions,#viewSettings'))settingsOpen(false);
 });
 for(const field of viewFields)$(field).onchange=()=>{
+  if(field==='viewMini')manualMini=$('viewMini').checked;
+  if(field==='flowMode'){updateMotionLabel();rememberView();updateFlow();return}
+  if(field==='desktopLayout'){clearInspector();render();fit();rememberView();return}
   clearInspector();
   if(field==='viewDetail'){
     foldChoices.clear();
@@ -484,17 +506,18 @@ function toggleGroups(fold){
 $('foldAll').onclick=()=>toggleGroups(true);
 $('unfoldAll').onclick=()=>toggleGroups(false);
 function resetView(){
-  foldChoices.clear();clearInspector();
+  manualMini=false;foldChoices.clear();clearInspector();
   for(const field of viewFields){
     const el=$(field);
     if(el.type==='checkbox')el.checked=el.defaultChecked;else el.selectedIndex=0;
   }
+  if(standardMap)render();
   viewStamp='';fit();
 }
 $('viewReset').onclick=resetView;
 $('modeToggle').addEventListener('click',()=>{
   settingsOpen(false);
-  if(diagram){rebuildView();syncView(true)}
+  if(diagram){if(standardMap)render();else{rebuildView();syncView(true)}}
 });
 window.addEventListener('storage',e=>{
   if(e.key&&e.key!=='kanban-operator-session')return;

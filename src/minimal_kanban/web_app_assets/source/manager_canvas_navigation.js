@@ -1,19 +1,20 @@
-function fit() {
+function fit(animate=false) {
+  if(wideGraph&&cleanView())return wideFit(animate===true);
   if (!diagram) return;
   const box = $('viewport').getBoundingClientRect(), points = [];
-  for (const node of diagram.elements) points.push({x:node.x,y:node.y},{x:node.x+node.width,y:node.y+node.height});
-  for (const edge of diagram.relations) {
+  for (const node of displayGraph().elements) points.push({x:node.x,y:node.y},{x:node.x+node.width,y:node.y+node.height});
+  for (const edge of displayGraph().relations) {
     for (const [a,b] of routeSegments(edge.path)) points.push(a,b);
     points.push({x:edge.label_x-70,y:edge.label_y-18},{x:edge.label_x+70,y:edge.label_y+18});
   }
-  if (!points.length) points.push({x:0,y:0},{x:diagram.canvas.width,y:diagram.canvas.height});
+  if (!points.length) points.push({x:0,y:0},{x:displayGraph().canvas.width,y:displayGraph().canvas.height});
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   for (const point of points) {
     minX=Math.min(minX,point.x); minY=Math.min(minY,point.y);
     maxX=Math.max(maxX,point.x); maxY=Math.max(maxY,point.y);
   }
   minX=Math.max(0,minX-36); minY=Math.max(0,minY-36);
-  maxX=Math.min(diagram.canvas.width,maxX+36); maxY=Math.min(diagram.canvas.height,maxY+36);
+  maxX=Math.min(displayGraph().canvas.width,maxX+36); maxY=Math.min(displayGraph().canvas.height,maxY+36);
   const branch = qwenAnchor();
   if (branch) {
     minY = Math.min(minY, branch.y - 24);
@@ -38,17 +39,17 @@ function updateCanvasNavigation() {
   $('mapFit').disabled = busy;
 }
 
-function zoomCanvas(factor, x, y) {
+function zoomCanvas(factor, x, y, continuous=false) {
   if (!diagram || gesture || pan) return;
   if (factor <= 1 && scale <= .12) return;
-  const rect = $('diagram').getBoundingClientRect();
-  x ??= rect.width / 2;
-  y ??= rect.height / 2;
+  stopCamera();
+  x ??= ($('viewport').clientWidth-(wideGraph?desktopInset():0))/2;
+  y ??= $('viewport').clientHeight/2;
   const next = Math.min(4, Math.max(.12, scale * factor));
   offsetX = x - (x - offsetX) * next / scale;
   offsetY = y - (y - offsetY) * next / scale;
   scale = next;
-  transform();
+  transform(continuous);
 }
 
 function showCanvasLoadError(error) {
@@ -75,7 +76,7 @@ function finishPan(event, suppressClick = false) {
   if (!pan || pan.id !== event.pointerId) return;
   const active = pan;
   pan = null;
-  if(active.moved)rememberView();
+  if(active.moved){transform();rememberView()}
   $('diagram').classList.remove('dragging');
   updateCanvasNavigation();
   if (suppressClick && active.moved) {
@@ -85,15 +86,24 @@ function finishPan(event, suppressClick = false) {
   if ($('diagram').hasPointerCapture(active.id)) $('diagram').releasePointerCapture(active.id);
 }
 
-$('diagram').addEventListener('wheel', event => {
+let wheelFrame=0,wheelDelta=0,wheelX,wheelY;
+$('viewport').addEventListener('wheel', event => {
   event.preventDefault();
   if (gesture || pan) return;
-  const rect = $('diagram').getBoundingClientRect(), x = event.clientX - rect.left, y = event.clientY - rect.top;
-  zoomCanvas(Math.exp(-event.deltaY * .0015), x, y);
+  const rect=$('viewport').getBoundingClientRect();
+  const x=event.clientX-rect.left,y=event.clientY-rect.top;
+  if(!desktopMedia.matches||!cleanView())return zoomCanvas(Math.exp(-event.deltaY*.0015),x,y);
+  wheelDelta+=event.deltaY;wheelX=x;wheelY=y;
+  if(!wheelFrame)wheelFrame=requestAnimationFrame(()=>{
+    wheelFrame=0;
+    if(cleanView())zoomCanvas(Math.exp(-wheelDelta*.0015),wheelX,wheelY,true);
+    wheelDelta=0;
+  });
 }, {passive: false});
 
 $('diagram').addEventListener('pointerdown', event => {
   if (event.button !== 0 || gesture || pan || event.target.closest('[data-id],[data-action],.bundle')) return;
+  stopCamera();
   pan = {id: event.pointerId, x: event.clientX, y: event.clientY, ox: offsetX, oy: offsetY, moved: false};
   updateCanvasNavigation();
   $('diagram').setPointerCapture(event.pointerId);
@@ -107,7 +117,7 @@ $('diagram').addEventListener('pointermove', event => {
     offsetX = pan.ox + dx;
     offsetY = pan.oy + dy;
     $('diagram').classList.add('dragging');
-    transform();
+    transform(true);
   }
 });
 $('diagram').addEventListener('pointerup', event => finishPan(event, true));
@@ -129,7 +139,7 @@ $('diagram').addEventListener('lostpointercapture', cancelGesture);
 
 $('mapZoomOut').addEventListener('click', () => zoomCanvas(1 / 1.25));
 $('mapZoomIn').addEventListener('click', () => zoomCanvas(1.25));
-$('mapFit').addEventListener('click', () => { if (!gesture && !pan) fit(); });
+$('mapFit').addEventListener('click', () => { if (!gesture && !pan) fit(true); });
 $('diagram').addEventListener('keydown', event => {
   if (event.altKey || event.ctrlKey || event.metaKey || gesture || pan) return;
   if (['+', '=', '-'].includes(event.key)) {
@@ -141,7 +151,24 @@ $('diagram').addEventListener('keydown', event => {
   }
 });
 
+let lastWindow={w:innerWidth,h:innerHeight};
 window.addEventListener('resize', () => {
+  const previous=lastWindow;
+  lastWindow={w:innerWidth,h:innerHeight};
+  if(diagram&&standardMap&&cleanView()){
+    const wasWide=Boolean(wideGraph);
+    const shouldBeWide=wantsPanorama();
+    if(wasWide!==shouldBeWide)render();
+    if(shouldBeWide){
+      if(inspected)desktopPanelChanged();
+      else if(wasWide&&Math.abs(scale-Math.min((previous.w-128)/3088,(previous.h-204)/1200,1.02))>.002){
+        stopCamera();
+        offsetX+=(innerWidth-previous.w)/2;offsetY+=(innerHeight-previous.h)/2;
+        transform();rememberView();
+      }else fit();
+      return;
+    }
+  }
   if (!diagram) return;
   const obj = (selection?.type === 'element' ? diagram.elements : diagram.relations).find(item => item.id === selection?.id);
   if (obj) focusItem(selection.type, obj); else fit();

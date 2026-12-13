@@ -22,9 +22,10 @@ for(const [key,label] of Object.entries(monitorGroups)){
 }
 monitor.addEventListener('toggle',()=>{
   if(!monitor.open){monitorGroup='';monitorHighlight()}
+  else if(desktopMedia.matches)settingsOpen(false);
 });
 monitor.addEventListener('keydown',event=>{
-  if(event.key==='Escape'){monitor.open=false;monitor.querySelector('summary').focus()}
+  if(event.key==='Escape'){event.stopPropagation();monitor.open=false;monitor.querySelector('summary').focus()}
 });
 function visitMonitorTarget(id){
   monitor.open=false;
@@ -33,6 +34,7 @@ function visitMonitorTarget(id){
 }
 function refreshMonitor(){
   if(!diagram||!document.body.classList.contains('clean'))return;
+  if(inspected?.type==='element')updateSheetStatus(byId.get(inspected.id));
   const automatic=diagram.elements.filter(node=>modeFor(node)==='automation').map(node=>node.id);
   const sources=[];
   if(automatic.length){
@@ -79,6 +81,8 @@ function refreshMonitor(){
     const container=$(manual?'monitorManual':'monitorLive');
     if(row.button.parentElement!==container)container.append(row.button);
     const [color,status]=lampStates[state]||lampStates.unknown;
+    row.button.dataset.state=state;
+    row.button.dataset.running=String(id==='Q2'&&qData.state==='running');
     row.button.style.setProperty('--tone',color);
     row.button.firstChild.textContent=title;
     row.button.lastChild.textContent=(label||status)+stamp;
@@ -99,4 +103,7 @@ function refreshMonitor(){
   if(!groups[monitorGroup])monitorGroup='';
   monitorHighlight();
 }
+document.addEventListener('pointerdown',event=>{
+  if(desktopMedia.matches&&monitor.open&&!monitor.contains(event.target))monitor.open=false;
+});
 $('diagram').addEventListener('maprender',refreshMonitor);

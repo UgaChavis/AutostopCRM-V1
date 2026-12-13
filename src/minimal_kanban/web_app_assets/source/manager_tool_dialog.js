@@ -69,6 +69,7 @@ function closeToolDialog(){
   toolOpenerId=null;
   toolCards.clear();
   $('toolDialog').close();
+  refreshSheet();
   $('toolDialogScroll').removeAttribute('aria-busy');
   for(const name of ['toolDialogMeta','toolDialogPurpose','toolDialogInstruction','toolCards'])$(name).replaceChildren();
   toolDialogMessage('');
@@ -150,7 +151,7 @@ async function openToolDialog(node,focusClose=true){
   const pinned=diagram.catalog_metadata?.project_modules?.includes(node.id);
   $('toolStatusHelp').hidden=!automotive;
   $('toolDialogScroll').setAttribute('aria-busy',String(automotive||Boolean(pinned)));
-  if(!$('toolDialog').open)$('toolDialog').showModal();
+  if(!$('toolDialog').open){$('toolDialog').showModal();refreshSheet()}
   if(focusClose)$('closeToolDialog').focus();
   if(!automotive&&!pinned){
     const reference=moduleDocumentRef(node.id),metadata=diagram.catalog_metadata;
