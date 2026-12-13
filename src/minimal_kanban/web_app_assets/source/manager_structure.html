@@ -552,6 +552,36 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
  body.clean:not(.map-still) #diagram .edge .wire{transition:stroke .12s,opacity .12s}
  body.clean #diagram .node:is(:hover,:focus-visible)>.body{stroke:#adffed;stroke-opacity:1}
 }
+#panoramaBar #sourceStrip[hidden],#panoramaBar #sourceStrip button[hidden]{display:none}
+#activityToggle,#sourceStrip,#monitorOffline{display:none}
+@media(min-width:1280px){
+ body.clean #activityToggle:not([hidden]){display:flex;position:fixed;top:14px;right:365px;z-index:8;height:42px;gap:9px;align-items:center;justify-content:center;border:1px solid #35576a;border-radius:10px;background:#112637;color:#ddf4fa;padding:0 14px}
+ body.clean #activityToggle:hover{border-color:#72e9d1}
+ body.clean.panoramic #activityToggle{top:18px;right:398px}
+ #monitorOffline:not([hidden]){display:block;margin:12px 8px;color:#aabed1}
+ #monitorOffline div:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
+ #monitorOffline div button{width:auto;border-color:#315069;padding:5px 8px}
+ #monitorDetail{font-size:13px;line-height:1.6;padding:0 8px;color:#aabed1}
+}
+@media(min-width:2000px){
+ body.panoramic #panoramaBar{left:calc(50% + 70px);white-space:nowrap}
+ #sourceStrip{display:flex;align-items:center;height:42px;border:1px solid #233f50;border-radius:11px;background:#0d1e2c;overflow:hidden}
+ #panoramaBar #sourceStrip button{border:0;border-radius:0;padding:0 13px;background:transparent;gap:8px;font-size:14px;color:#afc8d7}
+ #panoramaBar #sourceStrip button:hover{background:#193749}
+ #sourceStrip button+button{box-shadow:inset 1px 0 #213d4f}
+ #sourceStrip b{font-size:14px;color:#e2f6ff;font-variant-numeric:tabular-nums}
+ #sourceStrip button[data-tone=good] b{color:#6de7c3}
+ #sourceStrip button[data-tone=warn] b{color:#f6cf80}
+ #sourceStrip button[data-tone=bad] b{color:#ff929b}
+ #sourceStrip button[data-tone=none] b{color:#91aaba}
+}
+@media(min-width:2000px) and (max-width:2699px){
+ #panoramaBar #wideNodes,#panoramaBar #wideLinks,#panoramaBar #sourceStamp,#panoramaBar #sourceErrors{display:none}
+ #panoramaBar #sourceStrip button{padding:0 9px}
+}
+@media(min-width:2700px){
+ #panoramaBar #sourceStrip button{padding:0 16px}
+}
 </style>
 </head>
 <body class="clean">
@@ -575,14 +605,23 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
   <summary>Мониторинг <b id="monitorCount">0</b></summary>
   <div class="monitor-panel">
     <div id="monitorTotals"></div>
-    <h3>Источники</h3><div id="monitorLive"></div>
+    <h3>Подключённые источники</h3><div id="monitorLive"></div>
+    <div id="monitorDetail"></div>
     <h3 id="monitorManualLabel">Ручные отметки</h3><div id="monitorManual"></div>
+    <section id="monitorOffline"><button aria-expanded="false">Без телеметрии</button><div hidden></div></section>
   </div>
 </details>
 <button class="mode-toggle" id="modeToggle" type="button" aria-label="Включить редактор">Редактировать</button>
 <div class="map-brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 20V9l9-5 9 5v11l-9 6zM7 9l9 5 9-5M16 14v12"/><circle fill="currentColor" cx="16" cy="14" r="2"/></svg><div>AutoStop <b>Manager</b><small>Карта системы</small></div></div>
 <div id="panoramaBar">
   <span id="wideNodes"></span><span id="wideLinks"></span>
+  <div id="sourceStrip" role="group" aria-label="Сводка подключённых источников">
+    <button id="sourceQwen">Qwen <b>—</b></button>
+    <button id="sourceGPU">GPU <b>—</b></button>
+    <button id="sourceErrors" title="Ошибки Qwen за сегодня">Ошибки Qwen <b>—</b></button>
+    <button id="sourceJobs">Автоматизации <b>—</b></button>
+    <button id="sourceStamp" title="Последнее успешное получение данных любого источника по Красноярску">Обновлено <b>—</b></button>
+  </div>
   <button id="motionSetting" aria-controls="viewOptions" title="Настроить отображение потоков"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg><span></span>⌄</button>
 </div>
 <nav id="mapTools" aria-label="Управление картой">
@@ -733,7 +772,7 @@ async function readDiagram(signal){
     const resetPrivate=diagram&&(diagramSession!==token||diagram.can_edit&&!fresh.can_edit);
     diagram=fresh;
     diagramSession=token;
-    if(resetPrivate)clearQwen();
+    if(resetPrivate)resetTelemetry();
     acceptEditorAccess();
     diagramAcceptedSequence=Math.max(diagramAcceptedSequence,sequence);
     clearCanvasLoadError();
@@ -969,7 +1008,9 @@ function paintStatus(lamp,node,state){
   lamp.querySelector('title').textContent=text;
   lamp.parentElement.setAttribute('aria-label',node.id+': '+node.title+'. '+text);
 }
-function setAutomation(state,stamp){
+function setAutomation(state,stamp,status=null){
+  mapActivity.automation(status,state);
+  if(status&&state!=='unknown')lastAutomation=Date.now();
   automationState=state;
   const at=Date.parse(stamp);
   automationStamp=state==='unknown'?'':(Number.isFinite(at)?' · обновлено ':' · получено ')+new Date(Number.isFinite(at)?at:Date.now()).toLocaleTimeString('ru-RU',{timeZone:'Asia/Krasnoyarsk'})+' Красноярск';
@@ -983,11 +1024,12 @@ async function refreshAutomation(){
   if(document.hidden||automationRequest)return;
   const token=sessionIdentity(),request=automationRequest=new AbortController();
   const timer=setTimeout(()=>request.abort(),8000);
-  let state='unknown',stamp;
+  let state='unknown',stamp,snapshot;
   try{
     const status=await api('/api/automation_center/status',undefined,request.signal);
     const raw=String(status.controller?.overall_state||status.overall_state||'unknown').toLowerCase();
-    if(!request.signal.aborted&&!status.controller?.stale){
+    if(!request.signal.aborted&&!status.controller?.stale&&raw!=='stale'){
+      snapshot=status;
       stamp=status.controller?.heartbeat_at||status.generated_at;
       if(['error','failed','unhealthy'].includes(raw))state='red';
       else if(raw==='on')state='green';
@@ -998,7 +1040,7 @@ async function refreshAutomation(){
     clearTimeout(timer);
     if(automationRequest===request){
       automationRequest=null;
-      setAutomation(token===sessionIdentity()&&!document.hidden?state:'unknown',stamp);
+      if(token===sessionIdentity()&&!document.hidden)setAutomation(state,stamp,snapshot);
     }
   }
 }
@@ -1027,7 +1069,7 @@ async function pollDiagram(){
     if(selected)select(selection.type,selected.id,selected,false,false);else render();
     notice('Схема обновлена после внешней правки.');
   }catch(error){
-    if([401,403].includes(error.status)){invalidateEditorAccess();clearQwen()}
+    if([401,403].includes(error.status))invalidateEditorAccess();
     showCanvasLoadError(error);
   }finally{
     clearTimeout(timer);
@@ -1051,6 +1093,8 @@ $('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClic
     // @include manager_flow.js
     // @include manager_motion.js
     // @include manager_view.js
+    // @include manager_activity.js
+    // @include manager_signals.js
     // @include manager_camera_cache.js
     // @include manager_canvas_navigation.js
 })();
