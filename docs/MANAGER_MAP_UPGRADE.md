@@ -1,5 +1,7 @@
 # Manager map review and offline upgrade
 
+For the current interface, see the [V7 visual baseline](manager-map-v7/README.md). The review below covers the earlier graph upgrade.
+
 The reference is CRM 9b0f14e7 with Manager 21941a2532341e2536cc58a97d87e387127ebd6a.
 The constructor displays system relationships. An arrow may describe information
 used by the agent. It does not execute a workflow or establish provider availability.

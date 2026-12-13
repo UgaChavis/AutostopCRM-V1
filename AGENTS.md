@@ -1,5 +1,7 @@
 # Working On AutoStop CRM
 
+For Manager map changes, preserve the [V7 visual and interaction baseline](docs/manager-map-v7/README.md) unless the owner requests a change. Compare the affected states with the reference images or video.
+
 Own the user's outcome. Choose the approach, tools, and order from current
 code and evidence. Reuse known
 context, ask only for a real blocker, and keep changes and instructions small.

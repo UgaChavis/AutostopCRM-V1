@@ -111,6 +111,8 @@ Browser regression tests use a disposable local CRM with synthetic data:
 
 ## Manager structure constructor
 
+[Manager V7 visual baseline, screenshots and animation](docs/manager-map-v7/README.md)
+
 Board settings open **«Конструктор структуры менеджера»** at
 `/manager-structure`. The configured owner can move and resize modules, edit
 titles and CRM notes, and connect or reconnect links with the mouse.
