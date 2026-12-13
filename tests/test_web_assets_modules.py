@@ -261,7 +261,17 @@ assert.equal(suppressions.length, 1);
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_startup_javascript_stays_within_payload_budget(self) -> None:
-        # Cashbox and permission updates bring the measured script to 1,001,502 bytes.
+        # Verify that shortening the fixed DOM bindings preserves every ID.
+        pattern = r"^      ([\w$]+): %s\('([\w-]+)'\),$"
+        source = (
+            ROOT / "src/minimal_kanban/web_app_assets/source/app_main_before_printing.js"
+        ).read_text(encoding="utf-8")
+        bindings = source.split("    const els = {\n", 1)[1].split("\n    };", 1)[0]
+        expected = re.findall(pattern % r"document\.getElementById", bindings, re.MULTILINE)
+        self.assertTrue(expected)
+        self.assertEqual(
+            re.findall(pattern % "byBoardId", BOARD_WEB_APP_JS, re.MULTILINE), expected
+        )
         self.assertLess(len(BOARD_WEB_APP_JS.encode("utf-8")), 1_002_000)
 
     def test_auxiliary_workspaces_are_lazy_while_popup_entrypoints_stay_eager(self) -> None:
@@ -425,7 +435,7 @@ const assert = require('node:assert/strict');
 const BOARD_MODULE_MANIFEST = {cashbox_ops:'/cashbox-ops.js'};
 const state = {
   viewerStateGeneration:0, operatorSessionToken:'session', editingId:'',
-  activeCashbox:{cashbox:{id:'customer-cash'}}, actor:'ADMIN', modalStack:[{key:'cashboxes'}],
+  activeCashboxId:'customer-cash',activeCashbox:{cashbox:{id:'customer-cash'}}, actor:'ADMIN', modalStack:[{key:'cashboxes'}],
 };
 const input = value => ({value, classList:{toggle(){}}, setAttribute(){}, removeAttribute(){}, focus(){}});
 const els = {
@@ -443,6 +453,8 @@ function abortCashboxesLoad(){}
 function setStatus(message, error){statuses.push({message, error});}
 function buildBoardModuleSharedContext(){return {
   abortCashboxesLoad, beginCashboxMoneyRequest,
+  cashboxNotificationViewerGuard:()=>()=>true,operatorCanAccessEmployeesCashboxes:()=>true,
+  cashboxViewHasPage:()=>false,
   cashboxExpenseNoteIsValid:note=>String(note).trim().length>=10,
   refreshCashboxesAfterMoneyMutation:async options=>{refreshes.push(options);return {cashboxes:[]};},
 };}

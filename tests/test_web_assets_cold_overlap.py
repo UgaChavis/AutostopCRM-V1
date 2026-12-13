@@ -38,7 +38,7 @@ function fixture(name = 'payroll', canManage = true) {
     if(fs.existsSync(source+file)) vm.runInContext(fs.readFileSync(source+file,'utf8'),context);
   }
   const modalSource=fs.readFileSync(source+'app_main_before_printing.js','utf8');
-  for(const name of ['pushModal','popModal','maybeOpenModal']) {
+  for(const name of ['pushModal','popModal','maybeOpenModal','resumeActiveBoardPoll']) {
     vm.runInContext(modalSource.match(new RegExp('^    function '+name+'\\(.*?^    }','ms'))[0],context);
   }
   const push=context.pushModal;
