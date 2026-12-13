@@ -44,4 +44,6 @@ start_autostopvpn.ps1
 !docs/agent/module_operations/*.md
 **/*.png
 !src/minimal_kanban/static/favicon.png
+!docs/manager-map-v7/active.png
+!docs/manager-map-v7/idle.png
 *.spec

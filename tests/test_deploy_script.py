@@ -369,6 +369,8 @@ class DeployScriptTests(unittest.TestCase):
         ]
         png_allowlist = [
             "!src/minimal_kanban/static/favicon.png",
+            "!docs/manager-map-v7/active.png",
+            "!docs/manager-map-v7/idle.png",
         ]
 
         recursive_exclusion = rules.index("**/*.png")
@@ -383,7 +385,8 @@ class DeployScriptTests(unittest.TestCase):
 
         copy_index = dockerfile.index("COPY . .")
         user_index = dockerfile.index("USER 10001:10001")
-        for asset in ("/app/src/minimal_kanban/static/favicon.png",):
+        for rule in png_allowlist:
+            asset = "/app/" + rule.removeprefix("!")
             with self.subTest(asset=asset):
                 assertion_index = dockerfile.index(f"test -s {asset}")
                 self.assertGreater(assertion_index, copy_index)

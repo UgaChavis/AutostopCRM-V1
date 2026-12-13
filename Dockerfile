@@ -98,7 +98,9 @@ RUN ldconfig && \
 
 COPY . .
 
-RUN test -s /app/src/minimal_kanban/static/favicon.png
+RUN test -s /app/src/minimal_kanban/static/favicon.png && \
+    test -s /app/docs/manager-map-v7/active.png && \
+    test -s /app/docs/manager-map-v7/idle.png
 
 RUN chown -R autostop:autostop /app /home/autostop
 
