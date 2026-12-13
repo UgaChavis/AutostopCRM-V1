@@ -21,7 +21,9 @@ const updateFlow=(()=>{
   layer.setAttribute('aria-hidden','true');
   $('viewport').append(layer,hint);
   const paths=new WeakMap();
-  let reply=null;
+  // Times share the animation clock (200 screen pixels per second).
+  const replies=[];
+  let activeJob=null, sentAt=0;
   let width=0,height=0,tracks=[],frame=0,last=0,elapsed=0,lastInspection=null,started=0;
   let highlighted=[],slow=0,limit=64;
 
@@ -119,7 +121,16 @@ const updateFlow=(()=>{
     frame=0;
     const dt=last?now-last:0;
     last=now;
-    elapsed+=Math.min(dt,80)*.15;
+    elapsed+=Math.min(dt,80)*.2;
+    if(replies.length&&elapsed>=replies[0].end){
+      const {tint}=replies.shift();
+      const hub=viewNodes.get('A2');
+      mapTween(hub?.querySelector('.body'),[{stroke:tint,strokeWidth:5},{}],{duration:440});
+      mapTween(hub?.querySelector('.hub-wave'),
+        [{stroke:tint,opacity:1,transform:'scale(.2)'},{opacity:0,transform:'scale(1)'}],{duration:440});
+      update();
+      return;
+    }
     if(dt>25&&++slow>=4){limit=Math.max(8,Math.floor(Math.min(limit,tracks.length)*.55));slow=0}
     // With a limited frame budget, rotate the demo routes so each remains discoverable.
     let count=0,again=false;
@@ -127,8 +138,8 @@ const updateFlow=(()=>{
     for(let i=0;i<tracks.length&&count<limit;i++){
       const t=tracks[(start+i)%tracks.length];
       const length=t.route.length*scale;
-      if(t.once&&elapsed<t.begin){again=true;continue}
-      const distance=t.once?(elapsed-t.begin)*Math.max(1,length/t.budget):(elapsed+t.phase*length)%length;
+      if(elapsed<t.begin){again=true;continue}
+      const distance=t.once?(elapsed-t.begin)*(t.timed?length/t.budget:Math.max(1,length/t.budget)):(elapsed-t.begin+t.phase*length)%length;
       if(distance>length)continue;
       again=true;
       if(pulse(t,count,distance))count++;
@@ -144,18 +155,20 @@ const updateFlow=(()=>{
       Math.max(a.x,b.x)*scale+offsetX>=0&&Math.min(a.x,b.x)*scale+offsetX<=width&&
       Math.max(a.y,b.y)*scale+offsetY>=0&&Math.min(a.y,b.y)*scale+offsetY<=height))return;
     const phase=(tracks.length*.38197)%1;
-    const track={route,tint,once,phase,begin,budget};
+    const track={route,tint,once,phase:anchor?0:phase,begin,budget,timed:Boolean(anchor)};
     if(direction!=='reverse')tracks.push({...track,reverse:false});
-    if(direction!=='forward')tracks.push({...track,reverse:true,phase:(phase+.47)%1,
+    if(direction!=='forward')tracks.push({...track,reverse:true,phase:anchor?0:(phase+.47)%1,
       begin:direction==='reverse'?begin:begin+24});
   }
   function update(){
     const selected=inspected?.type==='relation'?inspected.id:null;
     const live=mode.value==='live'&&qData.state==='running'&&qData.current;
-    if(reply&&(mode.value!=='live'||document.hidden||mapMotion.moving||reduced.matches||
-       !cleanView()||!desktop.matches||!$('viewLinks').checked||!diagram?.can_edit||
-       diagramSession!==sessionIdentity()||reply.session!==diagramSession||
-       performance.now()>reply.until||qData.state==='unknown'))reply=null;
+    const valid=mode.value==='live'&&!document.hidden&&!reduced.matches&&cleanView()&&
+      desktop.matches&&$('viewLinks').checked&&qwenAnchor()&&qData.state!=='unknown';
+    if(!valid||replies[0]?.session!==diagramSession||performance.now()>replies[0]?.expires)replies.length=0;
+    const job=valid&&live?live.id:null;
+    if(activeJob!==job){activeJob=job;sentAt=elapsed}
+    const reply=replies[0];
     if(!reply&&!selected&&!live&&mode.value!=='demo'&&hint.hidden&&!frame&&!tracks.length)return;
     const enabled=desktop.matches&&cleanView()&&!document.hidden&&!reduced.matches&&
       mode.value!=='static'&&diagram&&diagramSession===sessionIdentity()&&$('viewLinks').checked;
@@ -171,13 +184,18 @@ const updateFlow=(()=>{
           const [agent,worker]=q.querySelectorAll('.q-flow');
           const tint=demo?'#ffc65c':'#56ffd0';
           if(demo||live){
-            add(agent,'reverse',tint,false,anchor);
-            add(worker,'forward',tint,false,anchor);
+            add(agent,'reverse',tint,false,anchor,demo?0:sentAt);
+            add(worker,'forward',tint,false,anchor,demo?0:sentAt+(anchor.top-anchor.y-114)*scale);
           }
           if(reply){
-            // Same animation clock, Q2 → Q1 followed by Q1 → A2 in at most 1.2 s.
-            add(worker,'reverse',reply.tint,true,anchor,reply.begin,72);
-            add(agent,'forward',reply.tint,true,anchor,reply.begin+72,108);
+            const {begin,brief,tint}=reply;
+            if(brief){
+              add(agent,'reverse','#7edaff',true,anchor,begin,88);
+              add(worker,'forward','#7edaff',true,anchor,begin+88,52);
+            }
+            const back=begin+(brief?140:0);
+            add(worker,'reverse',tint,true,anchor,back,52);
+            add(agent,'forward',tint,true,anchor,back+52,88);
           }
         }
       }
@@ -197,6 +215,7 @@ const updateFlow=(()=>{
       }
     }
     if(!tracks.length){
+      if(!mapMotion.moving)replies.length=0;
       cancelAnimationFrame(frame);frame=last=slow=0;limit=64;
       for(const tile of tiles)if(!tile.hidden)tile.hidden=true;
     }else if(!frame)frame=requestAnimationFrame(paint);
@@ -217,8 +236,11 @@ const updateFlow=(()=>{
   }).observe($('viewport'));
   for(const query of [desktop,reduced])query.addEventListener('change',update);
   document.addEventListener('visibilitychange',update);
-  update.reply=tint=>{
-    reply={begin:elapsed,until:performance.now()+1200,tint,session:diagramSession};
+  update.reply=(tint,brief)=>{
+    // Bound the visual backlog, retaining every event in the activity list.
+    const begin=replies.length?replies.at(-1).end:elapsed;
+    if(replies.length<3)replies.push({begin,end:begin+(brief?280:140),brief,tint,session:diagramSession,expires:performance.now()+5000});
+    else if(tint==='#ff858d')replies.at(-1).tint=tint;
     update();
   };
   return update;

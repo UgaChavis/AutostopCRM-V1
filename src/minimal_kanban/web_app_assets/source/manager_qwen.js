@@ -46,13 +46,17 @@ function drawQwen(){
       });
       branch.append(g);
     }
+    for(const [cx,cy] of [[184,114],[184,top-y],[368,57],[510,57]]){
+      branch.append(S('circle',{class:'q-port',cx,cy,r:5,'pointer-events':'none'}));
+    }
     stage.append(branch);
   }
   const {state,current,gpu,completed,errors,history,at}=qData;
   const label=qStates[state] || qStates.unknown;
   branch.classList.toggle('running',state==='running');
   const tone=({running:'#6fe4bb',ready:'#6fe4bb',offline:'#ff958e',unknown:'#a6b5be'})[state]||'#edbd73';
-  branch.querySelectorAll('circle').forEach(c=>{
+  $('Q2Info').parentElement.toggleAttribute('data-busy',state==='busy');
+  branch.querySelectorAll('.node>circle').forEach(c=>{
     if(c.hasAttribute('fill')&&c.getAttribute('fill')!==tone)mapTween(c,[{opacity:.35},{opacity:1}],{duration:480});
     c.setAttribute('fill',tone);
   });

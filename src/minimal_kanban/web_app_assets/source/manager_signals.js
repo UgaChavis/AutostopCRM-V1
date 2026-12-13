@@ -20,7 +20,7 @@ document.head.append(signalTheme);
 
 function paintSignals(){
   if(!wideGraph||!cleanView()||!diagramSession||diagramSession!==sessionIdentity())return;
-  const teal='#8af5dc',blue='#90ceff',amber='#ffce7a',gray='#c3d6e7';
+  const teal='#8af5dc',blue='#90ceff',gray='#c3d6e7';
   function overlay(node,state){
     if(state)node.dataset.signal=state;
     else delete node.dataset.signal;
@@ -61,7 +61,11 @@ function paintSignals(){
     const status=({green:'Работает',yellow:'Применение',red:'Ошибка',off:'Отключено'})[automationState];
     const state=!status?'missing':automationState==='red'||errors>0?'error':
       automationState==='yellow'?'warning':running>0?'active':'';
+    g.toggleAttribute('data-off',automationState==='off');
     const panel=overlay(g,state);
+    if(!g.querySelector('.job-wave')){
+      g.append(S('rect',{class:'job-wave',width:320,height:112,rx:14,fill:'none',opacity:0,'stroke-width':2}));
+    }
     const counts=errors>0?'Ошибок '+errors:running>0?'В работе '+running:
       enabled!=null?'Включено '+enabled:'';
     line(panel,'controller',18,89,status?[status,counts].filter(Boolean).join('   ·   '):'Нет свежих данных',
@@ -75,23 +79,18 @@ function paintSignals(){
     delete hub.dataset.signal;
     return;
   }
-  const {state,current,gpu,completed,errors}=qData;
+  const {state,current,gpu}=qData;
   const running=state==='running'&&current;
   const tone=state==='unknown'?'missing':state==='offline'?'error':
     running?'active':['busy','cooldown','disabled'].includes(state)?'warning':'';
   const panel=overlay(hub,running?'active':'');
   const elapsed=running&&Number.isFinite(current.seconds)?duration(current.seconds):'';
   line(panel,'agent-task',18,110,running?'Делегировано Qwen   '+elapsed:'CLI / приложение · контекст · решения',running?teal:gray,267);
-  const totals=Number.isFinite(completed)&&Number.isFinite(errors);
-  line(panel,'agent-totals',18,146,totals?'Qwen сегодня   ·   ✓ '+completed+'   ·   Ошибок '+errors:'Qwen сегодня    —',
-    totals?(errors?amber:teal):gray,380);
 
   const worker=overlay($('Q1Info').parentElement,tone);
   line(worker,'worker-state',84,28,running?'Выполняется':state==='ready'?'Готов к заданию':qStates[state]||qStates.unknown,
     tone?'var(--signal)':teal,235);
-  // Never paint a job ID of arbitrary length across the next card.
-  const info=$('Q1Info');
-  if(running&&info.textContent.length>33)info.textContent='Текущее задание   ·   '+elapsed;
+  $('Q1Info').textContent=running?'Прошло   ·   '+elapsed:'Передача задания';
   const model=overlay($('Q2Info').parentElement,tone);
   const valid=Number.isFinite(gpu?.used_mib)&&gpu.total_mib>0&&Number.isFinite(gpu.total_mib);
   const memory=valid?(gpu.used_mib/1024).toFixed(1)+' / '+(gpu.total_mib/1024).toFixed(1)+' ГиБ':'—';
@@ -100,7 +99,7 @@ function paintSignals(){
   meter(model,'gpu-memory',195,valid?gpu.used_mib/gpu.total_mib:0,blue);
 }
 
-function activitySignal(source,kind){
+function activitySignal(source,kind,brief){
   if(!desktopMedia.matches||!cleanView()||document.hidden||mapMotion.moving||motionOff()||
     $('flowMode').value!=='live'||!diagramSession||diagramSession!==sessionIdentity())return;
   const tint=({success:'#6fffd7',error:'#ff858d',warning:'#ffce7a',start:'#7edaff',finish:'#b4d7eb'})[kind];
@@ -109,8 +108,13 @@ function activitySignal(source,kind){
   const node=qwen?$('Q1Info')?.parentElement:viewNodes.get('G1');
   if(!node||node.closest('.is-hidden'))return;
   mapTween(node.querySelector('rect'),[{stroke:tint,strokeWidth:4},{}],{duration:600,easing:'ease-out'});
-  if(!qwen)return;
-  if(kind==='success'||kind==='error'||kind==='finish')updateFlow.reply(tint);
+  if(!qwen){
+    mapTween(node.querySelector('.job-wave'),[{stroke:tint,opacity:.9,transform:'scale(1)'},
+      {stroke:tint,opacity:0,transform:'scale(1.1,1.28)'}],{duration:540,easing:'ease-out'});
+    return;
+  }
+  if(kind==='warning')return;
+  if(kind!=='start')return updateFlow.reply(tint,brief);
   mapTween(viewNodes.get('A2')?.querySelector('.hub-wave'),
     [{stroke:tint,opacity:1,transform:'scale(.2)'},{stroke:tint,opacity:0,transform:'scale(1)'}],
     {duration:500,easing:'ease-out'});

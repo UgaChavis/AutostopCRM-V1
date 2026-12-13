@@ -4,9 +4,7 @@ const mapActivity=(()=>{
   style.textContent=`
     #activityToggle[hidden],#activityDrawer[hidden]{display:none!important}
     #activityCount{margin-left:8px;color:#061a22;background:#6de5c1;padding:2px 7px;border-radius:12px;font-size:12px}
-    #activityDrawer{position:fixed;z-index:14;top:74px;right:20px;width:420px;max-height:calc(100vh - 98px);
-      display:flex;flex-direction:column;gap:14px;padding:20px;box-sizing:border-box;
-      border:1px solid #344f66;border-radius:15px;background:var(--float);box-shadow:var(--shadow)}
+    #activityDrawer{display:flex;flex-direction:column;gap:14px;max-height:calc(100dvh - 220px)}
     #activityDrawer header,#activityDrawer footer,#activityDrawer .activity-filters{
       display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0;border:0;background:none}
     #activityDrawer strong{font-size:18px}
@@ -57,7 +55,19 @@ const mapActivity=(()=>{
   footer.append(textElement('small','До 100 событий · Красноярск'),clear);
   panel.append(header,filters,list,footer);
   panel.hidden=toggle.hidden=true;
-  document.body.append(toggle,panel);
+  const tabs=$('monitorTabs'),status=$('monitorStatus');
+  const overview=element('button','statusToggle','Состояние');
+  const issues=element('button','errorsToggle','Ошибки');
+  issues.setAttribute('aria-controls',panel.id);
+  tabs.append(overview,toggle,issues);
+  status.after(panel);
+  function selectTab(tab){
+    panel.hidden=tab===overview;
+    status.hidden=!panel.hidden;
+    for(const button of tabs.children)button.setAttribute('aria-pressed',String(tab===button));
+    if(!panel.hidden){errors.checked=tab===issues;unread=0}
+    render();
+  }
 
   const clock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Krasnoyarsk',timeStyle:'medium'});
   const empty=()=>({running:null,enabled:null,errors:null,timers:null,last:'',next:''});
@@ -66,7 +76,7 @@ const mapActivity=(()=>{
   function render(){
     badge.hidden=!unread;
     badge.textContent=String(unread);
-    toggle.setAttribute('aria-expanded',String(!panel.hidden));
+    toggle.setAttribute('aria-expanded',String(!panel.hidden&&!errors.checked));
     if(panel.hidden)return;
     const visible=rows.filter(row=>(source.value==='all'||source.value===row.id)&&(!errors.checked||row.kind==='error'));
     const fragment=document.createDocumentFragment();
@@ -88,40 +98,33 @@ const mapActivity=(()=>{
     clear.disabled=!rows.length;
     list.replaceChildren(fragment);
   }
-  function hide(){panel.hidden=true;render()}
+  function hide(){selectTab(overview)}
   function reset(){
     rows=[];unread=0;seen.clear();previousJobs=null;controllerState='';qReady=false;summary=empty();
-    source.value='all';errors.checked=false;toggle.hidden=true;
+    source.value='all';errors.checked=false;tabs.hidden=toggle.hidden=true;
     hide();list.replaceChildren();
   }
   function sync(){
-    toggle.hidden=!desktopMedia.matches||!cleanView()||!diagram||!diagramSession||diagramSession!==sessionIdentity();
+    tabs.hidden=toggle.hidden=!desktopMedia.matches||!cleanView()||!diagram||!diagramSession||diagramSession!==sessionIdentity();
     source.options[1].hidden=!qwenAnchor();
     if(toggle.hidden)hide();
   }
-  toggle.onclick=()=>{
-    if(!panel.hidden)return hide();
-    monitor.open=false;settingsOpen(false);
-    unread=0;panel.hidden=false;render();close.focus();
-  };
-  close.onclick=()=>{hide();toggle.focus()};
-  errors.onchange=source.onchange=render;
+  for(const button of tabs.children)button.onclick=()=>selectTab(button);
+  monitor.addEventListener('toggle',()=>{if(!monitor.open)hide()});
+  close.onclick=()=>{hide();overview.focus()};
+  errors.onchange=()=>selectTab(errors.checked?issues:toggle);
+  source.onchange=render;
+  hide();
   clear.onclick=()=>{rows=[];unread=0;render()};
-  document.addEventListener('pointerdown',e=>{
-    if(!panel.hidden&&!panel.contains(e.target)&&!toggle.contains(e.target))hide();
-  });
-  document.addEventListener('keydown',e=>{
-    if(e.key==='Escape'&&!panel.hidden){e.stopPropagation();close.click()}
-  },true);
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden){qReady=false;previousJobs=null;controllerState='';summary=empty()}
   });
-  function append(id,kind,message,at,live){
+  function append(id,kind,message,at,live,brief=false){
     rows.unshift({id,kind,message,at});
     rows.sort((a,b)=>b.at-a.at);
     if(rows.length>100)rows.length=100;
     if(live&&panel.hidden)unread=Math.min(unread+1,100);
-    if(live&&cleanView()&&desktopMedia.matches&&!document.hidden)activitySignal(id,kind);
+    if(live&&cleanView()&&desktopMedia.matches&&!document.hidden)activitySignal(id,kind,brief);
   }
   function qwen(data){
     if(!qwenAnchor()||document.hidden||!data||data.state==='unknown'){qReady=false;return}
@@ -131,7 +134,7 @@ const mapActivity=(()=>{
       const kind=item.status==='completed'?'success':
         ['transport','context','timeout','failed','empty','sandbox'].includes(item.status)?'error':'warning';
       const label=Object.hasOwn(qStates,item.status)?qStates[item.status]:'Нет результата';
-      events.push({key:'end/'+item.id+'/'+item.time,kind,message:label+' · '+duration(item.seconds),at:(item.time+item.seconds)*1000});
+      events.push({job:item.id,key:'end/'+item.id+'/'+item.time,kind,message:label+' · '+duration(item.seconds),at:(item.time+item.seconds)*1000});
     }
     if(data.state==='running'&&data.current?.id&&Number.isFinite(data.current.seconds)){
       events.push({key:'start/'+data.current.id,kind:'start',message:'Начато делегирование',
@@ -143,7 +146,8 @@ const mapActivity=(()=>{
       seen.add(event.key);
       if(seen.size>200)seen.delete(seen.values().next().value);
       if(!qReady&&event.kind==='start')continue;
-      append('Q1',event.kind,event.message,event.at,qReady);
+      append('Q1',event.kind,event.message,event.at,qReady,
+        Boolean(event.job&&!seen.has('start/'+event.job)));
       changed=true;
     }
     qReady=true;

@@ -35,7 +35,7 @@ function stateFor(n){
 function level(){
   if(!cleanView())return 'edit';
   const detail=$('viewDetail').value;
-  return detail!=='auto'?detail:scale<.5?'overview':scale<.8?'structure':scale<1.2?'work':'full';
+  return detail!=='auto'?detail:scale<.55?'overview':scale<.85?'structure':'full';
 }
 function folded(id){
   if(!cleanView()||!families.has(id))return false;

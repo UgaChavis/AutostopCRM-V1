@@ -48,7 +48,7 @@ class ManagerReaderTests(unittest.TestCase):
         page.locator("#mapMonitor summary").click()
         page.locator('#monitorTotals [data-group="red"]:enabled').click()
         page.locator('.node[data-id="G1"].monitor-match').wait_for()
-        self.assertEqual(page.locator("#monitorCount").inner_text(), "2")
+        self.assertEqual(page.locator("#monitorCount").inner_text(), "1")
         self.assertEqual(page.locator("#monitorManual button").count(), 2)
         page.locator('#monitorTotals [data-group="unknown"]').click()
         self.assertEqual(page.locator(".node.monitor-match").count(), 2)

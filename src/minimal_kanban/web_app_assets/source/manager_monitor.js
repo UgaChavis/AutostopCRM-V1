@@ -92,7 +92,8 @@ function refreshMonitor(){
     if(!sources.some(source=>source.id===id)){row.button.remove();monitorRows.delete(id)}
   }
   $('monitorManualLabel').hidden=!groups.manual;
-  $('monitorCount').textContent=String(count);
+  const issues=(groups.red||0)+(groups.yellow||0);
+  $('monitorCount').textContent=issues?String(issues):'';
   monitor.querySelector('summary').title='Источников · '+count+' · Ошибки '+(groups.red||0)+' · Предупреждения '+(groups.yellow||0)+' · Нет данных '+(groups.unknown||0);
   const tone=groups.red?'red':groups.yellow?'yellow':groups.unknown||!count?'unknown':'green';
   monitor.style.setProperty('--tone',lampStates[tone][0]);
@@ -167,7 +168,7 @@ function updateSummary(){
   const label=state==='running'&&job?'Задание '+duration(job.seconds):qStates[state];
   stat('sourceQwen',known?label:null,['running','ready'].includes(state)?'good':state==='offline'?'bad':'warn',owner);
   stat('sourceGPU',known&&Number.isFinite(gpu?.util_pct)?gpu.util_pct+'%':null,'',owner);
-  stat('sourceErrors',known?errors:null,errors?'bad':'good',owner);
+  stat('sourceErrors',known?errors:null,'',owner);
   const jobs=mapActivity.summary;
   const running=jobs.running>0;
   const color={green:'good',yellow:'warn',red:'bad',off:'warn'}[automationState];

@@ -74,6 +74,14 @@ class ManagerActivityTests(unittest.TestCase):
         rows = drawer.locator("#activityList button[data-source]")
         self.assertTrue(page.locator("#activityCount").is_hidden())
         self.assertEqual(page.locator("#flowLayer canvas:not([hidden])").count(), 0)
+        page.locator("#mapMonitor summary").click()
+        self.assertTrue(page.locator("#sourceStrip").is_visible())
+        self.assertEqual(page.locator("#panoramaBar #sourceStrip,.agent-totals").count(), 0)
+        self.assertEqual(page.locator("#monitorCount").text_content(), "")
+        qwen.update(state="busy", current=None)
+        page.evaluate("polls.refreshQwen()")
+        self.assertTrue(page.locator(".node[data-id=Q2][data-busy]").is_visible())
+        self.assertEqual(page.locator("#flowLayer canvas:not([hidden])").count(), 0)
         toggle.click()
         drawer.wait_for()
         self.assertEqual(rows.count(), 1)
@@ -131,6 +139,28 @@ class ManagerActivityTests(unittest.TestCase):
         )
         page.evaluate("polls.refreshQwen()")
         self.assertEqual(rows.count(), 1)
+        # The whole job fell between snapshots. Observe both directions on A2–Q1.
+        motion = page.evaluate("""async () => {
+          const samples=[];
+          const start=performance.now();
+          while(performance.now()-start<2400){
+            await new Promise(requestAnimationFrame);
+            const pulse=document.querySelector('#flowLayer canvas:not([hidden])');
+            if(pulse)samples.push(pulse.getBoundingClientRect().y);
+            else if(samples.length)break;
+          }
+          return samples;
+        }""")
+        self.assertGreater(len(motion), 3)
+        self.assertGreater(motion[0] - min(motion), 35)
+        self.assertGreater(motion[-1] - min(motion), 35)
+        page.evaluate("polls.refreshQwen()")
+        page.wait_for_timeout(100)
+        self.assertEqual(page.locator("#flowLayer canvas:not([hidden])").count(), 0)
+        page.locator("#errorsToggle").click()
+        self.assertEqual(rows.count(), 0)
+        page.locator("#statusToggle").click()
+        self.assertTrue(drawer.is_hidden())
         created = self.context.request.post(
             self.runtime.base_url + "/api/save_operator_user",
             headers={"X-Operator-Session": self.admin},

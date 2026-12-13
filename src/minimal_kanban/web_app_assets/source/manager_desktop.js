@@ -84,7 +84,7 @@ function shippedLayout(graph){
 function wantsPanorama(){
   const choice=$('desktopLayout').value;
   return standardMap&&desktopMedia.matches&&cleanView()&&
-    (choice==='wide'||choice==='auto'&&panoramicMedia.matches&&shippedLayout(diagram));
+    (choice==='wide'||choice==='aligned'||choice==='auto'&&panoramicMedia.matches&&shippedLayout(diagram));
 }
 function prepareDesktop(){
   standardMap=supportsWide(diagram);
@@ -94,15 +94,27 @@ function prepareDesktop(){
   if(wide!==Boolean(wideGraph))previousCamera=null;
   document.body.classList.toggle('panoramic',wide);
   wideGraph=null;
-  if(!wide)return;
   $('wideNodes').textContent=diagram.elements.length+' модулей';
   $('wideLinks').textContent=diagram.relations.length+' связей';
+  if(!wide)return;
+  // Optional projection only. Leave editor geometry and automatic layout intact.
+  const aligned=setting.value==='aligned';
+  const rows=aligned?{H1:296,H2:296,I1:456,I2:456,A1:72}: {};
+  const routes=aligned?{
+    L1:['M752 128 H1192 V352 H1280 V400',1040,128],
+    L29:['M1216 408 H1024 V352 H752',1024,380],
+    L30:['M432 352 H320',376,352],
+    L33:['M1216 472 H1176 V428 H784 V512 H752',904,428],
+    L34:['M432 512 H320',376,512],
+    L37:['M432 104 H376 V56 H320',376,80],
+    L38:['M432 152 H376 V208 H320',376,180]
+  }:{};
   const elements=diagram.elements.map(n=>{
     const [x,y,width,height]=wideCards[n.id];
-    return {...n,x,y,width,height};
+    return {...n,x,y:rows[n.id]??y,width,height};
   });
   const relations=diagram.relations.map(e=>{
-    const [,,path,label_x,label_y]=wideRoutes[e.id];
+    const [path,label_x,label_y]=routes[e.id]||wideRoutes[e.id].slice(2);
     return {...e,path,route_mode:'auto',label_x:label_x??2148,label_y:label_y??860};
   });
   wideGraph={...diagram,elements,relations,canvas:{width:3040,height:1176}};
@@ -166,7 +178,7 @@ function decorateWide(g,n){
 function decorateZones(stage){
   const backdrop=S('g',{class:'regions','pointer-events':'none'});
   const regions=[
-    [1728,211,'УПРАВЛЕНИЕ'],[824,238,'КОММУНИКАЦИИ'],[2720,432,'МАГАЗИН'],[840,1040,'ЗНАНИЯ И ПАМЯТЬ']
+    [1728,211,'УПРАВЛЕНИЕ'],[824,$('desktopLayout').value==='aligned'?328:238,'КОММУНИКАЦИИ'],[2720,432,'МАГАЗИН'],[840,1040,'ЗНАНИЯ И ПАМЯТЬ']
   ];
   for(const [x,y,text] of regions)if(text)backdrop.append(S('text',{x,y,class:'zone-title'},text));
   const zones=[

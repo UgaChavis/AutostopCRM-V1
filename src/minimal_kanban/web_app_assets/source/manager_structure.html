@@ -552,36 +552,50 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
  body.clean:not(.map-still) #diagram .edge .wire{transition:stroke .12s,opacity .12s}
  body.clean #diagram .node:is(:hover,:focus-visible)>.body{stroke:#adffed;stroke-opacity:1}
 }
-#panoramaBar #sourceStrip[hidden],#panoramaBar #sourceStrip button[hidden]{display:none}
-#activityToggle,#sourceStrip,#monitorOffline{display:none}
+#sourceStrip[hidden],#sourceStrip button[hidden],#monitorTabs[hidden],#monitorStatus[hidden]{display:none}
+#sourceStrip,#monitorOffline{display:none}
 @media(min-width:1280px){
- body.clean #activityToggle:not([hidden]){display:flex;position:fixed;top:14px;right:365px;z-index:8;height:42px;gap:9px;align-items:center;justify-content:center;border:1px solid #35576a;border-radius:10px;background:#112637;color:#ddf4fa;padding:0 14px}
- body.clean #activityToggle:hover{border-color:#72e9d1}
- body.clean.panoramic #activityToggle{top:18px;right:398px}
  #monitorOffline:not([hidden]){display:block;margin:12px 8px;color:#aabed1}
  #monitorOffline div:not([hidden]){display:flex;gap:4px;flex-wrap:wrap;margin-top:8px}
  #monitorOffline div button{width:auto;border-color:#315069;padding:5px 8px}
  #monitorDetail{font-size:13px;line-height:1.6;padding:0 8px;color:#aabed1}
 }
-@media(min-width:2000px){
- body.panoramic #panoramaBar{left:calc(50% + 70px);white-space:nowrap}
- #sourceStrip{display:flex;align-items:center;height:42px;border:1px solid #233f50;border-radius:11px;background:#0d1e2c;overflow:hidden}
- #panoramaBar #sourceStrip button{border:0;border-radius:0;padding:0 13px;background:transparent;gap:8px;font-size:14px;color:#afc8d7}
- #panoramaBar #sourceStrip button:hover{background:#193749}
- #sourceStrip button+button{box-shadow:inset 1px 0 #213d4f}
- #sourceStrip b{font-size:14px;color:#e2f6ff;font-variant-numeric:tabular-nums}
- #sourceStrip button[data-tone=good] b{color:#6de7c3}
- #sourceStrip button[data-tone=warn] b{color:#f6cf80}
- #sourceStrip button[data-tone=bad] b{color:#ff929b}
- #sourceStrip button[data-tone=none] b{color:#91aaba}
+#mapLegend #wideLinks{margin-left:12px}
+#monitorTabs:not([hidden]){display:flex;gap:5px;margin-bottom:16px}
+#monitorTabs #activityCount{margin-left:0}
+#activityDrawer :is(header,footer) button{width:auto;flex:none}
+#monitorCount:empty{display:none}
+#monitorTabs button{flex:1 0 auto;width:auto;justify-content:center;white-space:nowrap;padding:9px 5px;font-size:14px}
+#monitorTabs button[aria-pressed=true]{color:#75ffdb;border-color:#58cdb2;background:#123b40}
+#monitorStatus #sourceStrip:not([hidden]){display:grid;margin:0 0 12px;gap:2px}
+#sourceStrip button:not([hidden]){display:flex;justify-content:space-between;border:none;background:#13283a;padding:9px 12px}
+#sourceStrip b{font-variant-numeric:tabular-nums;color:#d8e9fa}
+#sourceStrip [data-tone=good] b{color:#6de7c3}
+#sourceStrip [data-tone=warn] b{color:#f6cf80}
+#sourceStrip [data-tone=bad] b{color:#ff929b}
+body.clean #diagram .edge:not(.force-label,.inspected,:hover,:focus-within) :is(text,rect){visibility:hidden}
+body.clean #diagram .edge .wire{stroke-linejoin:round;stroke-linecap:round}
+body.clean #diagram .edge:not(:hover,.related,.inspected,.nearby) .wire{opacity:.68}
+body.clean #diagram .node>.body{rx:14px}
+body.clean #diagram .node[data-id=Q2][data-busy]>rect:first-child{stroke:#7edaff}
+body.clean:not(.map-still) #diagram .node[data-id=Q2][data-busy]>circle{animation:jobPulse 1.5s ease-in-out infinite}
+body.clean #diagram .q-port{fill:#9df8dd;stroke:#144f4a;stroke-width:2}
+body.clean #diagram .node:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#cardShade) #112437}
+body.clean #diagram .node[data-id=A2]:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#hubShade) #104943}
+body.clean #diagram .node.in-shell:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:#183046}
+body.clean #diagram .node.in-shell>.body{rx:7px}
+body.clean #diagram .node[data-id=A2]>.body{filter:drop-shadow(0 0 10px #30eabc33)}
+body.clean #diagram .hub-orbit{filter:drop-shadow(0 0 4px #46ffd888)}
+body.clean #diagram #qBranch.running .q-flow{stroke:#65ffda;filter:drop-shadow(0 0 4px #37ffd8aa)}
+body.clean #diagram .nearby>.body,body.clean #diagram .nearby>.wire{stroke:#7cebdc;stroke-width:2.6}
+body.clean #stage.spotlight :is(.node,.edge):not(.nearby,.inspected,.related){opacity:.38}
+body.clean #diagram .node[data-id=G1][data-off] .body{opacity:.6}
+#diagram .job-wave{transform-box:fill-box;transform-origin:center;pointer-events:none}
+@media(prefers-reduced-motion:no-preference){
+ body.clean:not(.map-still) #stage :is(.node,.edge){transition:opacity .15s}
+ body.clean:not(.map-still) #diagram .node[data-id=G1][data-signal=active] .status-light{animation:jobPulse 1.5s ease-in-out infinite}
 }
-@media(min-width:2000px) and (max-width:2699px){
- #panoramaBar #wideNodes,#panoramaBar #wideLinks,#panoramaBar #sourceStamp,#panoramaBar #sourceErrors{display:none}
- #panoramaBar #sourceStrip button{padding:0 9px}
-}
-@media(min-width:2700px){
- #panoramaBar #sourceStrip button{padding:0 16px}
-}
+@keyframes jobPulse{50%{opacity:.4}}
 </style>
 </head>
 <body class="clean">
@@ -592,6 +606,7 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
   </div>
   <div id="mapLegend" hidden>
     <strong>Как читать карту</strong>
+    <p><span id="wideNodes"></span><span id="wideLinks"></span></p>
     <p class="desktop-keys">Ctrl + K — поиск · A — агент · F — вся карта · 1 — 100% · M — мини-карта · Shift + F — полный экран.</p>
     <p>Цвет обозначает группу. Сплошная линия — обмен, штрихи — событие, точки — справочная связь, штрих с точкой — управление.</p>
     <p>При выборе блока голубым выделены входящие связи, мятным — исходящие. Нажмите на число в углу группы, чтобы свернуть или раскрыть её.</p>
@@ -604,24 +619,27 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
 <details id="mapMonitor">
   <summary>Мониторинг <b id="monitorCount">0</b></summary>
   <div class="monitor-panel">
+    <div id="monitorTabs" hidden></div>
+    <div id="monitorStatus">
+  <div id="sourceStrip" role="group" aria-label="Сводка подключённых источников">
+    <button id="sourceQwen">Qwen <b>—</b></button>
+    <button id="sourceGPU">GPU <b>—</b></button>
+    <button id="sourceErrors" title="Ошибки Qwen за сегодня">Ошибки Qwen сегодня <b>—</b></button>
+    <button id="sourceJobs">Автоматизации <b>—</b></button>
+    <button id="sourceStamp" title="Последнее успешное получение данных любого источника по Красноярску">Обновлено <b>—</b></button>
+  </div>
     <div id="monitorTotals"></div>
     <h3>Подключённые источники</h3><div id="monitorLive"></div>
     <div id="monitorDetail"></div>
     <h3 id="monitorManualLabel">Ручные отметки</h3><div id="monitorManual"></div>
     <section id="monitorOffline"><button aria-expanded="false">Без телеметрии</button><div hidden></div></section>
+    </div>
   </div>
 </details>
 <button class="mode-toggle" id="modeToggle" type="button" aria-label="Включить редактор">Редактировать</button>
 <div class="map-brand"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 20V9l9-5 9 5v11l-9 6zM7 9l9 5 9-5M16 14v12"/><circle fill="currentColor" cx="16" cy="14" r="2"/></svg><div>AutoStop <b>Manager</b><small>Карта системы</small></div></div>
 <div id="panoramaBar">
-  <span id="wideNodes"></span><span id="wideLinks"></span>
-  <div id="sourceStrip" role="group" aria-label="Сводка подключённых источников">
-    <button id="sourceQwen">Qwen <b>—</b></button>
-    <button id="sourceGPU">GPU <b>—</b></button>
-    <button id="sourceErrors" title="Ошибки Qwen за сегодня">Ошибки Qwen <b>—</b></button>
-    <button id="sourceJobs">Автоматизации <b>—</b></button>
-    <button id="sourceStamp" title="Последнее успешное получение данных любого источника по Красноярску">Обновлено <b>—</b></button>
-  </div>
+
   <button id="motionSetting" aria-controls="viewOptions" title="Настроить отображение потоков"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-8 5 16 3-8h5"/></svg><span></span>⌄</button>
 </div>
 <nav id="mapTools" aria-label="Управление картой">
@@ -632,7 +650,7 @@ body.panoramic #mapExplorer{left:280px;top:18px;width:390px}
   <button id="fullView" title="Полный экран (Shift + F)"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
 </nav>
 <section id="viewOptions" hidden aria-label="Отображение карты">
-  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама</option><option value="original">Исходная схема</option></select></label>
+  <label class="desktop-setting">Раскладка<select id="desktopLayout"><option value="auto">Автоматически</option><option value="wide">Панорама</option><option value="aligned">Панорама · предпросмотр</option><option value="original">Исходная схема</option></select></label>
   <label>Детализация<select id="viewDetail"><option value="auto">По масштабу</option><option value="overview">Обзор</option><option value="structure">Структура</option><option value="work">Рабочая</option><option value="full">Показать всё</option></select></label>
   <label>Группа<select id="viewGroup"><option value="">Все группы</option></select></label>
   <label>Состояние<select id="viewStatus"><option value="">Все состояния</option><option value="green">Работает</option><option value="yellow">Внимание</option><option value="red">Ошибка</option><option value="off">Отключено</option><option value="unknown">Нет данных</option><option value="none">Без индикатора</option></select></label>
@@ -836,6 +854,15 @@ function bridgePaths(relations){
   return bridges
 }
 function render(){if(!diagram)return;stopCamera();prepareDesktop();const model=displayGraph();const svg=$('diagram'),active=document.activeElement,focused=svg.contains(active)?active.closest('.node[data-type][data-id],.edge[data-type][data-id]'):null,focusKey=focused&&{type:focused.dataset.type,id:focused.dataset.id};svg.replaceChildren();const defs=S('defs');for(const [i,edge] of model.relations.entries()){const marker=S('marker',{id:`arrow-${i}`,viewBox:'0 0 10 10',refX:9,refY:5,markerUnits:'userSpaceOnUse',markerWidth:14,markerHeight:14,orient:'auto-start-reverse'});marker.append(S('path',{d:'M1 1 L9 5 L1 9 Z',fill:color(edge)}));defs.append(marker)}svg.append(defs);const stage=S('g',{id:'stage'});svg.append(stage);
+if(cleanView()){
+  const defs=S('defs',{});
+  for(const [id,top,bottom] of [['cardShade','#162d42','#102133'],['hubShade','#12574f','#0e3939']]){
+    const gradient=S('linearGradient',{id,x1:0,y1:0,x2:1,y2:1});
+    gradient.append(S('stop',{offset:0,'stop-color':top}),S('stop',{offset:1,'stop-color':bottom}));
+    defs.append(gradient);
+  }
+  stage.append(defs);
+}
 if(wideGraph)decorateZones(stage);
 const bridges=bridgePaths(wideGraph?model.relations.filter(e=>!(e.from.startsWith('E')&&e.to.startsWith('E'))):model.relations);model.relations.forEach((edge,i)=>{const c=color(edge),g=S('g',{class:`edge ${selection?.type==='relation'&&selection.id===edge.id?'selected':''}`,'data-type':'relation','data-id':edge.id,tabindex:0,role:'button','aria-label':`${edge.id}: ${edge.from} ${edge.direction==='both'?'↔':edge.direction==='reverse'?'←':edge.direction==='none'?'—':'→'} ${edge.to} ${edge.label||''}`});g.append(S('title',{},`${edge.id} · ${edge.label||edge.from+' → '+edge.to}`));g.append(S('path',{class:'hit',d:edge.path}));const attrs={class:'wire',d:edge.path,stroke:c};if(edge.direction==='forward'||edge.direction==='both')attrs['marker-end']=`url(#arrow-${i})`;if(edge.direction==='reverse'||edge.direction==='both')attrs['marker-start']=`url(#arrow-${i})`;if(edge.kind==='event')attrs['stroke-dasharray']='6 6';g.append(S('path',attrs));if(edge.show_label!==false&&!edge.auto_hidden_label){const label=edge.id,width=Math.max(38,Math.min(edge.label_max_width||220,label.length*7.1+16));g.append(S('rect',{class:'edge-label',x:edge.label_x-width/2,y:edge.label_y-14,width,height:28,rx:5}));g.append(S('text',{x:edge.label_x-width/2+8,y:edge.label_y+5},label))}g.setAttribute('aria-describedby','relationTooltip');g.addEventListener('mouseenter',()=>showRelationTooltip(edge));g.addEventListener('focus',()=>showRelationTooltip(edge));const dismiss=()=>{if(selection?.type!=='relation'||selection.id!==edge.id)$('relationTooltip').hidden=true};g.addEventListener('mouseleave',dismiss);g.addEventListener('blur',dismiss);stage.append(g)});for(const [id,items] of bridges){const edge=model.relations.find(item=>item.id===id);for(const item of items){const dx=item.b.x-item.a.x,dy=item.b.y-item.a.y,length=Math.hypot(dx,dy),radius=Math.min(6,length*.32);if(radius<2)continue;const nx=-dy/length,ny=dx/length,from={x:item.x-dx/length*radius,y:item.y-dy/length*radius},to={x:item.x+dx/length*radius,y:item.y+dy/length*radius},control={x:item.x+nx*radius*1.8,y:item.y+ny*radius*1.8};stage.append(S('circle',{class:'bridge-mask',cx:item.x,cy:item.y,r:4.5}));stage.append(S('path',{class:'bridge',d:`M${from.x} ${from.y} Q${control.x} ${control.y} ${to.x} ${to.y}`,stroke:color(edge)}))}}
 const nodes=[...model.elements.filter(n=>!n.parent),...model.elements.filter(n=>n.parent)];

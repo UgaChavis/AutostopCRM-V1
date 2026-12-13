@@ -68,6 +68,21 @@ class ManagerDesktopTests(unittest.TestCase):
             ),
             [],
         )
+        setting = page.locator("#desktopLayout")
+        page.locator("#viewSettings").click()
+        setting.select_option("aligned")
+        page.locator("#viewSettings").click()
+        for pair in (("H1", "H2"), ("I1", "I2")):
+            first, second = (stage.locator(f".node[data-id={key}]") for key in pair)
+            self.assertAlmostEqual(first.bounding_box()["y"], second.bounding_box()["y"])
+        stage.locator(".node[data-id=A2]").hover()
+        stage.locator(".node.nearby[data-id=Q1]").wait_for()
+        self.assertFalse(stage.locator(".node[data-id=F2].nearby").count())
+        page.mouse.move(10, 10)
+        self.assertEqual(self.read(), before)
+        page.locator("#viewSettings").click()
+        setting.select_option("auto")
+        page.locator("#viewSettings").click()
         original = stage.get_attribute("transform")
         page.keyboard.press("Control+k")
         page.keyboard.type("L29")

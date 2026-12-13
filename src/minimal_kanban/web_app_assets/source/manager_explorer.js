@@ -106,7 +106,37 @@ function refreshInspector(){
   refreshSheet();
   updateFlow();
 }
+// A hover preview never changes the inspector, camera or keyboard selection.
+let previewNode=null;
+function previewNeighbors(node){
+  if(node===previewNode)return;
+  previewNode=node;
+  const stage=$('stage');
+  stage?.querySelectorAll('.nearby').forEach(g=>g.classList.remove('nearby'));
+  stage?.classList.toggle('spotlight',Boolean(node));
+  if(!node||!stage)return;
+  const id=node.dataset.id;
+  node.classList.add('nearby');
+  for(const edge of displayGraph().relations){
+    if(edge.from!==id&&edge.to!==id)continue;
+    viewEdges.get(edge.id)?.classList.add('nearby');
+    for(const key of [edge.from,edge.to]){
+      viewNodes.get(key)?.classList.add('nearby');
+      viewNodes.get(byId.get(key)?.parent)?.classList.add('nearby');
+    }
+  }
+  for(const key of ({A2:['Q1'],Q1:['Q1','A2','Q2'],Q2:['Q1','Q2']})[id]||[]){
+    stage.querySelector('.node[data-id="'+key+'"]')?.classList.add('nearby');
+  }
+}
+$('diagram').addEventListener('pointerover',event=>{
+  if(!inspected&&desktopMedia.matches&&cleanView()&&!pan)
+    previewNeighbors(event.target.closest('.node'));
+});
+for(const event of ['pointerleave','pointerdown','maprender'])
+  $('diagram').addEventListener(event,()=>previewNeighbors(null));
 function drawInspector(){
+  previewNeighbors(null);
   const stage=$('stage');
   stage?.querySelectorAll('.inspected,.related,.muted').forEach(g=>g.classList.remove('inspected','related','muted','incoming','outgoing'));
   $('innerFlow')?.remove();
