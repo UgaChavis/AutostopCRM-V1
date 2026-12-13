@@ -1,0 +1,104 @@
+// Runtime nodes follow Codex, outside the saved diagram and its edit history.
+const qStates = {
+  ready:'Свободна', running:'В работе', busy:'Модель занята', offline:'Нет связи с моделью',
+  disabled:'Отключена', cooldown:'Пауза после сбоя', unknown:'Нет свежих данных',
+  completed:'Завершён', timeout:'Тайм-аут', model_unavailable:'Модель недоступна',
+  transport:'Сбой связи', context:'Лимит контекста', failed:'Ошибка', empty:'Нет ответа', sandbox:'Ограничение среды'
+};
+let qData = {state:'unknown'}, qPending = false;
+function qwenAnchor(){
+  if(!diagram?.can_edit || !diagramSession || diagramSession!==sessionIdentity() ||
+     !document.body.classList.contains('clean')) return null;
+  const agent=diagram.elements.find(n=>n.id==='A2');
+  if(!agent || diagram.elements.some(n=>['Q1','Q2'].includes(n.id))) return null;
+  return {x:agent.x+agent.width/2-184,y:Math.min(...diagram.elements.map(n=>n.y))-185,top:agent.y};
+}
+function duration(seconds){
+  const s=Math.floor(seconds);
+  return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+}
+function drawQwen(){
+  const anchor=qwenAnchor(), stage=$('stage');
+  if(!anchor || !stage){
+    $('qBranch')?.remove();
+    $('qwenPanel').close();
+    return;
+  }
+  const {x,y,top}=anchor;
+  let branch=$('qBranch');
+  if(!branch){
+    branch=S('g',{id:'qBranch',transform:'translate('+x+' '+y+')'});
+    branch.append(S('path',{d:'M184 114 V'+(top-y)+' M368 57 H510',stroke:'#78d5b1','stroke-width':3,fill:'none'}));
+    for(const [id,title,left] of [['Q1','Делегирование',0],['Q2','Qwen · локальная модель',510]]){
+      const g=S('g',{class:'node','data-id':id,role:'button',tabindex:0,'aria-label':id+' '+title,transform:'translate('+left+' 0)'});
+      g.append(S('rect',{width:368,height:114,rx:12,fill:'#1e343d',stroke:'#78d5b1','stroke-width':2}),
+        S('text',{x:16,y:27,fill:'#78d5b1','font-size':17},id),
+        S('text',{x:16,y:59,fill:'#eef4f7','font-size':21,'font-weight':700},title),
+        S('text',{id:id+'Info',x:16,y:89,fill:'#cadde4','font-size':16}),
+        S('circle',{cx:340,cy:24,r:7}));
+      g.addEventListener('click',e=>{
+        e.stopPropagation();
+        if(!pan?.moved && qwenAnchor()) $('qwenPanel').showModal();
+      });
+      branch.append(g);
+    }
+    stage.append(branch);
+  }
+  const {state,current,gpu,completed,errors,history,at}=qData;
+  const label=qStates[state] || qStates.unknown;
+  branch.classList.toggle('running',state==='running');
+  const tone=({running:'#6fe4bb',ready:'#6fe4bb',offline:'#ff958e',unknown:'#a6b5be'})[state]||'#edbd73';
+  branch.querySelectorAll('circle').forEach(c=>c.setAttribute('fill',tone));
+  $('Q1Info').textContent=current?'Запуск '+current.id+' · '+duration(current.seconds):'qwen-worker · одно задание за раз';
+  $('Q2Info').textContent=label+(gpu?' · GPU '+gpu.util_pct+'%':'');
+  const metrics=$('qMetrics');
+  metrics.replaceChildren();
+  function metric(name,value,ratio){
+    const row=textElement('div','','metric');
+    row.append(textElement('span',name),textElement('strong',value));
+    metrics.append(row);
+    if(Number.isFinite(ratio)){
+      const meter=document.createElement('meter');
+      meter.value=ratio;
+      meter.setAttribute('aria-label',name);
+      metrics.append(meter);
+    }
+  }
+  metric('Состояние',label);
+  if(current) metric('Запуск '+current.id,duration(current.seconds));
+  metric('Загрузка GPU',gpu?gpu.util_pct+'%':'—',gpu?gpu.util_pct/100:null);
+  metric('Видеопамять',gpu?(gpu.used_mib/1024).toFixed(1)+' из '+(gpu.total_mib/1024).toFixed(1)+' ГиБ':'—',gpu?gpu.used_mib/gpu.total_mib:null);
+  if(at) metric('Сегодня · Красноярск','Завершено '+completed+' · Ошибок '+errors);
+  const stamp=t=>new Date(t*1000).toLocaleString('ru-RU',{timeZone:'Asia/Krasnoyarsk',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  $('qStamp').textContent=at?'Обновлено '+stamp(at)+' · Красноярск. Показаны исходы запусков, приёмку проводит Codex.':'Ожидаем данные мониторинга';
+  $('qLog').textContent=history?.map(h=>stamp(h.time)+'  ·  '+h.id+'  ·  '+duration(h.seconds)+'  ·  '+(qStates[h.status]||'Ошибка')).join('\n')||'Нет записей';
+}
+async function refreshQwen(){
+  if(qPending || document.hidden || !qwenAnchor()) return;
+  qPending=true;
+  const token=diagramSession, controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),3500);
+  let next={state:'unknown'};
+  try{
+    const response=await fetch('/api/manager_structure/qwen',{headers:headers(),cache:'no-store',signal:controller.signal});
+    if(response.ok){
+      const result=await response.json();
+      if(result.ok && result.data) next=result.data;
+    }
+  }catch{}finally{
+    clearTimeout(timer);
+    qPending=false;
+    qData=token===sessionIdentity() && !document.hidden?next:{state:'unknown'};
+    drawQwen();
+  }
+}
+function clearQwen(){
+  qData={state:'unknown'};
+  $('qwenPanel').close();
+  $('qMetrics').replaceChildren();
+  $('qLog').textContent=$('qStamp').textContent='';
+  drawQwen();
+}
+window.addEventListener('storage',e=>{if(!e.key || e.key==='kanban-operator-session') clearQwen()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden) clearQwen();else refreshQwen()});
+setInterval(refreshQwen,2000);

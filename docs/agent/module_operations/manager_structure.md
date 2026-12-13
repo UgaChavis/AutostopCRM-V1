@@ -265,3 +265,15 @@ under ignored `output/manager-structure-demo`. The `--build-reference`
 option builds the current sample on an empty stand through one API operation
 per module and relation, then exports the template. It refuses an occupied
 diagram.
+
+## Qwen monitor
+
+In clean view the owner sees Q1 and Q2 above A2. Both open the live panel.
+They follow the Codex node and stay outside diagram edits, exports and history.
+The host unit `scripts/qwen-monitor.service` runs the reviewed `scripts/qwen_monitor.py`
+installed at `/usr/local/libexec/autostop/qwen_monitor.py`. It observes the local
+relay and slot without acquiring a lock. It publishes a group-readable file
+in the scheduler runtime directory. No task text, output or customer data is
+collected. Stopping the monitor leaves Qwen running. The panel drops stale data
+after ten seconds. Counts use the completion day in Krasnoyarsk and exclude
+declined runs from errors. GPU readings are machine-wide.

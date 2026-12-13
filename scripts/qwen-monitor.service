@@ -1,0 +1,23 @@
+[Unit]
+Description=Read-only Qwen worker metrics for AutoStop CRM
+After=autostop-manager-scheduler.service autostop-qwen4-home.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I -B /usr/local/libexec/autostop/qwen_monitor.py
+Group=autostop-automation
+UMask=0027
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/root/.local/state/autostop-manager/qwen
+ReadWritePaths=-/run/autostop-manager-automation
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1
+
+[Install]
+WantedBy=multi-user.target

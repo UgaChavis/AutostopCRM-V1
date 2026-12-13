@@ -410,6 +410,13 @@ class ManagerStructureBrowserTests(unittest.TestCase):
         self.page.locator("#mode").get_by_text("Просмотр").wait_for()
         self.assertTrue(self.page.get_by_role("button", name="Внешний модуль").is_disabled())
         self.assertFalse(self.read(viewer)["can_edit"])
+        self.assertEqual(
+            self.context.request.get(
+                self.runtime.base_url + "/api/manager_structure/qwen",
+                headers={"X-Operator-Session": viewer},
+            ).status,
+            403,
+        )
         response = self.context.request.post(
             self.runtime.base_url + "/api/manager_structure/apply",
             headers={"X-Operator-Session": viewer},
@@ -931,6 +938,25 @@ class ManagerStructureBrowserTests(unittest.TestCase):
             self.assertEqual(
                 bool(wire.get_attribute("marker-start")), edge["direction"] in {"reverse", "both"}
             )
+        self.page.route(
+            "**/api/manager_structure/qwen",
+            lambda route: route.fulfill(
+                json={
+                    "ok": True,
+                    "data": {
+                        "state": "running",
+                        "current": {"id": "abc1234567", "seconds": 42},
+                        "gpu": {"util_pct": 55, "used_mib": 100, "total_mib": 200},
+                        "history": [],
+                    },
+                }
+            ),
+        )
+        self.page.locator("[data-id=Q2]").click()
+        self.page.locator("#qwenPanel").get_by_text("В работе").wait_for(timeout=5000)
+        self.assertIn("abc1234567", self.page.locator("#qwenPanel").inner_text())
+        self.assertIn("55%", self.page.locator("#qwenPanel").inner_text())
+        self.page.keyboard.press("Escape")
         self.page.locator("#modeToggle").click()
         self.page.locator("#jump").select_option("element:A2")
         self.page.locator('[name="instruction"]').fill("Открытый черновик владельца")

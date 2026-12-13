@@ -354,6 +354,11 @@
     }
   },
   "intentional_exemptions": {
+    "/api/manager_structure/qwen": {
+      "kind": "human_private_infrastructure",
+      "scope": "interactive owner browser session only",
+      "rationale": "Local GPU telemetry and worker history are private operational data visible only to the constructor owner."
+    },
     "/api/get_module_map_infrastructure": {
       "kind": "human_private_infrastructure",
       "scope": "authenticated browser operator session only",

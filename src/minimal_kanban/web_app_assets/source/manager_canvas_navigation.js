@@ -14,6 +14,11 @@ function fit() {
   }
   minX=Math.max(0,minX-36); minY=Math.max(0,minY-36);
   maxX=Math.min(diagram.canvas.width,maxX+36); maxY=Math.min(diagram.canvas.height,maxY+36);
+  const branch = qwenAnchor();
+  if (branch) {
+    minY = Math.min(minY, branch.y - 24);
+    maxX = Math.max(maxX, branch.x + 910);
+  }
   const width=Math.max(1,maxX-minX),height=Math.max(1,maxY-minY),clean=document.body.classList.contains('clean');
   const top=clean?Math.max(0,$('modeToggle').getBoundingClientRect().bottom-box.top+8):0;
   const bottom=clean?Math.max(0,box.bottom-$('mapNavigation').getBoundingClientRect().top+8):0;
@@ -139,4 +144,4 @@ window.addEventListener('resize', () => {
   const obj = (selection?.type === 'element' ? diagram.elements : diagram.relations).find(item => item.id === selection?.id);
   if (obj) focusItem(selection.type, obj); else fit();
 });
-load(true);
+load(true).then(refreshQwen);

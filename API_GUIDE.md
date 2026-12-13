@@ -172,6 +172,8 @@ points adjusted when a connected module moves. See the
 [constructor contract](docs/agent/module_operations/manager_structure.md#programmatic-operations)
 for route modes, anchors and label controls.
 
+The owner browser reads `GET /api/manager_structure/qwen` every two seconds in clean view. The snapshot contains state, current run ID and seconds, GPU load and memory, daily completion and error counts, and up to 20 outcomes. Missing or stale snapshots return state `unknown`. This route is private to the owner session and outside MCP.
+
 The authenticated `GET|POST /api/manager_structure/tool_catalog` reads the
 self-contained `autostop.automotive-tools.bundle.v1` artifact shipped inside the
 CRM image. Its source revision is the exact published Manager SHA, separately
