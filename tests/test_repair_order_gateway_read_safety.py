@@ -296,6 +296,22 @@ class RepairOrderGatewayReadSafetyTests(RepairOrderGatewayFixture):
         self.assertFalse(failed.structuredContent["ok"])
         self.assertEqual(before, self.snapshot())
 
+    async def test_non_string_search_status_fails_before_board_read(self):
+        before = self.snapshot()
+        sentinel = "PRIVATE_STATUS_SENTINEL"
+        for status in ([sentinel], {"value": sentinel}):
+            with self.subTest(status_type=type(status).__name__):
+                result = await self.call(
+                    "agent_search", {"entity": "repair_order", "filters": {"status": status}}
+                )
+                payload = result.structuredContent
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["warnings"], ["invalid_search_filters"])
+                self.assertEqual(payload["summary"]["invalid_filters"], ["status"])
+                self.assert_not_in_response(sentinel, result)
+                self.assertEqual(self.calls, [])
+                self.assertEqual(before, self.snapshot())
+
     async def test_invalid_status_does_not_echo_private_values_for_redacted_raw_read(self):
         before = self.snapshot()
         sentinel = "PRIVATE_STATUS_SENTINEL"

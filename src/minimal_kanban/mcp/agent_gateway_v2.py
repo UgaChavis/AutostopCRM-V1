@@ -2096,12 +2096,10 @@ def register_agent_gateway_v2(
                 and (not isinstance(crm_filters[key], str) or not str(crm_filters[key]).strip())
             ]
             requested_status = crm_filters.get("status")
-            if requested_status is not None and requested_status not in {
-                "open",
-                "ready",
-                "closed",
-                "all",
-            }:
+            if requested_status is not None and (
+                not isinstance(requested_status, str)
+                or requested_status not in {"open", "ready", "closed", "all"}
+            ):
                 invalid_filters.append("status")
             if invalid_filters:
                 return _tool_result(
