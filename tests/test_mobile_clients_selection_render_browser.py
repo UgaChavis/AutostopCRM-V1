@@ -1,5 +1,6 @@
 """Client selection retains mobile list rows without hiding loading or errors."""
 
+import time
 from uuid import uuid4
 
 from tests.browser_ui_support import UiBrowserTestCase
@@ -35,6 +36,12 @@ class MobileClientsSelectionRenderBrowserTests(UiBrowserTestCase):
     def row(self, client_id):
         return self.page.locator(f'#mobileClientsList [data-mobile-client-id="{client_id}"]')
 
+    def wait_for_intercept(self, held: list) -> None:
+        deadline = time.monotonic() + 5
+        while not held and time.monotonic() < deadline:
+            self.page.wait_for_timeout(10)
+        self.assertEqual(len(held), 1, "Expected one intercepted client request")
+
     def test_selection_keeps_focus_rows_and_meta_until_response(self):
         client_id = self.ids[0]
         row = self.row(client_id)
@@ -44,7 +51,7 @@ class MobileClientsSelectionRenderBrowserTests(UiBrowserTestCase):
         held = []
         self.page.route("**/api/get_client?**", lambda route: held.append(route), times=1)
         row.press("Enter")
-        self.assertEqual(len(held), 1)
+        self.wait_for_intercept(held)
         self.assertIn("ЗАГРУЗКА", self.page.locator("#mobileClientDetail").inner_text())
         self.assertTrue(row.evaluate("row => row.classList.contains('is-active')"))
         self.assertTrue(self.page.evaluate("document.activeElement === window.selectedMobileRow"))
@@ -91,14 +98,14 @@ class MobileClientsSelectionRenderBrowserTests(UiBrowserTestCase):
         self.page.route("**/api/get_client?**", lambda route: held_profile.append(route), times=1)
         self.page.route("**/api/search_clients?**", lambda route: held_search.append(route))
         self.row(self.ids[0]).click()
-        self.assertEqual(len(held_profile), 1)
+        self.wait_for_intercept(held_profile)
         self.page.locator("#mobileClientsSearchInput").fill(self.names[1])
         self.page.wait_for_function("state.mobileClientsLoading")
         held_profile.pop().continue_()
         self.page.wait_for_timeout(250)
         self.assertIn("ЗАГРУЗКА", self.page.locator("#mobileClientsMeta").inner_text())
         self.assertEqual(self.page.locator("#mobileClientsList [data-mobile-client-id]").count(), 0)
-        self.assertEqual(len(held_search), 1)
+        self.wait_for_intercept(held_search)
         held_search.pop().fulfill(
             status=503, json={"ok": False, "error": {"message": "SYNTHETIC SEARCH ERROR"}}
         )
@@ -124,7 +131,7 @@ class MobileClientsSelectionRenderBrowserTests(UiBrowserTestCase):
         held = []
         self.page.route("**/api/get_client?**", lambda route: held.append(route), times=1)
         self.row(client_id).click()
-        self.assertEqual(len(held), 1)
+        self.wait_for_intercept(held)
         self.page.evaluate("els.mobileClientsList.innerHTML = '<div>unexpected</div>'")
         self.page.evaluate("window.mobileClientListWrites = 0")
         held.pop().continue_()
