@@ -8022,7 +8022,21 @@
       }
     }
 
+    function defaultNewRowQuantity(target) {
+      if (!(target instanceof HTMLInputElement)) return;
+      const mobile = target.matches('[data-mobile-repair-row-field="price"]');
+      if (!mobile && !target.matches('[data-repair-order-cell="price"]')) return;
+      const row = target.closest('[data-mobile-repair-order-row], [data-repair-order-row]');
+      if (!row || row.dataset.mobileRepairOrderRowId || row.dataset.repairOrderRowId) return;
+      const quantity = row.querySelector('[data-mobile-repair-row-field="quantity"], [data-repair-order-cell="quantity"]');
+      const total = mobile ? row.querySelector('[data-mobile-repair-row-field="total"]')?.value : row.dataset.repairOrderTotalRaw;
+      if (quantity && !quantity.value.trim() && !String(total || '').trim() && repairOrderParseNumber(target.value) !== null) {
+        quantity.value = '1';
+      }
+    }
+
     function handleMobileRepairOrderDetailInput(event) {
+      defaultNewRowQuantity(event?.target);
       const target = event?.target;
       if (target === els.mobileRepairOrderStatusSelect && els.mobileRepairOrderStatus) {
         els.mobileRepairOrderStatus.textContent = repairOrderStatusLabel(els.mobileRepairOrderStatusSelect.value);
@@ -12054,11 +12068,10 @@
       const priceValue = row.querySelector('[data-repair-order-cell="price"]')?.value;
       const quantityParsed = repairOrderParseNumber(quantityValue);
       const priceParsed = repairOrderParseNumber(priceValue);
-      const effectiveQuantity = quantityParsed === null && !String(quantityValue ?? '').trim() ? 1 : quantityParsed;
       const existingTotalRaw = row.dataset.repairOrderTotalRaw || '';
-      const liveTotalValue = effectiveQuantity !== null && priceParsed !== null
+      const liveTotalValue = quantityParsed !== null && priceParsed !== null
         ? repairOrderNumberToRaw(repairOrderResolvedRowTotalValue({
-          quantity: repairOrderNumberToRaw(effectiveQuantity),
+          quantity: repairOrderNumberToRaw(quantityParsed),
           price: priceValue,
           total: existingTotalRaw,
         }))
@@ -17588,6 +17601,7 @@
     }
 
     function handleRepairOrderModalInput(event) {
+      defaultNewRowQuantity(event.target);
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (target === els.repairOrderDate || target === els.repairOrderOpenedAt) target.setCustomValidity('');

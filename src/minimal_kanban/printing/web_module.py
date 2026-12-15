@@ -40,7 +40,7 @@ PRINTING_WEB_MODULE_HTML = r"""
               <button class="btn btn--ghost" id="repairOrderPrintNextPageButton" type="button">→</button>
             </div>
           </div>
-          <div class="repair-order-print-preview__warnings" id="repairOrderPrintWarnings"></div>
+          <div class="repair-order-print-preview__warnings" id="repairOrderPrintWarnings" role="status"></div>
           <div class="repair-order-print-preview-wrap" id="repairOrderPrintPreviewWrap">
             <div class="repair-order-print-preview-stage" id="repairOrderPrintPreviewStage"><iframe class="repair-order-print-preview-frame" id="repairOrderPrintPreviewFrame" title="Предпросмотр документа" sandbox="allow-same-origin"></iframe></div>
           </div>
@@ -1199,9 +1199,17 @@ _PRINTING_SCRIPT_PART2 = r"""
       const warnings = [];
       if (Array.isArray(preview?.warnings)) warnings.push(...preview.warnings);
       if (Array.isArray(preview?.missing_fields) && preview.missing_fields.length) warnings.push('Проверьте поля: ' + preview.missing_fields.join(', '));
+      const blocked = repairOrderPrintSelectedIds()
+        .map((id) => repairOrderPrintState.previewByDocument?.[id])
+        .find((item) => item?.money_validation?.valid === false);
+      if (blocked) {
+        const reason = blocked.money_validation.errors?.[0]?.message || 'Проверьте суммы документа.';
+        warnings.unshift('Печать и PDF недоступны. ' + (blocked.label || blocked.id) + ' — ' + reason);
+      }
       printEls.warnings.textContent = warnings.join(' · ');
-      const moneyBlocked = repairOrderPrintSelectedIds().some((id) => repairOrderPrintState.previewByDocument?.[id]?.money_validation?.valid === false);
-      [printEls.exportButton, printEls.printButton].forEach((button) => { if (button) button.disabled = moneyBlocked; });
+      printEls.warnings.classList.toggle('is-blocked', Boolean(blocked));
+      syncRepairOrderPrintPrinterState();
+      if (printEls.exportButton) printEls.exportButton.disabled = Boolean(blocked);
       printEls.previewFrame.srcdoc = page?.html || '<!doctype html><html lang="ru"><body style="font-family: Segoe UI, sans-serif; padding: 32px; color: #444">Выберите документ для предпросмотра.</body></html>';
       scheduleCurrentPrintOperation(repairOrderPrintResetPreviewScroll, 0);
       printEls.footerMeta.textContent = preview ? ('Документ: ' + (activeDoc?.label || activeId) + '. Страниц: ' + previewPageCount + '.') : 'PDF генерируется из шаблона и текущих данных заказ-наряда.';

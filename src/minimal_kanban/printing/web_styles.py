@@ -177,6 +177,7 @@ PRINTING_WEB_MODULE_STYLE = r"""
     .repair-order-print-preview__meta,
     .repair-order-print-preview__warnings,
     .print-template-editor__meta { color: var(--text-soft); font-size: 12px; line-height: 1.4; }
+    .repair-order-print-preview__warnings.is-blocked { color: #ffca85; font-weight: 600; overflow-wrap: anywhere; }
     .repair-order-print-preview-wrap {
       min-height: 0;
       border: 1px solid rgba(116, 128, 111, 0.34);

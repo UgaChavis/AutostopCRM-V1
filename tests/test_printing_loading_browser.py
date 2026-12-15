@@ -71,6 +71,57 @@ class PrintingLoadingBrowserTests(unittest.TestCase):
             arg=value,
         )
 
+    def test_new_price_defaults_visible_quantity_and_preserves_explicit_values(self):
+        for section in ("works", "materials"):
+            self.page.evaluate("section => addRepairOrderRow(section)", section)
+            row = self.page.locator(f'tr[data-repair-order-row="{section}"]').last
+            quantity = row.locator('[data-repair-order-cell="quantity"]')
+            price = row.locator('[data-repair-order-cell="price"]')
+            price.fill("150")
+            self.assertEqual(quantity.input_value(), "1")
+            self.assertEqual(row.evaluate("row => readRepairOrderRowElement(row).quantity"), "1")
+            quantity.fill("2")
+            price.fill("125")
+            self.assertEqual(quantity.input_value(), "2")
+            self.assertEqual(row.evaluate("row => readRepairOrderRowElement(row).total"), "250")
+
+            quantity.fill("")
+            self.assertEqual(quantity.input_value(), "")
+            self.assertEqual(row.evaluate("row => readRepairOrderRowElement(row).total"), "250")
+
+    def test_mobile_price_defaults_only_on_new_rows_without_total(self):
+        values = self.page.evaluate(
+            """() => [{}, {id: 'saved'}, {total: '300'}, {quantity: '0'}].map(data => {
+                const root = document.createElement('div');
+                root.innerHTML = mobileRepairOrderLineHtml('materials', data, 0);
+                const target = root.querySelector('[data-mobile-repair-row-field="price"]');
+                target.value = '150';
+                handleMobileRepairOrderDetailInput({target});
+                return root.querySelector('[data-mobile-repair-row-field="quantity"]').value;
+            })"""
+        )
+        self.assertEqual(values, ["1", "", "", "0"])
+
+    def test_blocked_preview_explains_disabled_print_and_pdf(self):
+        def missing_quantity(route):
+            response = route.fetch()
+            data = response.json()
+            data["data"]["documents"][0]["money_validation"] = {
+                "valid": False,
+                "errors": [{"message": "Материалы, строка 2 — укажите количество."}],
+            }
+            route.fulfill(response=response, json=data)
+
+        self.page.route("**/api/preview_repair_order_print_documents", missing_quantity)
+        self.page.locator("#repairOrderPrintButton").click()
+        self.wait_load_state("ready")
+        notice = self.page.locator("#repairOrderPrintWarnings")
+        self.assertTrue(notice.is_visible())
+        self.assertIn("Материалы, строка 2", notice.inner_text())
+        self.assertTrue(self.page.locator("#repairOrderPrintRunButton").is_disabled())
+        self.assertTrue(self.page.locator("#repairOrderPrintExportButton").is_disabled())
+        self.assertFalse(self.errors)
+
     def test_cold_close_retry_hot_load_and_preview_readiness(self) -> None:
         scripts, workspaces, previews = [], [], []
         self.page.route(

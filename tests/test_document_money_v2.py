@@ -16,7 +16,7 @@ ensure_source_path()
 from minimal_kanban.models import Card
 from minimal_kanban.printing.errors import PrintModuleError
 from minimal_kanban.printing.formatting import _money_display
-from minimal_kanban.printing.service import PrintModuleService
+from minimal_kanban.printing.service import ClientProfile, PrintModuleService
 from minimal_kanban.services.document_money import (
     DocumentMoneyError,
     build_canonical_document_money,
@@ -58,6 +58,26 @@ class DocumentMoneyV2Tests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.service = PrintModuleService(Path(self.directory.name))
         self.card = money_card()
+
+    def test_blank_order_name_warns_about_linked_profile(self):
+        self.card.repair_order.client = ""
+        client = ClientProfile.from_dict({"id": "synthetic", "last_name": "TestProfile"})
+        for linked in (client, None):
+            preview = self.service.preview_documents(
+                self.card, client=linked, selected_document_ids=["repair_order"]
+            )
+            warnings = preview["documents"][0]["warnings"]
+            self.assertEqual(any("TestProfile" in item for item in warnings), linked is not None)
+
+    def test_missing_quantity_identifies_material_and_keeps_print_guard(self):
+        card = money_card(quantity="", total="950")
+        preview = self.service.preview_documents(card, selected_document_ids=["repair_order"])
+        validation = preview["documents"][0]["money_validation"]
+        self.assertFalse(validation["valid"])
+        issue = validation["errors"][0]
+        self.assertEqual(issue["field"], "quantity")
+        self.assertIn("Материалы, строка 1 «Synthetic»", issue["message"])
+        self.assertIn("укажите количество", issue["message"])
 
     def context(self, document="invoice", card=None, overrides=None):
         source = card or self.card

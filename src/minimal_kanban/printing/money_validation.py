@@ -180,16 +180,25 @@ def document_money_validation(document: Any, context: dict, template: Any) -> di
             price = document_number(row["price"], field="price")
             total = document_number(row["total"], field="total")
             if quantity is None or price is None or total is None:
+                missing = [
+                    (field, label)
+                    for field, label, value in (
+                        ("quantity", "количество", quantity),
+                        ("price", "цену", price),
+                        ("total", "сумму", total),
+                    )
+                    if value is None
+                ]
+                fields = ", ".join(label for _, label in missing)
                 errors.append(
                     {
                         "code": "line_money_missing",
                         "row": index + 1,
-                        "field": "quantity"
-                        if quantity is None
-                        else "price"
-                        if price is None
-                        else "total",
-                        "message": "Заполните количество, цену и сумму денежной строки.",
+                        "field": missing[0][0],
+                        "message": (
+                            f"{row['section_label']}, строка {row['index']} "
+                            f"«{row['name']}» — укажите {fields}."
+                        ),
                     }
                 )
             if quantity is not None and price is not None and total is not None:

@@ -4082,10 +4082,7 @@ class WebAssetsTests(unittest.TestCase):
             "const percentBase = Math.max(total - safeGuarantee - safeCostPrice, 0);",
             BOARD_WEB_APP_HTML,
         )
-        self.assertIn(
-            "const effectiveQuantity = quantityParsed === null && !String(quantityValue ?? '').trim() ? 1 : quantityParsed;",
-            BOARD_WEB_APP_HTML,
-        )
+        self.assertIn("defaultNewRowQuantity(event.target)", BOARD_WEB_APP_HTML)
         self.assertIn("total: liveTotalValue,", BOARD_WEB_APP_HTML)
 
     def test_repair_order_manual_form_does_not_expose_autofill(self) -> None:

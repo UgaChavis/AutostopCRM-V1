@@ -3690,6 +3690,12 @@ class PrintModuleService(CompletionActCalculationMixin):
                 warnings.append("Часть полей не заполнена, проверьте документ перед печатью.")
             if not base_line_items:
                 warnings.append("В документе нет работ и материалов.")
+        if document.id == "repair_order" and client is not None and not order.client.strip():
+            linked_name = client.name().strip()
+            if linked_name:
+                warnings.insert(
+                    0, f"В наряде имя не заполнено. Проверьте клиента из карточки — {linked_name}."
+                )
         invoice_view = (
             invoice_v5_context(
                 invoice_line_items,
