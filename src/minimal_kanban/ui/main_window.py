@@ -28,57 +28,12 @@ from ..settings_models import is_http_url
 from ..settings_service import SettingsService
 from ..texts import APP_DISPLAY_NAME, TOOLTIP_SETTINGS
 from .settings_runtime_operation import SettingsRuntimeOperation
+from .styles import APP_STYLES
 
 if TYPE_CHECKING:
     from ..integration_runtime import McpRuntimeController
     from ..tunnel_runtime import TunnelRuntimeController
     from .settings_window import SettingsWindow
-
-
-APP_STYLES = """
-QMainWindow, QWidget {
-    background-color: #18211b;
-    color: #f1efe4;
-    font-family: Segoe UI;
-    font-size: 13px;
-}
-QFrame#Panel {
-    background-color: #232d27;
-    border: 1px solid #586257;
-}
-QPushButton {
-    background-color: #232d27;
-    color: #f1efe4;
-    border: 1px solid #586257;
-    padding: 10px 14px;
-}
-QPushButton:hover {
-    background-color: #2b362f;
-}
-QLabel[role="label"] {
-    color: #c9c8bc;
-    font-family: Consolas;
-    text-transform: uppercase;
-}
-QLabel[role="value"] {
-    font-family: Consolas;
-    font-size: 14px;
-}
-QFrame#StatusPanel {
-    background-color: #202923;
-    border: 1px solid #586257;
-}
-QLabel#StatusLead {
-    color: #c9c8bc;
-    font-family: Consolas;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-}
-QLabel#StatusText {
-    color: #ece8d8;
-    font-size: 14px;
-}
-"""
 
 
 class MainWindow(QMainWindow):
@@ -111,11 +66,9 @@ class MainWindow(QMainWindow):
         self.setStyleSheet(APP_STYLES)
 
         title = QLabel("КАНБАН / ХОСТ")
-        title.setStyleSheet(
-            "font-family: Consolas; font-size: 22px; font-weight: 700; letter-spacing: 2px;"
-        )
+        title.setStyleSheet("font-family: Consolas; font-size: 22px; font-weight: 700;")
         subtitle = QLabel("Этот компьютер держит доску и раздаёт её в сеть.")
-        subtitle.setStyleSheet("color: #c9c8bc;")
+        subtitle.setObjectName("SectionHint")
 
         self.status_label = QLabel(
             "Сервер активен. Можно открывать доску и раздавать адрес коллегам."
@@ -134,6 +87,7 @@ class MainWindow(QMainWindow):
         self._sync_publish_panel()
 
         open_button = QPushButton("Открыть доску")
+        open_button.setProperty("role", "primary")
         open_button.clicked.connect(self.open_local_board)
 
         settings_button = QPushButton("Настройки GPT / MCP")
@@ -159,7 +113,7 @@ class MainWindow(QMainWindow):
             "Откройте доску, дождитесь публичного HTTPS MCP URL и подключите ChatGPT "
             "с режимом авторизации из настроек интеграции."
         )
-        self.compact_hint_label.setStyleSheet("color: #b8b7ab; line-height: 1.4;")
+        self.compact_hint_label.setObjectName("SectionHint")
 
         root = QWidget()
         layout = QVBoxLayout(root)

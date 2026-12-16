@@ -137,7 +137,7 @@ PRINTING_WEB_MODULE_HTML = r"""
       </div>
       <div class="dialog__foot repair-order-print-footer dialog__floating-actions">
         <div class="repair-order-print-preview__meta" id="repairOrderPrintFooterMeta" role="status">PDF генерируется из шаблона и текущих данных заказ-наряда.</div>
-        <div class="repair-order-print-footer__actions"><button class="btn btn--ghost" id="repairOrderPrintRetryButton" type="button" hidden>ПОВТОРИТЬ</button><button class="btn btn--ghost" id="repairOrderPrintExportButton" type="button">PDF</button><button class="btn" id="repairOrderPrintRunButton" type="button">ПЕЧАТЬ</button></div>
+        <div class="repair-order-print-footer__actions"><button class="btn btn--ghost" id="repairOrderPrintRetryButton" type="button" hidden>ПОВТОРИТЬ</button><button class="btn btn--ghost" id="repairOrderPrintExportButton" type="button">PDF</button><button class="btn btn--accent" id="repairOrderPrintRunButton" type="button">ПЕЧАТЬ</button></div>
       </div>
     </div>
   </div>
@@ -186,7 +186,7 @@ PRINTING_WEB_MODULE_HTML = r"""
       </div>
       <div class="dialog__foot print-template-editor__footer dialog__floating-actions">
         <div class="print-template-editor__meta" id="printTemplateFooterMeta">Встроенные шаблоны можно дублировать и делать шаблоном по умолчанию.</div>
-        <div class="print-template-editor__actions"><button class="btn btn--ghost" id="printTemplateSetDefaultButton" type="button">ПО УМОЛЧАНИЮ</button><button class="btn btn--ghost" id="printTemplatePreviewButton" type="button">ПРЕДПРОСМОТР</button><button class="btn" id="printTemplateSaveButton" type="button">СОХРАНИТЬ</button></div>
+        <div class="print-template-editor__actions"><button class="btn btn--ghost" id="printTemplateSetDefaultButton" type="button">ПО УМОЛЧАНИЮ</button><button class="btn btn--ghost" id="printTemplatePreviewButton" type="button">ПРЕДПРОСМОТР</button><button class="btn btn--accent" id="printTemplateSaveButton" type="button">СОХРАНИТЬ</button></div>
       </div>
     </div>
   </div>
@@ -236,7 +236,7 @@ PRINTING_WEB_MODULE_HTML = r"""
         <div class="inspection-sheet-form__actions">
           <button class="btn btn--ghost" id="inspectionSheetFormAutofillButton" type="button">АВТОЗАПОЛНЕНИЕ</button>
           <button class="btn btn--ghost" id="inspectionSheetFormSaveButton" type="button">СОХРАНИТЬ</button>
-          <button class="btn" id="inspectionSheetFormApplyButton" type="button">ПРИМЕНИТЬ</button>
+          <button class="btn btn--accent" id="inspectionSheetFormApplyButton" type="button">ПРИМЕНИТЬ</button>
         </div>
       </div>
     </div>
@@ -339,7 +339,7 @@ PRINTING_WEB_MODULE_HTML = r"""
       </div>
       <div class="dialog__foot completion-act-editor__footer dialog__floating-actions">
         <div class="completion-act-editor__meta" id="completionActEditorFooterMeta">Ручные изменения относятся только к печатной версии и не меняют заказ-наряд.</div>
-        <div class="completion-act-editor__actions"><button class="btn btn--ghost" id="completionActUpdateCalculationButton" type="button">ОБНОВИТЬ РАСЧЁТ</button><button class="btn btn--ghost" id="completionActResetButton" type="button">СБРОСИТЬ К CRM</button><button class="btn btn--ghost" id="completionActExportButton" type="button">PDF</button><button class="btn btn--ghost" id="completionActPrintButton" type="button">ПЕЧАТЬ</button><button class="btn" id="completionActSaveButton" type="button">СОХРАНИТЬ ЧЕРНОВИК</button></div>
+        <div class="completion-act-editor__actions"><button class="btn btn--ghost" id="completionActUpdateCalculationButton" type="button">ОБНОВИТЬ РАСЧЁТ</button><button class="btn btn--ghost" id="completionActResetButton" type="button">СБРОСИТЬ К CRM</button><button class="btn btn--ghost" id="completionActExportButton" type="button">PDF</button><button class="btn btn--ghost" id="completionActPrintButton" type="button">ПЕЧАТЬ</button><button class="btn btn--accent" id="completionActSaveButton" type="button">СОХРАНИТЬ ЧЕРНОВИК</button></div>
       </div>
     </div>
   </div>

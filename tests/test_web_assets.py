@@ -970,7 +970,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn('placeholder="поиск"', BOARD_WEB_APP_HTML)
         self.assertNotIn('placeholder="VIN, госномер, клиент"', BOARD_WEB_APP_HTML)
         self.assertIn(".topbar-search__input::placeholder {", BOARD_WEB_APP_HTML)
-        self.assertIn("color: rgba(242, 240, 230, 0.28);", BOARD_WEB_APP_HTML)
+        self.assertIn("color: rgba(242, 240, 230, 0.59);", BOARD_WEB_APP_HTML)
         self.assertNotIn("topbar-search__label", BOARD_WEB_APP_HTML)
         self.assertNotIn("поиск по доске", BOARD_WEB_APP_HTML)
         self.assertNotIn("НАЙТИ КАРТОЧКУ", BOARD_WEB_APP_HTML)
@@ -1208,8 +1208,8 @@ class WebAssetsTests(unittest.TestCase):
         body = create_button_rule.group("body")
         self.assertIn("height: calc(25px * var(--board-scale));", body)
         self.assertIn("padding: 0 calc(12px * var(--board-scale));", body)
-        self.assertIn("font-size: calc(10px * var(--board-scale));", body)
-        self.assertIn("font-weight: 300;", body)
+        self.assertIn("font-size: calc(11.5px * var(--board-scale));", body)
+        self.assertIn("font-weight: 500;", body)
         self.assertNotIn("font-size: 12px;", body)
         self.assertNotIn("padding: 9px 12px;", body)
 
@@ -2292,7 +2292,7 @@ class WebAssetsTests(unittest.TestCase):
 
     def test_board_cards_show_five_lines_of_description_preview(self) -> None:
         self.assertIn(".card__desc {", BOARD_WEB_APP_HTML)
-        self.assertIn("font-size: calc(13px * var(--board-scale));", BOARD_WEB_APP_HTML)
+        self.assertIn("font-size: calc(14px * var(--board-scale));", BOARD_WEB_APP_HTML)
         self.assertIn("-webkit-line-clamp: 5;", BOARD_WEB_APP_HTML)
         self.assertIn("function boardCardDescription(card)", BOARD_WEB_APP_HTML)
         self.assertIn(
@@ -3119,13 +3119,14 @@ class WebAssetsTests(unittest.TestCase):
         )
         self.assertIsNotNone(vehicle_rule)
         assert vehicle_rule is not None
-        self.assertIn("font-size: calc(16px * var(--board-scale));", vehicle_rule.group("body"))
+        self.assertIn("font-size: calc(18px * var(--board-scale));", vehicle_rule.group("body"))
         self.assertIn("font-weight: 700;", vehicle_rule.group("body"))
         self.assertNotIn("font-size: calc(15px * var(--board-scale));", vehicle_rule.group("body"))
         self.assertNotIn("font-weight: 800;", vehicle_rule.group("body"))
         self.assertIn("font-size: calc(14px * var(--board-scale));", BOARD_WEB_APP_HTML)
-        self.assertIn("color: #373227;", BOARD_WEB_APP_HTML)
-        self.assertIn("color: #454034;", BOARD_WEB_APP_HTML)
+        self.assertIn("color: #222118;", vehicle_rule.group("body"))
+        self.assertIn("color: #433e30;", BOARD_WEB_APP_HTML)
+        self.assertRegex(BOARD_WEB_APP_HTML, r"\.card__title\s*\{[^}]*-webkit-line-clamp: 2;")
         self.assertIn("function buildCardHeadingHtml(card)", BOARD_WEB_APP_HTML)
         self.assertIn(
             "return '<div class=\"card__heading\"><div class=\"card__vehicle\">' + escapeHtml(vehicle) + '</div><div class=\"card__title\">' + escapeHtml(title) + '</div></div>';",
@@ -3180,9 +3181,11 @@ class WebAssetsTests(unittest.TestCase):
         self.assertNotIn("running ? 'ЗАНОВО' : 'ЗАПУСТИТЬ'", BOARD_WEB_APP_HTML)
 
     def test_card_preview_clamps_to_five_description_lines(self) -> None:
-        self.assertIn(".card__desc {", BOARD_WEB_APP_HTML)
-        self.assertIn("font-size: calc(13px * var(--board-scale));", BOARD_WEB_APP_HTML)
-        self.assertIn("-webkit-line-clamp: 5;", BOARD_WEB_APP_HTML)
+        description = re.search(r"\.card__desc\s*\{([^}]*)\}", BOARD_WEB_APP_HTML)
+        self.assertIsNotNone(description)
+        assert description is not None
+        self.assertIn("font-size: calc(14px * var(--board-scale));", description.group(1))
+        self.assertIn("-webkit-line-clamp: 5;", description.group(1))
 
     def test_card_preview_uses_readable_russian_meta_labels(self) -> None:
         self.assertIn("Описание не указано", BOARD_WEB_APP_HTML)
