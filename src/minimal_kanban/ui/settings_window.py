@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QSize, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -70,6 +70,7 @@ from ..texts import (
 from ..tunnel_runtime import TunnelRuntimeController
 from .settings_connection_check import SettingsConnectionCheck
 from .settings_runtime_operation import SettingsRuntimeOperation, publication_runtime_updates
+from .styles import APP_STYLES
 
 WINDOW_TITLE = "Настройки интеграции"
 WINDOW_SUBTITLE = (
@@ -114,92 +115,6 @@ FIELD_LABELS = {
     "openai.timeout_seconds": "Timeout",
     "auth.auth_mode": "Общий режим авторизации",
 }
-
-SETTINGS_STYLES = """
-QDialog, QWidget {
-    background-color: #090b0e;
-    color: #e8edf2;
-    font-family: Segoe UI;
-    font-size: 13px;
-}
-QPushButton {
-    background-color: #14181d;
-    color: #e8edf2;
-    border: 1px solid #222831;
-    border-radius: 8px;
-    padding: 8px 12px;
-}
-QPushButton:hover {
-    background-color: #1a2028;
-}
-QPushButton:disabled {
-    color: #697280;
-    border-color: #15191f;
-}
-QLineEdit, QSpinBox, QComboBox, QPlainTextEdit {
-    background-color: #111418;
-    border: 1px solid #262d36;
-    border-radius: 8px;
-    padding: 8px;
-    color: #f1f4f7;
-}
-QLineEdit[readOnly="true"], QPlainTextEdit[readOnly="true"] {
-    color: #9ca8b6;
-}
-QLineEdit[invalid="true"], QSpinBox[invalid="true"], QComboBox[invalid="true"] {
-    border: 1px solid #8b4a55;
-}
-QComboBox::drop-down {
-    border: none;
-}
-QSpinBox::up-button, QSpinBox::down-button {
-    width: 18px;
-}
-QCheckBox {
-    spacing: 8px;
-}
-QCheckBox::indicator {
-    width: 16px;
-    height: 16px;
-}
-QCheckBox::indicator:unchecked {
-    background-color: #111418;
-    border: 1px solid #262d36;
-    border-radius: 4px;
-}
-QCheckBox::indicator:checked {
-    background-color: #4f8f65;
-    border: 1px solid #5fa777;
-    border-radius: 4px;
-}
-#SettingsSection {
-    background-color: #0f1216;
-    border: 1px solid #171d24;
-    border-radius: 12px;
-}
-#SectionTitle {
-    font-size: 15px;
-    font-weight: 700;
-}
-#SectionHint, #StatusMessage {
-    color: #94a0ae;
-}
-#SectionHint[variant="warning"] {
-    color: #d6b24c;
-}
-#SectionHint[variant="error"] {
-    color: #d87b7b;
-}
-#StatusMessage[tone="error"] {
-    color: #d87b7b;
-}
-#StatusMessage[tone="success"] {
-    color: #82c896;
-}
-#StatusMessage[tone="warning"] {
-    color: #d6b24c;
-}
-"""
 
 
 class CopyField(QWidget):
@@ -365,11 +280,11 @@ class ChatGPTConnectDialog(QDialog):
 
         self.setWindowTitle("Подключиться к ChatGPT")
         self.setModal(True)
-        self.resize(780, 760)
-        self.setStyleSheet(SETTINGS_STYLES)
+        self.resize(QSize(780, 760).boundedTo(self.screen().availableSize() * 0.9))
+        self.setStyleSheet(APP_STYLES)
 
         title_label = QLabel("Подключиться к ChatGPT")
-        title_label.setStyleSheet("font-size: 18px; font-weight: 700;")
+        title_label.setStyleSheet("font-family: Consolas; font-size: 18px; font-weight: 700;")
 
         subtitle_label = QLabel(
             "Короткий мастер показывает уже готовые данные из настроек. "
@@ -473,6 +388,7 @@ class ChatGPTConnectDialog(QDialog):
         self.open_apps_guide_button.clicked.connect(self._open_openai_apps_guide)
 
         self.check_mcp_button = QPushButton("Проверить MCP перед подключением")
+        self.check_mcp_button.setProperty("role", "primary")
         self.check_mcp_button.clicked.connect(self._check_before_connect)
 
         self.open_settings_button = QPushButton("Открыть настройки интеграции")
@@ -495,13 +411,26 @@ class ChatGPTConnectDialog(QDialog):
                 lambda message, self=self: self._set_status(message, tone="success")
             )
 
+        content = QWidget()
+        sections = QVBoxLayout(content)
+        sections.setContentsMargins(0, 0, 0, 0)
+        sections.setSpacing(14)
+        sections.addWidget(steps_frame)
+        sections.addWidget(values_frame, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(content)
+
+        resources = QHBoxLayout()
+        resources.setSpacing(8)
+        resources.addWidget(self.open_chatgpt_button)
+        resources.addWidget(self.open_openai_guide_button)
+        resources.addWidget(self.open_apps_guide_button)
+        resources.addWidget(self.copy_all_button)
+
         buttons = QHBoxLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
         buttons.setSpacing(8)
-        buttons.addWidget(self.open_chatgpt_button)
-        buttons.addWidget(self.open_openai_guide_button)
-        buttons.addWidget(self.open_apps_guide_button)
-        buttons.addWidget(self.copy_all_button)
         buttons.addWidget(self.check_mcp_button)
         buttons.addStretch(1)
         buttons.addWidget(self.open_settings_button)
@@ -513,9 +442,9 @@ class ChatGPTConnectDialog(QDialog):
         layout.addWidget(title_label)
         layout.addWidget(subtitle_label)
         layout.addWidget(self.warning_label)
-        layout.addWidget(steps_frame)
-        layout.addWidget(values_frame, 1)
+        layout.addWidget(scroll, 1)
         layout.addWidget(self.preflight_status_label)
+        layout.addLayout(resources)
         layout.addLayout(buttons)
 
         self._refresh_from_settings(settings)
@@ -744,11 +673,11 @@ class SettingsWindow(QDialog):
 
         self.setWindowTitle(WINDOW_TITLE)
         self.setModal(True)
-        self.resize(1040, 980)
-        self.setStyleSheet(SETTINGS_STYLES)
+        self.resize(QSize(1040, 980).boundedTo(self.screen().availableSize() * 0.9))
+        self.setStyleSheet(APP_STYLES)
 
         title_label = QLabel(WINDOW_TITLE)
-        title_label.setStyleSheet("font-size: 20px; font-weight: 700;")
+        title_label.setStyleSheet("font-family: Consolas; font-size: 20px; font-weight: 700;")
         subtitle_label = QLabel(WINDOW_SUBTITLE)
         subtitle_label.setObjectName("SectionHint")
         subtitle_label.setWordWrap(True)
@@ -802,6 +731,7 @@ class SettingsWindow(QDialog):
         self.apply_button.clicked.connect(self._apply)
 
         self.save_button = QPushButton(BUTTON_SAVE)
+        self.save_button.setProperty("role", "primary")
         self.save_button.clicked.connect(self._save)
 
         footer = QHBoxLayout()

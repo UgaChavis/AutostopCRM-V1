@@ -2,11 +2,17 @@
     .mobile-shell {
       display: none;
     }
-    .mobile-shell button,
-    .mobile-shell input,
-    .mobile-shell textarea,
-    .mobile-shell select {
-      font: inherit;
+    :where(.mobile-empty, .mobile-card-detail__head, .mobile-card-editor, .mobile-card-section,
+      .mobile-cashbox-detail, .mobile-cashbox-action-sheet, .mobile-repair-order-detail__head,
+      .mobile-repair-order-editor, .mobile-repair-order-section, .mobile-repair-order-totals,
+      .mobile-client-detail, .mobile-employee-detail, .mobile-inventory-editor) {
+      border-radius: var(--panel-radius);
+    }
+    :where(.mobile-card-tab, .mobile-card-file-row, .mobile-card-journal-row, .mobile-cashbox-stat,
+      .mobile-repair-order-tab, .mobile-repair-order-line, .mobile-repair-order-payment-row,
+      .mobile-client-row, .mobile-client-mini, .mobile-employee-row, .mobile-employee-kpi,
+      .mobile-employee-accrual, .mobile-archive-row, .mobile-shared-file-row, .mobile-inventory-movement) {
+      border-radius: var(--control-radius);
     }
     .mobile-shell button {
       cursor: pointer;
@@ -80,8 +86,9 @@
     .mobile-module-button,
     .mobile-bottom-nav__item {
       min-height: 42px;
-      border: 1px solid rgba(167, 178, 132, 0.28);
-      background: rgba(33, 42, 35, 0.96);
+      border: 1px solid var(--control-edge);
+      border-radius: var(--control-radius);
+      background: var(--control-bg);
       color: var(--text);
       font-family: var(--mono);
       font-size: 11px;
@@ -166,7 +173,6 @@
       background: rgba(0, 0, 0, 0.12);
       color: rgba(242, 240, 230, 0.82);
     }
-    .mobile-action--primary,
     .mobile-action--income {
       border-color: rgba(114, 182, 107, 0.6);
       background: rgba(74, 112, 67, 0.36);
@@ -201,6 +207,7 @@
     .mobile-column-card,
     .mobile-cashbox-row,
     .mobile-repair-order-row {
+      border-radius: var(--panel-radius);
       display: grid;
       gap: 8px;
       width: 100%;
@@ -271,17 +278,20 @@
     }
     .mobile-card-mini {
       width: 100%;
-      border: 1px solid rgba(167, 178, 132, 0.12);
-      background: rgba(0, 0, 0, 0.16);
-      padding: 8px;
+      border: 1px solid var(--paper-line);
+      border-radius: var(--control-radius);
+      background: var(--paper);
+      box-shadow: inset 0 3px #909974, 0 2px 4px #0003;
+      color: var(--card-text);
+      padding: 10px;
+      font: 600 14px/1.25 var(--mono);
       text-align: left;
       cursor: pointer;
     }
     .mobile-card-mini:hover,
     .mobile-card-mini:focus-visible {
-      border-color: rgba(212, 175, 55, 0.5);
-      background: rgba(42, 38, 24, 0.9);
-      outline: none;
+      border-color: var(--text);
+      background: #e1d9c2;
     }
     .mobile-card-mini--empty {
       cursor: default;
@@ -290,14 +300,21 @@
     }
     .mobile-card-mini strong {
       flex: 0 0 auto;
-      color: var(--accent);
+      color: #433e30;
       font-family: var(--mono);
       font-size: 10px;
       font-weight: 700;
       line-height: 1.2;
       white-space: nowrap;
     }
-    .mobile-card-mini span,
+    .mobile-card-mini span {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      text-wrap: balance;
+    }
     .mobile-cashbox-transaction span {
       min-width: 0;
       overflow: hidden;
@@ -365,11 +382,6 @@
       letter-spacing: 0.02em;
       text-transform: uppercase;
       padding: 8px 3px;
-    }
-    .mobile-card-tab.is-active {
-      border-color: rgba(167, 178, 132, 0.46);
-      background: rgba(167, 178, 132, 0.14);
-      color: var(--text);
     }
     .mobile-card-editor {
       display: grid;
@@ -621,10 +633,6 @@
     .mobile-cashbox-row {
       border-left: 4px solid transparent;
     }
-    .mobile-cashbox-row.is-active {
-      border-color: rgba(212, 175, 55, 0.64);
-      background: rgba(47, 43, 28, 0.96);
-    }
     .mobile-cashbox-row__balance,
     .mobile-cashbox-detail__balance,
     .mobile-cashbox-transaction__amount {
@@ -731,11 +739,10 @@
       width: 100%;
       min-height: 42px;
       min-width: 0;
-      border: 1px solid rgba(167, 178, 132, 0.3);
-      background: rgba(0, 0, 0, 0.24);
+      border: 1px solid var(--control-edge);
+      background: var(--field-bg);
       color: var(--text);
       padding: 11px 10px;
-      outline: none;
     }
     .mobile-field textarea {
       resize: vertical;
@@ -841,11 +848,6 @@
       font-size: 10.5px;
       line-height: 1.1;
       letter-spacing: 0;
-    }
-    .mobile-repair-order-tab.is-active {
-      border-color: rgba(167, 178, 132, 0.46);
-      background: rgba(167, 178, 132, 0.14);
-      color: var(--text);
     }
     .mobile-repair-order-editor,
     .mobile-repair-order-section,
@@ -1142,11 +1144,6 @@
       padding: 10px;
       text-align: left;
     }
-    .mobile-client-row.is-active {
-      border-color: rgba(212, 175, 55, 0.52);
-      border-left-color: rgba(212, 175, 55, 0.82);
-      background: rgba(42, 38, 24, 0.7);
-    }
     .mobile-client-row__top {
       display: flex;
       justify-content: space-between;
@@ -1297,11 +1294,6 @@
       color: var(--text);
       padding: 10px;
       text-align: left;
-    }
-    .mobile-employee-row.is-active {
-      border-color: rgba(212, 175, 55, 0.52);
-      border-left-color: rgba(212, 175, 55, 0.82);
-      background: rgba(42, 38, 24, 0.7);
     }
     .mobile-employee-row__top {
       display: flex;
@@ -1546,7 +1538,8 @@
     }
     .mobile-bottom-nav {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-auto-flow: column;
+      grid-auto-columns: minmax(0, 1fr);
       gap: 0;
       padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
       border-top: 1px solid rgba(167, 178, 132, 0.2);
@@ -1554,23 +1547,35 @@
     }
     .mobile-bottom-nav__item {
       min-height: 48px;
+      padding-inline: 2px;
       border-color: transparent;
       background: transparent;
       color: rgba(200, 198, 187, 0.74);
       font-size: 10.5px;
     }
-    .mobile-bottom-nav__item.is-active {
-      border-color: rgba(167, 178, 132, 0.36);
-      background: rgba(167, 178, 132, 0.12);
-      color: var(--text);
-    }
-
     .dialog__title {
       font-family: var(--mono);
       text-transform: uppercase;
-      letter-spacing: 0.14em;
-      font-size: 14px;
+      letter-spacing: 0.07em;
+      font-size: 17px;
       font-weight: 700;
+      color: var(--text);
+    }
+    :where(.subpanel, .board-extra-column-settings, .card-journal-view, .wall-view,
+      .file-dropzone, .file-preview, .operator-activity-scroll, .operator-activity-details,
+      .repair-order-card, .repair-order-table-card, .repair-order-payments-form,
+      .repair-order-work-salary-popover, .display-dashboard-editor__toolbar) {
+      border-radius: var(--panel-radius);
+    }
+    :where(.dialog button, .tab-btn, .signal-stepper, .signal-state, .signal-preview, .tag,
+      .card-journal-block, .file-row, .archive-row, .operator-stat, .operator-user-row,
+      .operator-user-chip, .repair-order-table-wrap, .repair-order-number-display, .repair-order-status,
+      .repair-order-total, .repair-order-payments-stat, .repair-order-payment-row, .repair-orders-row,
+      .repair-orders-row__status, .repair-orders-row__payment-status, .vehicle-flag, .card-client-create-vehicle) {
+      border-radius: var(--control-radius);
+    }
+    .tab-btn:hover:not(:disabled) {
+      border-color: var(--accent);
     }
     .dialog__head--card {
       display: grid;
@@ -1746,10 +1751,10 @@
     }
     .dialog__title-prefix {
       font-family: var(--mono);
-      font-size: 9px;
+      font-size: 11px;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
-      color: rgba(200, 198, 187, 0.62);
+      letter-spacing: 0.07em;
+      color: var(--text-soft);
     }
     .dialog__title--card {
       flex: 0 1 auto;
@@ -1759,8 +1764,8 @@
       overflow: hidden;
       text-overflow: ellipsis;
       line-height: 1.2;
-      font-size: 15px;
-      letter-spacing: 0.07em;
+      font-size: 17px;
+      letter-spacing: 0.04em;
     }
     .dialog__head--repair-order .dialog__title-wrap {
       gap: 6px;
@@ -1785,14 +1790,26 @@
     .tab-btn {
       border: 1px solid var(--line-soft);
       padding: 8px 10px;
-      background: transparent;
+      background: var(--control-bg);
       color: var(--text-soft);
       cursor: pointer;
       text-transform: uppercase;
       font-family: var(--mono);
       font-size: 12px;
     }
-    .tab-btn.is-active { color: var(--text); border-color: var(--accent); }
+    .tab-btn.is-active,
+    .operator-admin-tabs .btn.is-active,
+    .employees-filterbar .btn.is-active,
+    .inventory-tab.is-active,
+    .mobile-card-tab.is-active,
+    .mobile-repair-order-tab.is-active,
+    .mobile-bottom-nav__item.is-active,
+    .cashbox-journal-mode-button.is-active {
+      color: var(--text);
+      background: var(--selected-bg);
+      border-color: var(--accent);
+      box-shadow: inset 0 -2px var(--accent);
+    }
     .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .overview-layout {
       display: grid;
@@ -1845,7 +1862,7 @@
     .dialog__tabs--card .tab-btn {
       min-height: 22px;
       padding: 4px 7px;
-      font-size: 10px;
+      font-size: 11px;
       line-height: 1;
     }
     .stack { display: grid; gap: 12px; }
@@ -1856,7 +1873,8 @@
       font-size: 12px;
       text-transform: uppercase;
       color: var(--text-soft);
-      letter-spacing: 0.08em;
+      letter-spacing: 0.05em;
+      font-weight: 600;
     }
     .description-field-head {
       display: flex;
@@ -1901,18 +1919,30 @@
     }
     .field--compact { gap: 4px; }
     .field--compact label {
-      font-size: 11px;
-      letter-spacing: 0.06em;
+      font-size: 11.5px;
+      letter-spacing: 0.04em;
     }
     input[type="text"], input[type="password"], input[type="email"], input[type="search"], input[type="month"], textarea, select, input[type="number"] {
       width: 100%;
-      border: 1px solid var(--line);
-      background: #151c17;
+      border: 1px solid var(--control-edge);
+      background: var(--field-bg);
       color: var(--text);
       color-scheme: dark;
       padding: 9px 10px;
       resize: vertical;
       min-height: 38px;
+    }
+    :where(.dialog, .mobile-shell) :where(input:not([type="range"]), textarea, select, .description-editor) {
+      border-radius: var(--control-radius);
+      box-shadow: inset 0 1px 2px #0003;
+    }
+    :where(.dialog, .mobile-shell) :is(input, textarea)::placeholder {
+      color: var(--muted);
+      opacity: 0.82;
+    }
+    :where(.dialog, .mobile-shell) :is(input, select, textarea, .description-editor):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: -2px;
     }
     .is-mobile-lite .mobile-field input,
     .is-mobile-lite .mobile-field select {
@@ -1943,7 +1973,7 @@
       resize: none;
     }
     .topbar-search .topbar-search__input::placeholder {
-      color: rgba(242, 240, 230, 0.28);
+      color: rgba(242, 240, 230, 0.59);
       opacity: 1;
     }
     input[type="range"] {
@@ -1982,8 +2012,8 @@
     }
     .description-editor {
       width: 100%;
-      border: 1px solid var(--line);
-      background: #151c17;
+      border: 1px solid var(--control-edge);
+      background: var(--field-bg);
       color: var(--text);
       color-scheme: dark;
       padding: 9px 10px;
@@ -2032,10 +2062,11 @@
     }
     .panel-title {
       font-family: var(--mono);
-      font-size: 12px;
+      font-size: 13px;
+      font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.12em;
-      color: var(--text-soft);
+      letter-spacing: 0.06em;
+      color: var(--text);
     }
     .signal-panel {
       gap: 6px;
@@ -2235,10 +2266,9 @@
       line-height: 1.35;
     }
     .board-extra-column-actions {
-      display: inline-flex;
-      align-items: center;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
       gap: 5px;
-      flex-wrap: wrap;
     }
     .board-extra-column-actions__settings {
       width: 36px;
@@ -2253,9 +2283,10 @@
     }
     .board-settings__actions {
       display: grid;
-      justify-items: start;
+      width: 100%;
       gap: 7px;
     }
+    .board-settings__actions .btn:not(.board-extra-column-actions__settings) { text-align: left; }
     .scale-head__controls {
       display: inline-flex;
       align-items: center;
@@ -2264,7 +2295,7 @@
     .scale-head__reset {
       min-height: 24px;
       padding: 4px 7px;
-      font-size: 8px;
+      font-size: 10.5px;
       line-height: 1;
       white-space: nowrap;
     }
@@ -2333,7 +2364,7 @@
       height: 34px;
       padding: 0;
       border: 1px solid var(--line);
-      background: var(--panel-2);
+      background: var(--bg-panel-2);
       color: var(--text);
       cursor: pointer;
       font-size: 18px;
@@ -2685,7 +2716,7 @@
       padding: 10px;
       display: grid;
       gap: 10px;
-      background: rgba(0,0,0,0.14);
+      background: var(--panel-inset);
     }
     .overview-main__meta > .subpanel {
       height: var(--card-meta-panel-height);
@@ -2979,10 +3010,8 @@
       display: grid;
       gap: 5px;
       padding: 6px;
-      border: 1px solid rgba(116, 126, 106, 0.15);
-      background:
-        linear-gradient(180deg, rgba(255,255,255,0.02), transparent 24%),
-        rgba(0, 0, 0, 0.08);
+      border: 1px solid var(--line-soft);
+      background: var(--panel-inset);
     }
     .repair-order-groups [data-repair-order-section="document"] {
       grid-column: 1 / -1;
@@ -3114,13 +3143,13 @@
       padding: 6px 8px;
       color: var(--text-soft);
       font-family: var(--mono);
-      font-size: 9.25px;
+      font-size: 10.5px;
       font-weight: 600;
       letter-spacing: 0.06em;
       text-transform: uppercase;
       text-align: left;
       border-bottom: 1px solid rgba(116, 126, 106, 0.18);
-      background: rgba(255, 255, 255, 0.02);
+      background: var(--bg-panel-2);
     }
     .repair-order-table td {
       padding: 2px 4px;
@@ -3461,7 +3490,7 @@
         font-size: 12px;
         letter-spacing: 0.08em;
         text-transform: uppercase;
-        color: var(--muted-strong);
+        color: var(--text-soft);
       }
     .dialog--repair-order-payments .dialog__head {
       padding: 11px 12px 8px;
@@ -3620,21 +3649,13 @@
       padding: 0;
     }
     .repair-order-save {
-      border-color: #aab58b;
-      background: #aab58b;
-      color: #182018;
-      font-weight: 700;
       transition: border-color 160ms ease, background 160ms ease, box-shadow 180ms ease, color 160ms ease, opacity 160ms ease;
-    }
-    .repair-order-save:hover {
-      border-color: #b8c39d;
-      background: #b8c39d;
     }
     #repairOrderSaveButton.is-dirty:not(:disabled) {
       border-color: rgba(126, 190, 111, 0.68);
       background:
         linear-gradient(180deg, rgba(136, 197, 118, 0.12), rgba(79, 131, 68, 0.08)),
-        #aab58b;
+        var(--bg-panel);
       color: #effbe8;
       box-shadow:
         0 0 0 1px rgba(120, 190, 107, 0.12),
@@ -3646,7 +3667,7 @@
       border-color: rgba(145, 205, 126, 0.94);
       background:
         linear-gradient(180deg, rgba(146, 209, 127, 0.16), rgba(84, 138, 73, 0.1)),
-        #aab58b;
+        var(--bg-panel);
       box-shadow:
         0 0 0 1px rgba(126, 190, 111, 0.16),
         0 0 15px rgba(105, 196, 95, 0.2),
@@ -4200,7 +4221,7 @@
       gap: 6px 8px;
       padding: 5px 8px;
       border: 1px solid var(--line);
-      background: rgba(19, 24, 20, 0.98);
+      background: var(--bg-panel-2);
       color: var(--text-soft);
       font-family: var(--mono);
       font-size: 11px;
@@ -4926,7 +4947,8 @@
     }
     .operator-stat {
       border: 1px solid var(--line);
-      background: rgba(0, 0, 0, 0.14);
+      background: var(--panel-inset);
+      box-shadow: inset 0 2px var(--accent);
       padding: 14px;
       display: grid;
       gap: 6px;
@@ -4998,11 +5020,6 @@
       min-height: 30px;
       padding: 7px 10px;
       font-size: 11px;
-    }
-    .operator-admin-tabs .btn.is-active {
-      border-color: var(--accent);
-      background: rgba(167, 178, 132, 0.14);
-      color: var(--text);
     }
     .operator-admin-tab-panel.hidden {
       display: none;
@@ -5446,9 +5463,6 @@
       min-width: 0;
       flex: none;
       font-size: 20px;
-    }
-    body.is-mobile-lite .column::before {
-      width: 3px;
     }
     body.is-mobile-lite .column__head-actions {
       display: none;

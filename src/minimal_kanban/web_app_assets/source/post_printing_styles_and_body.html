@@ -1,4 +1,20 @@
 
+    :where(.inventory-list, .inventory-quick-state, .repair-order-inventory-panel,
+      .cashbox-stat-grid, .cashbox-composer, .cashbox-transfer-summary, .cashbox-transactions-card,
+      .cashbox-cancel-popover, .cashbox-journal-text, .employees-report-panel, .employees-table-wrap,
+      .employees-salary-dialog, .clients-list-pane, .clients-profile-pane, .client-vehicle-form,
+      .client-match-panel, .shared-files-desktop, .shared-files-context-menu) {
+      border-radius: var(--panel-radius);
+    }
+    :where(.card-link-warning, .inventory-tabs, .inventory-row, .repair-order-inventory-result,
+      .repair-order-inventory-selected, .repair-order-inventory-stock, .cashbox-row, .cashbox-transfer-source,
+      .cashbox-transfer-target, .cashbox-transfer-preview, .cashbox-transaction, .cashbox-transaction__badge,
+      .cashbox-journal-mode-switch, .cashbox-journal-operation-tag, .employees-row__body,
+      .employees-incentive-row, .employees-kpi, .employees-report-period, .employees-salary-balance,
+      .client-row, .client-debt-card, .clients-requisites, .client-mini, .client-match-item,
+      .client-mini__order-status, .shared-file-icon, .shared-file-icon__glyph) {
+      border-radius: var(--control-radius);
+    }
     .card-link-warning {
       border: 1px solid #bb9a55;
       background: rgba(187, 154, 85, 0.12);
@@ -50,16 +66,11 @@
       color: var(--text-soft);
       cursor: pointer;
       font-family: var(--mono);
-      font-size: 10px;
+      font-size: 11px;
       letter-spacing: 0.04em;
       text-transform: uppercase;
       padding: 6px 9px;
       white-space: nowrap;
-    }
-    .inventory-tab.is-active {
-      border-color: rgba(167,178,132,0.55);
-      background: rgba(167,178,132,0.12);
-      color: var(--text);
     }
     .inventory-stock-filter {
       min-width: 150px;
@@ -111,7 +122,7 @@
       position: sticky;
       top: 0;
       z-index: 1;
-      background: rgba(27,34,28,0.98);
+      background: var(--bg-panel-2);
       color: var(--text-soft);
       border-bottom: 1px solid rgba(167,178,132,0.22);
       padding: 8px 9px;
@@ -207,11 +218,6 @@
       cursor: pointer;
       display: grid;
       gap: 4px;
-    }
-    .inventory-row.is-active,
-    .repair-order-inventory-result.is-active {
-      border-color: rgba(167,178,132,0.78);
-      background: rgba(167,178,132,0.1);
     }
     .inventory-row__top,
     .repair-order-inventory-result__top {
@@ -411,8 +417,6 @@
     }
     #cashboxesModal .dialog__title {
       font-size: 18px;
-      font-weight: 800;
-      letter-spacing: 0.1em;
     }
     .cashboxes-layout {
       display: grid;
@@ -436,7 +440,6 @@
     .cashbox-journal-main-button {
       min-width: 110px;
       justify-content: center;
-      background: rgba(167, 178, 132, 0.08);
     }
     .cashboxes-list {
       display: flex;
@@ -481,7 +484,20 @@
     .cashbox-row[draggable="true"]:active {
       cursor: grabbing;
     }
-    .cashbox-row.is-active { border-color: rgba(167, 178, 132, 0.64); background: rgba(167, 178, 132, 0.06); box-shadow: inset 3px 0 0 rgba(167, 178, 132, 0.76); }
+    .cashbox-row.is-active,
+    .cashbox-transfer-target.is-active,
+    .inventory-row.is-active,
+    .repair-order-inventory-result.is-active,
+    .employees-row.is-active .employees-row__body,
+    .client-row.is-active,
+    .client-match-item.is-active,
+    .mobile-client-row.is-active,
+    .mobile-employee-row.is-active,
+    .mobile-cashbox-row.is-active {
+      border-color: var(--accent);
+      background: var(--selected-bg);
+      box-shadow: var(--selected-edge);
+    }
     .cashbox-row.is-dragging {
       opacity: 0.62;
     }
@@ -643,11 +659,6 @@
       color: var(--text);
       text-align: left;
       cursor: pointer;
-    }
-    .cashbox-transfer-target.is-active {
-      border-color: rgba(167, 178, 132, 0.64);
-      background: rgba(167, 178, 132, 0.08);
-      box-shadow: inset 3px 0 0 rgba(167, 178, 132, 0.76);
     }
     .cashbox-transfer-target__name {
       font-size: 14px;
@@ -993,11 +1004,6 @@
       color: var(--text);
       background: rgba(167, 178, 132, 0.08);
       outline: none;
-    }
-    .cashbox-journal-mode-button.is-active {
-      color: #f5f8e9;
-      background: rgba(167, 178, 132, 0.12);
-      box-shadow: inset 0 0 0 1px rgba(167, 178, 132, 0.22);
     }
     .cashbox-journal-operation-row__source,
     .cashbox-journal-operation-row__actor,
@@ -1462,11 +1468,6 @@
       padding: 6px 9px;
       font-size: 10.5px;
     }
-    .employees-filterbar .btn.is-active {
-      border-color: var(--accent);
-      color: var(--accent);
-      background: rgba(182, 177, 116, 0.08);
-    }
     .employees-list-meta,
     .employees-report-meta,
     .employees-profile-meta {
@@ -1506,11 +1507,6 @@
     .employees-row__body:focus-visible {
       outline: 2px solid var(--accent);
       outline-offset: 2px;
-    }
-    .employees-row.is-active {
-      border-color: var(--accent);
-      background: rgba(38, 48, 40, 0.92);
-      box-shadow: inset 0 0 0 1px rgba(182, 177, 116, 0.16);
     }
     .employees-row__actions {
       display: grid;
@@ -1947,7 +1943,7 @@
     .employees-table th {
       position: sticky;
       top: 0;
-      background: rgba(31, 39, 33, 0.98);
+      background: var(--bg-panel-2);
       z-index: 1;
       font-size: 10px;
       text-transform: uppercase;
@@ -2097,8 +2093,8 @@
     }
     .clients-list-pane,
     .clients-profile-pane {
-      border: 1px solid var(--line);
-      background: rgba(12, 18, 14, 0.58);
+      border: 1px solid var(--line-soft);
+      background: var(--panel-inset);
       padding: 10px;
       min-width: 0;
     }
@@ -2143,8 +2139,7 @@
       text-align: left;
       color: var(--text);
     }
-    .client-row:hover,
-    .client-row.is-active {
+    .client-row:hover:not(.is-active) {
       border-color: var(--accent);
       background: rgba(37, 47, 39, 0.95);
     }
@@ -2610,8 +2605,7 @@
       text-align: left;
       cursor: pointer;
     }
-    .client-match-item:hover,
-    .client-match-item.is-active {
+    .client-match-item:hover:not(.is-active) {
       border-color: var(--accent);
       background: rgba(37, 47, 39, 0.98);
     }
@@ -3988,16 +3982,16 @@
       <div class="dialog__foot">
         <div class="board-settings__actions">
           <div class="board-extra-column-actions">
-            <button class="btn btn--accent" id="openDisplayDashboardButton" type="button">ОТКРЫТЬ ДАШБОРД</button>
+            <button class="btn" id="openDisplayDashboardButton" type="button">ОТКРЫТЬ ДАШБОРД</button>
             <button class="btn btn--ghost board-extra-column-actions__settings" id="editDisplayDashboardMessageButton" type="button" title="НАСТРОИТЬ СООБЩЕНИЕ ДАШБОРДА" aria-label="НАСТРОИТЬ СООБЩЕНИЕ ДАШБОРДА" aria-controls="displayDashboardMessageModal">&#9881;</button>
           </div>
-          <button class="btn btn--accent" id="openModuleMapSettingsButton" type="button">ОТКРЫТЬ ИНФРАСТРУКТУРУ МЕНЕДЖЕРА</button>
-          <button class="btn btn--accent" id="openManagerStructureSettingsButton" type="button">КОНСТРУКТОР СТРУКТУРЫ МЕНЕДЖЕРА</button>
+          <button class="btn" id="openModuleMapSettingsButton" type="button">ОТКРЫТЬ ИНФРАСТРУКТУРУ МЕНЕДЖЕРА</button>
+          <button class="btn" id="openManagerStructureSettingsButton" type="button">КОНСТРУКТОР СТРУКТУРЫ МЕНЕДЖЕРА</button>
           <div class="board-extra-column-actions">
-            <button class="btn btn--accent" id="extraBoardColumnToggleButton" type="button">ОТКРЫТЬ ДОП. КОЛОНКУ</button>
+            <button class="btn" id="extraBoardColumnToggleButton" type="button">ОТКРЫТЬ ДОП. КОЛОНКУ</button>
             <button class="btn btn--ghost board-extra-column-actions__settings" id="extraBoardColumnFilterButton" type="button" title="НАСТРОИТЬ ФИЛЬТР ДОП. КОЛОНКИ" aria-label="НАСТРОИТЬ ФИЛЬТР ДОП. КОЛОНКИ" aria-controls="extraBoardColumnFilterPanel" aria-expanded="false">&#9881;</button>
           </div>
-          <button class="btn btn--accent" id="partsStoreColumnToggleButton" type="button">ОТКРЫТЬ МАГАЗИН АВТОЗАПЧАСТЕЙ</button>
+          <button class="btn" id="partsStoreColumnToggleButton" type="button">ОТКРЫТЬ МАГАЗИН АВТОЗАПЧАСТЕЙ</button>
         </div>
       </div>
     </div>

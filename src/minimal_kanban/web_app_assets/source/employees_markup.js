@@ -29,7 +29,7 @@
                         + '<div class="employees-card-title"><strong id="employeesCardMode">НОВЫЙ СОТРУДНИК</strong></div>'
                       + '</div>'
                       + '<div class="employees-card-actions">'
-                        + '<button class="btn btn--ghost" id="employeeSaveButton" type="button">СОХРАНИТЬ</button>'
+                        + '<button class="btn btn--accent" id="employeeSaveButton" type="button">СОХРАНИТЬ</button>'
                         + '<button class="btn btn--ghost" id="employeeDeleteButton" type="button">УВОЛИТЬ СОТРУДНИКА</button>'
                       + '</div>'
                     + '</div>'
