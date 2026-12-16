@@ -101,6 +101,36 @@ class SnapshotCacheTests(unittest.TestCase):
         with patch.object(Path, "stat", stat_with_new_ctime):
             yield
 
+    def test_compact_board_excludes_payroll_history_without_changing_reports(self) -> None:
+        employee = self.service.save_employee({"name": "Board test", "salary_mode": "none"})[
+            "employee"
+        ]
+        view = self._compact_view()
+        before = self.service.get_board_revision(view)["revision"]
+        self.service.create_employee_shift_accrual(
+            {
+                "employee_id": employee["id"],
+                "amount_minor": 12345,
+                "created_at": "2026-11-20T12:00:00+07:00",
+            }
+        )
+        full = self.service.get_board_snapshot(dict(view, compact=False))
+        self.assertEqual(len(full["settings"]["employee_shift_accruals"]), 1)
+        board = self.service.get_board_snapshot(view)
+        self.assertEqual(board["settings"]["employees"], full["settings"]["employees"])
+        for key in (
+            "employee_shift_accruals",
+            "employee_repair_order_accruals",
+            "employee_salary_balance_resets",
+        ):
+            self.assertNotIn(key, board["settings"])
+        self.assertEqual(before, board["meta"]["revision"])
+        self.assertEqual(before, self.service.get_board_revision(view)["revision"])
+        report = self.service.get_employee_salary_report(
+            {"employee_id": employee["id"], "month": "2026-11"}
+        )
+        self.assertEqual(report["totals"]["shift_accrual_total_minor"], 12345)
+
     def test_repeated_revision_uses_cached_revision(self) -> None:
         view = self._compact_view()
 

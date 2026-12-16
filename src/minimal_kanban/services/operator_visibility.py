@@ -14,14 +14,14 @@ from ..repair_order import RepairOrder, RepairOrderRow
 from .errors import ServiceError
 from .finance_read_core import CASHBOX_NOTIFICATION_SEEN_SETTING_KEY
 
-EMPLOYEES_CASHBOXES_PRIVATE_SETTING_KEYS = frozenset(
+PAYROLL_HISTORY_SETTING_KEYS = frozenset(
     {
-        "employees",
         "employee_shift_accruals",
         "employee_repair_order_accruals",
         "employee_salary_balance_resets",
     }
 )
+EMPLOYEES_CASHBOXES_PRIVATE_SETTING_KEYS = PAYROLL_HISTORY_SETTING_KEYS | {"employees"}
 
 EMPLOYEES_CASHBOXES_PRIVATE_EVENT_ACTION_MARKERS = (
     "cash",
@@ -177,6 +177,7 @@ def visible_audit_events(
 def public_snapshot_settings(
     settings: dict[str, Any],
     *,
+    compact: bool,
     include_employees_cashboxes: bool = True,
     detach: bool = False,
 ) -> dict[str, Any]:
@@ -187,6 +188,8 @@ def public_snapshot_settings(
     }
     if not include_employees_cashboxes:
         excluded_keys.update(EMPLOYEES_CASHBOXES_PRIVATE_SETTING_KEYS)
+    elif compact:
+        excluded_keys.update(PAYROLL_HISTORY_SETTING_KEYS)
     return {
         key: deepcopy(value) if detach else value
         for key, value in settings.items()

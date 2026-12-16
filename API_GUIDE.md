@@ -265,6 +265,11 @@ Use compact board reads for polling:
 - `/api/get_board_snapshot?compact=1&include_archive=0`
 - `/api/get_cards` with `{"compact": true}`
 
+Compact board snapshots and their revisions exclude `employee_shift_accruals`,
+`employee_repair_order_accruals` and `employee_salary_balance_resets` from
+`settings`. Use payroll reports or a full snapshot with the appropriate permissions
+for payroll history. Employee visibility still depends on operator permissions.
+
 `/api/get_cards` accepts an optional `limit` from 1 to 100. With a limit,
 `offset` is a nonnegative integer starting at zero. The server pages the
 visible ordered cards before serialization. `meta.total` counts all visible

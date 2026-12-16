@@ -201,6 +201,7 @@ class SnapshotService:
     ) -> str:
         public_settings = public_snapshot_settings(
             settings,
+            compact=compact_cards,
             include_employees_cashboxes=operator_can_access_employees_cashboxes(payload),
         )
         return build_snapshot_revision(
@@ -366,6 +367,7 @@ class SnapshotService:
             serialized_stickies = [self._serialize_sticky(sticky) for sticky in stickies]
             serialized_settings = public_snapshot_settings(
                 bundle["settings"],
+                compact=compact_cards,
                 detach=True,
                 include_employees_cashboxes=can_view_private,
             )
