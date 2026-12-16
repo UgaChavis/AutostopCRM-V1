@@ -34,6 +34,8 @@ def _failure_locations(exc: BaseException) -> list[dict[str, Any]]:
 
 
 async def _wait_modal_open(page: Any, selector: str) -> None:
+    if selector == "#cardModal":
+        selector = "#cardModal:not([data-card-loading])"
     await page.wait_for_selector(f"{selector}.is-open")
     await page.wait_for_function(
         "(selector) => !document.querySelector(selector)?.hidden", arg=selector
