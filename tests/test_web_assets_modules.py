@@ -28,12 +28,35 @@ from minimal_kanban.web_app_assets.assembler import (
 )
 from minimal_kanban.web_app_assets.module_assets import (  # noqa: E402
     _CASH_JOURNAL_CORE,
+    _LAZY_GROUPS,
     _module_script,
+    _public_function_names,
     read_board_source,
 )
 
 
 class BoardModuleAssetsTests(unittest.TestCase):
+    def test_each_lazy_source_occurs_once_in_the_expanded_board(self):
+        for sources in _LAZY_GROUPS.values():
+            for name in sources:
+                with self.subTest(name=name):
+                    self.assertEqual(BOARD_WEB_APP_HTML.count(read_board_source(name)), 1)
+
+    def test_proxies_include_cross_group_calls_but_exclude_private_calls(self):
+        chunks = {
+            "first.js": "    function shared() { local(); }\n    function local() {}\n",
+            "second.js": "    function other() { shared(); }\n",
+        }
+        with (
+            patch.dict(_LAZY_GROUPS, {"a": ("first.js",), "b": ("second.js",)}, clear=True),
+            patch(
+                "minimal_kanban.web_app_assets.module_assets._read_source_chunk",
+                side_effect=chunks.__getitem__,
+            ),
+        ):
+            names = _public_function_names("".join(chunks.values()) + "other();")
+        self.assertEqual(names, {"a": {"shared"}, "b": {"other"}})
+
     def test_cash_journal_helper_requires_exactly_one_source_definition(self) -> None:
         source = read_board_source("cash_journal.js")
         self.assertEqual(source.count(_CASH_JOURNAL_CORE), 1)

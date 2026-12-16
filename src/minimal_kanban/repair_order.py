@@ -84,6 +84,14 @@ def normalize_repair_order_status(value, *, default: str = REPAIR_ORDER_STATUS_O
     return default
 
 
+def repair_order_status_label(status: str) -> str:
+    if status == REPAIR_ORDER_STATUS_CLOSED:
+        return "Закрыт"
+    if status == REPAIR_ORDER_STATUS_READY:
+        return "Готов"
+    return "Открыт"
+
+
 def normalize_repair_order_payment_method(
     value, *, default: str = REPAIR_ORDER_PAYMENT_METHOD_CASH
 ) -> str:
@@ -151,6 +159,12 @@ def repair_order_payment_method_label(value) -> str:
     if normalized == REPAIR_ORDER_PAYMENT_METHOD_CARD:
         return "На карту"
     return "Наличный"
+
+
+def repair_order_payment_state(cash_due: Decimal | str) -> tuple[bool, str, str]:
+    if Decimal(cash_due) <= 0:
+        return True, "paid", "Оплачен"
+    return False, "unpaid", "Не оплачен"
 
 
 def _parse_decimal(value) -> Decimal | None:
@@ -798,16 +812,20 @@ class RepairOrder:
         )
 
     def is_empty_for_archive(self) -> bool:
-        return (
-            not self.works
-            and not self.materials
-            and not self.payments
-            and not self.has_prepayment()
-            and self.subtotal_value() == Decimal("0")
-            and self.due_total_value() == Decimal("0")
-        )
+        return self._empty_for_archive(None)
+
+    def _empty_for_archive(self, amounts: dict[str, str] | None) -> bool:
+        if self.works or self.materials or self.payments or self.has_prepayment():
+            return False
+        if amounts is None:
+            amounts = self.payment_summary_amounts()
+        return Decimal(amounts["base_total"]) == 0 and Decimal(amounts["cash_due"]) == 0
 
     def to_dict(self) -> dict[str, Any]:
+        works, materials, amounts = self.section_totals_and_payment_amounts()
+        prepayment = self.prepayment_value()
+        paid_total = _format_decimal(prepayment)
+        is_paid, status, status_label = repair_order_payment_state(amounts["cash_due"])
         return {
             "number": self.number,
             "date": self.date,
@@ -823,10 +841,10 @@ class RepairOrder:
             "payment_method": self.payment_method,
             "payment_method_label": repair_order_payment_method_label(self.payment_method),
             "tax_label": self.tax_label,
-            "prepayment": self.prepayment_amount() if self.payments else self.prepayment,
-            "prepayment_display": self.prepayment_amount(),
-            "paid_total": self.prepayment_amount(),
-            "paid_total_display": self.prepayment_amount(),
+            "prepayment": paid_total if self.payments else self.prepayment,
+            "prepayment_display": paid_total,
+            "paid_total": paid_total,
+            "paid_total_display": paid_total,
             "payments": [payment.to_storage_dict() for payment in self.payments],
             "reason": self.reason,
             "comment": self.comment,
@@ -838,20 +856,20 @@ class RepairOrder:
             "active_correction": deepcopy(self.active_correction),
             "correction_active": bool(self.active_correction),
             "cycle_count": len(self.cycles),
-            "payment_summary": self.payment_summary_amounts(),
-            "subtotal_total": self.subtotal_amount(),
-            "taxes_total": self.taxes_amount(),
-            "works_total": self.works_total_amount(),
-            "materials_total": self.materials_total_amount(),
-            "grand_total": self.grand_total_amount(),
-            "due_total": self.due_total_amount(),
-            "has_taxes": self.has_taxes(),
-            "has_prepayment": self.has_prepayment(),
-            "is_paid": self.is_paid(),
-            "payment_status": self.payment_status(),
-            "payment_status_label": self.payment_status_label(),
+            "payment_summary": amounts,
+            "subtotal_total": amounts["base_total"],
+            "taxes_total": amounts["taxes_and_fees"],
+            "works_total": works,
+            "materials_total": materials,
+            "grand_total": amounts["grand_total"],
+            "due_total": amounts["cash_due"],
+            "has_taxes": Decimal(amounts["taxes_and_fees"]) != 0,
+            "has_prepayment": prepayment != 0,
+            "is_paid": is_paid,
+            "payment_status": status,
+            "payment_status_label": status_label,
             "has_any_data": not self.is_empty(),
-            "is_empty_for_archive": self.is_empty_for_archive(),
+            "is_empty_for_archive": self._empty_for_archive(amounts),
         }
 
     def to_storage_dict(self) -> dict[str, Any]:
@@ -888,10 +906,16 @@ class RepairOrder:
     def materials_total_amount(self) -> str:
         return _format_decimal(sum((row.total_value() for row in self.materials), Decimal("0")))
 
+    def _section_totals(self) -> tuple[str, str, Decimal]:
+        works = self.works_total_amount()
+        materials = self.materials_total_amount()
+        # Round each section separately and normalize signed zero only in the subtotal.
+        works_total = _parse_decimal(works) or Decimal("0")
+        materials_total = _parse_decimal(materials) or Decimal("0")
+        return works, materials, works_total + materials_total
+
     def subtotal_value(self) -> Decimal:
-        works_total = _parse_decimal(self.works_total_amount()) or Decimal("0")
-        materials_total = _parse_decimal(self.materials_total_amount()) or Decimal("0")
-        return works_total + materials_total
+        return self._section_totals()[2]
 
     def subtotal_amount(self) -> str:
         return _format_decimal(self.subtotal_value())
@@ -950,9 +974,13 @@ class RepairOrder:
     def payment_summary_value(self) -> dict[str, Decimal]:
         return repair_order_payment_summary_value(self.subtotal_value(), self.payments)
 
+    def section_totals_and_payment_amounts(self) -> tuple[str, str, dict[str, str]]:
+        works, materials, subtotal = self._section_totals()
+        summary = repair_order_payment_summary_value(subtotal, self.payments)
+        return works, materials, {key: _format_decimal(value) for key, value in summary.items()}
+
     def payment_summary_amounts(self) -> dict[str, str]:
-        summary = self.payment_summary_value()
-        return {key: _format_decimal(value) for key, value in summary.items()}
+        return self.section_totals_and_payment_amounts()[2]
 
     def has_taxes(self) -> bool:
         return self.taxes_value() != Decimal("0")
@@ -961,13 +989,13 @@ class RepairOrder:
         return self.prepayment_value() != Decimal("0")
 
     def is_paid(self) -> bool:
-        return self.payment_summary_value()["cash_due"] <= Decimal("0")
+        return repair_order_payment_state(self.due_total_value())[0]
 
     def payment_status(self) -> str:
-        return "paid" if self.is_paid() else "unpaid"
+        return repair_order_payment_state(self.due_total_value())[1]
 
     def payment_status_label(self) -> str:
-        return "Оплачен" if self.is_paid() else "Не оплачен"
+        return repair_order_payment_state(self.due_total_value())[2]
 
     @classmethod
     def from_dict(cls, payload: Any) -> RepairOrder:

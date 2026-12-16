@@ -25,6 +25,7 @@ from .agent_gateway_support import (
     STORE_VIN_PHOTO_PREVIEW_OPERATION,
     WORKFLOW_TERMINAL_STATES,
     _as_dict,
+    _board_digest_page,
     _board_workflow_arguments,
     _compact_object,
     _contains_value,
@@ -1981,27 +1982,50 @@ def register_agent_gateway_v2(
                 ),
                 label="agent_board_digest",
             )
+        offset = _cursor_offset(cursor)
         ok, data, meta, error = _response_data(
             await _board_call(
                 board_api.get_cards,
                 include_archived=include_archived,
                 compact=True,
+                limit=effective_limit,
+                offset=offset,
             )
         )
-        cards = _items_from_data(data, "cards")
-        offset = _cursor_offset(cursor)
+        page = data.get("meta", {}) if isinstance(data, dict) else {}
+        # Older CRM versions may ignore offset or omit the total even on page one.
+        legacy = (
+            ok
+            and isinstance(page, dict)
+            and "offset" not in page
+            and (offset > 0 or "total" not in page)
+        )
+        if legacy:
+            ok, data, meta, error = _response_data(
+                await _board_call(
+                    board_api.get_cards, include_archived=include_archived, compact=True
+                )
+            )
+        validated = _board_digest_page(
+            data, offset=0 if legacy else offset, limit=None if legacy else effective_limit
+        )
+        if ok and validated is None:
+            ok = False
+            error = {
+                "code": "board_digest_offset_unsupported" if legacy else "board_digest_invalid_page"
+            }
+        cards, total = validated if ok and validated is not None else ([], 0)
+        start = offset if legacy else 0
         selected = _selected_fields(fields)
-        page_items = [
-            _slim_card(card, selected) for card in cards[offset : offset + effective_limit]
-        ]
+        page_items = [_slim_card(card, selected) for card in cards[start : start + effective_limit]]
         next_offset = offset + len(page_items)
-        has_more = next_offset < len(cards)
+        has_more = ok and bool(page_items) and next_offset < total
         payload = _envelope(
             ok=ok,
             status="completed" if ok else "failed",
             summary={
                 "scope": "crm",
-                "total": len(cards),
+                "total": total,
                 "returned": len(page_items),
                 "fields": list(selected),
             },

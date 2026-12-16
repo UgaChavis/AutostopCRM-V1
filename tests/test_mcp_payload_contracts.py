@@ -39,6 +39,23 @@ _MOVED_PAYLOAD_SYMBOLS = (
 
 
 class McpRepairOrderPatchPayloadTests(unittest.TestCase):
+    def test_create_and_patch_keep_distinct_client_type_defaults_and_omissions(self) -> None:
+        create = payload_module.ClientProfilePayload
+        patch = payload_module.ClientPatchPayload
+        self.assertEqual(create().model_dump(exclude_none=True), {"client_type": "person"})
+        self.assertEqual(patch().model_dump(exclude_none=True), {})
+        self.assertEqual(
+            patch(client_type=None).model_dump(exclude_unset=True), {"client_type": None}
+        )
+        with self.assertRaises(ValueError):
+            create(client_type=None)
+        fields = create.model_json_schema()["properties"]
+        changes = patch.model_json_schema()["properties"]
+        self.assertEqual(list(fields), list(changes))
+        self.assertEqual(fields.pop("client_type")["default"], "person")
+        self.assertIsNone(changes.pop("client_type")["default"])
+        self.assertEqual(fields, changes)
+
     def test_server_keeps_payload_compatibility_exports(self) -> None:
         for symbol_name in _MOVED_PAYLOAD_SYMBOLS:
             with self.subTest(symbol=symbol_name):

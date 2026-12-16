@@ -117,14 +117,14 @@ class AgentStorage:
         self._actions_file = self._base_dir / get_agent_actions_file().name
         self._lock_file = self._base_dir / get_agent_lock_file().name
         self._process_lock = ProcessFileLock(self._lock_file)
-        self._base_dir.mkdir(parents=True, exist_ok=True)
-        self._ensure_json_file(self._tasks_file, [])
-        self._ensure_json_file(self._schedules_file, [])
-        self._ensure_json_file(self._status_file, DEFAULT_STATUS)
-        self._ensure_text_file(self._prompt_file, "")
-        self._ensure_text_file(self._memory_file, "")
-        self._ensure_text_file(self._runs_file, "")
-        self._ensure_text_file(self._actions_file, "")
+        with self._process_lock.acquire():
+            self._ensure_json_file(self._tasks_file, [])
+            self._ensure_json_file(self._schedules_file, [])
+            self._ensure_json_file(self._status_file, DEFAULT_STATUS)
+            self._ensure_text_file(self._prompt_file, "")
+            self._ensure_text_file(self._memory_file, "")
+            self._ensure_text_file(self._runs_file, "")
+            self._ensure_text_file(self._actions_file, "")
 
     @property
     def base_dir(self) -> Path:
@@ -152,9 +152,9 @@ class AgentStorage:
             label="agent text file",
         )
 
-    def read_status(self) -> dict[str, Any]:
+    def read_status(self, *, repair: bool = True) -> dict[str, Any]:
         with self._lock, self._process_lock.acquire():
-            payload = self._read_json(self._status_file, DEFAULT_STATUS)
+            payload = self._read_json(self._status_file, DEFAULT_STATUS, repair=repair)
             normalized = self._normalize_status_payload(
                 payload if isinstance(payload, dict) else {}
             )
@@ -231,9 +231,29 @@ class AgentStorage:
         )
         return tasks[:limit]
 
-    def list_schedules(self) -> list[dict[str, Any]]:
+    def queue_summary(self) -> tuple[dict[str, int], set[str]]:
+        """Read both capped counts and all busy schedules without sorting or repairing tasks."""
         with self._lock, self._process_lock.acquire():
-            items = self._read_schedules_locked()
+            tasks = self._read_json(self._tasks_file, [], repair=False)
+        counts = {"pending": 0, "running": 0}
+        busy_ids: set[str] = set()
+        for task in tasks:
+            if not isinstance(task, dict):
+                continue
+            status = str(task.get("status", "")).strip()
+            if status not in counts:
+                continue
+            counts[status] = min(1000, counts[status] + 1)
+            metadata = task.get("metadata")
+            if isinstance(metadata, dict):
+                schedule_id = str(metadata.get("scheduled_task_id", "")).strip()
+                if schedule_id:
+                    busy_ids.add(schedule_id)
+        return {f"{key}_total": value for key, value in counts.items()}, busy_ids
+
+    def list_schedules(self, *, repair: bool = True) -> list[dict[str, Any]]:
+        with self._lock, self._process_lock.acquire():
+            items = self._read_schedules_locked(repair=repair)
         items.sort(
             key=lambda item: (str(item.get("created_at", "")), str(item.get("id", ""))),
             reverse=True,
@@ -432,8 +452,8 @@ class AgentStorage:
     def append_action(self, payload: dict[str, Any]) -> None:
         self._append_jsonl(self._actions_file, payload, retention=self._max_actions)
 
-    def list_runs(self, *, limit: int = 50) -> list[dict[str, Any]]:
-        return self._read_jsonl(self._runs_file, limit=limit)
+    def list_runs(self, *, limit: int = 50, repair: bool = True) -> list[dict[str, Any]]:
+        return self._read_jsonl(self._runs_file, limit=limit, repair=repair)
 
     def list_actions(
         self,
@@ -497,8 +517,8 @@ class AgentStorage:
             else []
         )
 
-    def _read_schedules_locked(self) -> list[dict[str, Any]]:
-        payload = self._read_json(self._schedules_file, [])
+    def _read_schedules_locked(self, *, repair: bool = True) -> list[dict[str, Any]]:
+        payload = self._read_json(self._schedules_file, [], repair=repair)
         return (
             [item for item in payload if isinstance(item, dict)]
             if isinstance(payload, list)
@@ -617,7 +637,7 @@ class AgentStorage:
             return text
         return f"{text[:AGENT_JSONL_PREVIEW_MAX_CHARS]}... [truncated]"
 
-    def _read_jsonl(self, path: Path, *, limit: int) -> list[dict[str, Any]]:
+    def _read_jsonl(self, path: Path, *, limit: int, repair: bool = True) -> list[dict[str, Any]]:
         normalized_limit = self._normalize_int(
             limit,
             default=0,
@@ -632,8 +652,9 @@ class AgentStorage:
             try:
                 lines = self._read_jsonl_tail_lines(path)
             except UnicodeDecodeError:
-                self._replace_with_corrupted_backup(path)
-                self._write_text_file(path, "")
+                if repair:
+                    self._replace_with_corrupted_backup(path)
+                    self._write_text_file(path, "")
                 return []
         items: list[dict[str, Any]] = []
         for line in reversed(lines):
@@ -660,7 +681,7 @@ class AgentStorage:
         path.parent.mkdir(parents=True, exist_ok=True)
         self._write_text_file(path, default_text)
 
-    def _read_json(self, path: Path, default_payload: Any) -> Any:
+    def _read_json(self, path: Path, default_payload: Any, *, repair: bool = True) -> Any:
         if not path.exists():
             return default_payload
         try:
@@ -669,15 +690,14 @@ class AgentStorage:
                 parse_constant=_reject_json_constant,
             )
             reject_deeply_nested_json(payload)
+            if isinstance(default_payload, (dict, list)) and not isinstance(
+                payload, type(default_payload)
+            ):
+                raise ValueError("Unexpected agent JSON payload type")
         except (OSError, json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
-            self._replace_with_corrupted_backup(path)
-            self._write_json(path, default_payload)
-            return default_payload
-        if isinstance(default_payload, (dict, list)) and not isinstance(
-            payload, type(default_payload)
-        ):
-            self._replace_with_corrupted_backup(path)
-            self._write_json(path, default_payload)
+            if repair:
+                self._replace_with_corrupted_backup(path)
+                self._write_json(path, default_payload)
             return default_payload
         return payload
 

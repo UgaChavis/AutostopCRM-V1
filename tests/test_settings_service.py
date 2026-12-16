@@ -19,6 +19,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+from minimal_kanban import models, settings_models
+from minimal_kanban.integration_runtime import McpRuntimeController
 from minimal_kanban.logging_setup import close_logger  # noqa: E402
 from minimal_kanban.settings_models import (
     AuthSettings,
@@ -276,6 +278,39 @@ class SettingsServiceTests(unittest.TestCase):
         self.assertIn("demo.trycloudflare.com", loaded.mcp.resolved_allowed_hosts)
         self.assertIn("https://demo.trycloudflare.com", loaded.mcp.resolved_allowed_origins)
         self.assertEqual(loaded.auth.mcp_bearer_token, "mcp-secret")
+
+    def test_text_normalization_uses_default_before_truncation(self) -> None:
+        for normalize in (models.normalize_text, settings_models.normalize_text):
+            self.assertEqual(normalize("  text  ", limit=2), "te")
+            self.assertEqual(normalize("  ", default="  fallback", limit=3), "  f")
+            self.assertEqual(normalize(0, default="empty"), "empty")
+            self.assertEqual(normalize(None), "")
+
+    def test_runtime_and_connection_checks_use_section_then_auth_then_shared_token(self) -> None:
+        runtime = McpRuntimeController(board_api_url="http://127.0.0.1:1", logger=self.logger)
+        auth = AuthSettings(
+            local_api_bearer_token="api", mcp_bearer_token="mcp", access_token="shared"
+        )
+        settings = IntegrationSettings(
+            local_api=LocalApiSettings(local_api_auth_mode="bearer"),
+            mcp=McpSettings(mcp_auth_mode="bearer"),
+        )
+        explicit = IntegrationSettings(
+            local_api=replace(settings.local_api, local_api_bearer_token="local"),
+            mcp=replace(settings.mcp, mcp_bearer_token="remote"),
+            auth=auth,
+        )
+        for value, expected in (
+            (IntegrationSettings(auth=auth), (None, None)),
+            (settings, (None, None)),
+            (replace(settings, auth=AuthSettings(access_token="shared")), ("shared", "shared")),
+            (replace(settings, auth=auth), ("api", "mcp")),
+            (explicit, ("local", "remote")),
+        ):
+            for consumer in (runtime, self.service):
+                self.assertEqual(
+                    (consumer._local_api_token(value), consumer._mcp_token(value)), expected
+                )
 
     def test_normalize_prefers_auth_tokens_when_section_tokens_disagree(self) -> None:
         settings = self.service.load()

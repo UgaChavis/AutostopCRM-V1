@@ -530,10 +530,18 @@ assert.equal(els.employeeSalaryAdvanceConfirmButton.disabled,false);assert.equal
 
     def test_card_save_stale_success_error_and_finally_do_not_touch_new_save(self) -> None:
         self.run_node(
-            functions("app_main_before_printing.js", "captureCardEditingContext")
+            functions(
+                "app_main_before_printing.js", "captureCardEditingContext", "adoptPersistedCard"
+            )
             + functions("app_main_after_printing.js", "saveCard"),
             """
-const tasks=[];function persistCardPayload(){const task=deferred();tasks.push(task);return task.promise;}
+const tasks=[];
+async function persistCardPayload(payload){
+ const current=captureCardSaveWorkspace(),task=deferred();tasks.push(task);
+ const data=await task.promise;
+ if(current() && data)adoptPersistedCard(data,payload);
+ return data;
+}
 state.activeCardIsFull=true;els.saveCardButton={disabled:false};
 els.cardModal={classList:{contains(){return true;}}};
 let patches=0,closes=0,clean=0;
@@ -554,7 +562,7 @@ for(const reject of [false,true]){
  assert.equal(state.cardSaveInFlight,false,'current save releases state');assert.equal(els.saveCardButton.disabled,false,'current save releases button');
 }
 const valid=saveCard();tasks.at(-1).resolve({card:{id:'card-A'},meta:{changed:true}});
-assert.equal(await valid,true,'valid save result');assert.equal(patches,1);assert.equal(closes,1);
+assert.equal(await valid,true,'valid save result');assert.equal(patches,1);assert.equal(clean,1);assert.equal(closes,1);
 """,
         )
 

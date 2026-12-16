@@ -177,11 +177,11 @@
       const data = await api('/api/get_card?card_id=' + encodeURIComponent(checkpoint.cardId));
       if (!isCurrent()) return null;
       const card = data?.card;
-      const matches = cardPersistPayloadMatches(card, checkpoint.payload);
-      if (!matches) {
+      const confirmed = card?.id === checkpoint.cardId && typeof card.updated_at === 'string' && card.updated_at.trim();
+      if (!confirmed || !cardPersistPayloadMatches(card, checkpoint.payload)) {
         // A guarded update can be retried only after this read confirms the old
         // version. A changed version retains the draft and native CAS conflict.
-        if (checkpoint.uncertain === 'card' && card?.updated_at === checkpoint.payload.expected_updated_at) {
+        if (confirmed && checkpoint.uncertain === 'card' && card.updated_at === checkpoint.payload.expected_updated_at) {
           checkpoint.uncertain = '';
         }
         throw new Error('СОХРАНЕНИЕ НЕ ПОДТВЕРЖДЕНО ПРИ ПРОВЕРКЕ КАРТОЧКИ. ЧЕРНОВИК ОСТАЛСЯ В ОКНЕ.');
@@ -287,15 +287,16 @@
             throw error;
           }
           checkpoint.uncertain = 'card';
-          await reconcileCardPersist(checkpoint, isCurrent);
-          data = checkpoint.data;
+          return reconcileCardPersist(checkpoint, isCurrent);
         }
         if (!isCurrent()) return null;
-        if (!data?.card?.id) {
+        const saved = data?.card;
+        if (typeof saved?.id !== 'string' || !saved.id.trim() || saved.id !== saved.id.trim()
+            || (cardId && saved.id !== cardId) || typeof saved.updated_at !== 'string' || !saved.updated_at.trim()) {
           checkpoint.uncertain = 'card';
-          throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ID КАРТОЧКИ. ЧЕРНОВИК ОСТАЛСЯ В ОКНЕ.');
+          throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ КАРТОЧКУ И ЕЁ ВЕРСИЮ. ЧЕРНОВИК ОСТАЛСЯ В ОКНЕ.');
         }
-        checkpoint.cardId = data.card.id;
+        checkpoint.cardId = saved.id;
         checkpoint.data = data;
         adoptPersistedCard(data, payload);
       }

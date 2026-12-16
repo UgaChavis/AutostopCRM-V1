@@ -50,10 +50,6 @@ function escapeHtml(value) {
 let testSelection = [];
 const repairOrderPrintState = {previewByDocument: {}};
 function repairOrderPrintSelectedIds() { return testSelection.slice(); }
-let testPreview = null;
-let testPageIndex = 0;
-function repairOrderPrintCurrentPreview() { return testPreview; }
-function repairOrderPrintCurrentPageIndex() { return testPageIndex; }
 """
             + "const REPAIR_ORDER_PRINT_PREVIEW_VIEWPORTS = "
             + viewport_constants
@@ -85,16 +81,7 @@ function repairOrderPrintCurrentPageIndex() { return testPageIndex; }
         ]
         # Every preview contains this selector in PRINT_BASE_STYLES, even portrait pages.
         self.assertTrue(all("regulated-page--landscape" in page for page in pages))
-        result = self.page.evaluate(
-            """pages => {
-              testPreview = {pages: pages.map(html => ({html}))};
-              return pages.map((_, index) => {
-                testPageIndex = index;
-                return repairOrderPrintPreviewViewport();
-              });
-            }""",
-            pages,
-        )
+        result = self.page.evaluate("pages => pages.map(repairOrderPrintPreviewViewport)", pages)
         self.assertEqual(
             result,
             [
@@ -103,9 +90,7 @@ function repairOrderPrintCurrentPageIndex() { return testPageIndex; }
                 {"width": 1180, "height": 860},
             ],
         )
-        empty = self.page.evaluate(
-            "() => { testPreview = null; return repairOrderPrintPreviewViewport(); }"
-        )
+        empty = self.page.evaluate("() => repairOrderPrintPreviewViewport()")
         self.assertEqual(empty, {"width": 920, "height": 1180})
 
     def test_only_selected_documents_are_assembled_in_selection_order(self) -> None:

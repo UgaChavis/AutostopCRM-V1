@@ -95,6 +95,12 @@ The public 24-tool surface contains these stable names:
   `agent_inventory_workflow`, `prepare_action_contract`, and
   `call_raw_capability`.
 
+For CRM, `agent_board_digest` uses the numeric cursor as an offset in the
+current board order. Follow `page.next_cursor` until `page.has_more` is false.
+An edit between reads can move a card to another page. When an older API
+ignores offsets the Gateway slices a complete legacy read for later pages.
+This does not affect Store cursors or acknowledgements.
+
 `agent_bootstrap` defaults to `include_store_context=false`: CRM context and
 unfinished technical operations remain available without reading Store, even
 when `query` or `intent` is supplied. Store access requires separate permission

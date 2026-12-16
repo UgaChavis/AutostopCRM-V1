@@ -576,12 +576,13 @@ class ChangeFeedCanonicalRouteContractTests(unittest.TestCase):
         )["client"]
         client_id = client["id"]
         vehicle_id = client["vehicles"][0]["id"]
-        self._invoke(
+        updated = self._invoke(
             "/api/update_client",
-            {"client_id": client_id, "notes": "Route contract note"},
+            {"client_id": client_id, "comment": "Route contract note"},
             producers=state_producers,
             entity_types={"client"},
         )
+        self.assertEqual(updated["client"]["comment"], "Route contract note")
         self._invoke(
             "/api/link_card_to_client",
             {

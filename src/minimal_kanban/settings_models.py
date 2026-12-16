@@ -16,6 +16,7 @@ from .config import (
     DEFAULT_OPENAI_PROVIDER,
     DEFAULT_REQUEST_TIMEOUT_SECONDS,
 )
+from .texts import normalize_text
 
 SETTINGS_SCHEMA_VERSION = 3
 NORMALIZE_INT_ABS_MAX = 1_000_000_000_000
@@ -38,15 +39,6 @@ DEFAULT_ALLOWED_ORIGIN_PATTERNS = (
     "http://localhost:*",
     "http://[::1]:*",
 )
-
-
-def normalize_text(value, *, default: str = "", limit: int | None = None) -> str:
-    text = str(value or "").strip()
-    if not text:
-        text = default
-    if limit is not None:
-        text = text[:limit]
-    return text
 
 
 def normalize_secret(value, *, default: str = "", limit: int = 500) -> str:
@@ -769,6 +761,28 @@ class IntegrationSettings:
     openai: OpenAISettings = OpenAISettings()
     auth: AuthSettings = AuthSettings()
     diagnostics: DiagnosticsSettings = DiagnosticsSettings()
+
+    @property
+    def effective_local_api_token(self) -> str | None:
+        if self.local_api.local_api_auth_mode != "bearer":
+            return None
+        return (
+            self.local_api.local_api_bearer_token
+            or self.auth.local_api_bearer_token
+            or self.auth.access_token
+            or None
+        )
+
+    @property
+    def effective_mcp_token(self) -> str | None:
+        if self.mcp.mcp_auth_mode != "bearer":
+            return None
+        return (
+            self.mcp.mcp_bearer_token
+            or self.auth.mcp_bearer_token
+            or self.auth.access_token
+            or None
+        )
 
     def to_dict(self, *, redact_secrets: bool = False) -> dict:
         return {

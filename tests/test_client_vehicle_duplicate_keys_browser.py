@@ -68,6 +68,10 @@ class ClientVehicleDuplicateKeysBrowserTests(UiBrowserTestCase):
                     if mobile:
                         page.click('[data-mobile-view="more"]')
                         page.click('[data-mobile-open="clients"]')
+                        # The background list refresh can still replace a visible row.
+                        page.wait_for_function(
+                            "state.mobileMoreLoaded && !state.mobileMoreLoading && !state.mobileClientsLoading"
+                        )
                         row = page.locator(f'#mobileClientsList [data-mobile-client-id="{client}"]')
                     else:
                         page.locator("#clientsButton").click()

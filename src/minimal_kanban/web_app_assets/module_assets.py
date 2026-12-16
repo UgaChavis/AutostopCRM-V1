@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Callable
 from functools import cache
 from importlib import resources
@@ -299,21 +300,29 @@ def _module_script(group: str, source: str, public_names: set[str]) -> str:
     )
 
 
+def _public_function_names(contract_text: str) -> dict[str, set[str]]:
+    # Each lazy source occurs once in the expanded board. A reference in a
+    # different lazy group also needs a proxy in the main script.
+    identifiers = re.compile(r"\b[A-Za-z_$][\w$]*\b")
+    total = Counter(identifiers.findall(contract_text))
+    public = {}
+    for group, sources in _LAZY_GROUPS.items():
+        local = Counter()
+        for name in sources:
+            local.update(identifiers.findall(read_board_source(name)))
+        public[group] = {
+            function
+            for name in sources
+            for function in _function_names(_read_source_chunk(name))
+            if total[function] > local[function]
+        }
+    return public
+
+
 def build_board_module_assets(
     contract_text: str, printing_script: str, fingerprint: Callable[[str, str], str]
 ) -> tuple[str, dict[str, str], dict[str, str]]:
-    public_names = {}
-    for group, sources in _LAZY_GROUPS.items():
-        outside = contract_text
-        for name in sources:
-            outside = outside.replace(read_board_source(name), "")
-        outside_identifiers = set(re.findall(r"\b[A-Za-z_$][\w$]*\b", outside))
-        public_names[group] = {
-            name
-            for source_name in sources
-            for name in _function_names(_read_source_chunk(source_name))
-            if name in outside_identifiers
-        }
+    public_names = _public_function_names(contract_text)
     module_sources = {
         group: _module_script(
             group,
@@ -325,8 +334,8 @@ def build_board_module_assets(
     module_sources["printing"] = _module_script(
         "printing", printing_script, {"printRepairOrderDraft"}
     )
-    modules = {fingerprint("js", source): source for source in module_sources.values()}
     manifest = {group: fingerprint("js", source) for group, source in module_sources.items()}
+    modules = {manifest[group]: source for group, source in module_sources.items()}
     proxies = {
         name: _module_proxies(group, _read_source_chunk(name), public_names[group])
         for group, sources in _LAZY_GROUPS.items()

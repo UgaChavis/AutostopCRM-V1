@@ -120,7 +120,6 @@ class CardBundlePolicyTests(unittest.TestCase):
                 "run_full_card_enrichment",
                 "_set_card_ai_autofill_with_agent_control",
                 "_run_full_card_enrichment_with_agent_control",
-                "get_repair_order",
                 "update_repair_order",
                 "reopen_repair_order",
                 "_replace_repair_order_rows",

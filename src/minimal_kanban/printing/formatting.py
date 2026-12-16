@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import html
-import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
@@ -17,7 +16,6 @@ from .manual_documents import _normalize_multiline, _normalize_text
 
 _MONEY_QUANT = Decimal("0.01")
 _MONEY_ABS_MAX = Decimal("999999999999999.99")
-_INVOICE_VAT_RATE = Decimal("0.05")
 DEFAULT_INVOICE_TAX_LABEL = "НДС (5%)"
 _RU_MONTHS_GENITIVE = (
     "",
@@ -150,43 +148,6 @@ def _parse_decimal(value: Any) -> Decimal | None:
 
 def _round_money(value: Decimal) -> Decimal:
     return value.quantize(_MONEY_QUANT, rounding=ROUND_HALF_UP)
-
-
-def _legacy_invoice_tax_payload(order: RepairOrder) -> dict[str, Any]:
-    raw_label = _normalize_text(getattr(order, "tax_label", ""), limit=48)
-    if not raw_label:
-        return {
-            "label": DEFAULT_INVOICE_TAX_LABEL,
-            "rate_display": "5%",
-            "rate": _INVOICE_VAT_RATE,
-            "has_vat": True,
-        }
-    normalized = raw_label.lower().replace("ё", "е")
-    if "без ндс" in normalized:
-        return {
-            "label": "Без НДС",
-            "rate_display": "0%",
-            "rate": Decimal("0"),
-            "has_vat": False,
-        }
-    percent_match = re.search(r"(\d{1,2}(?:[,.]\d{1,2})?)\s*%", normalized)
-    if percent_match:
-        try:
-            rate = Decimal(percent_match.group(1).replace(",", ".")) / Decimal("100")
-        except InvalidOperation:
-            rate = _INVOICE_VAT_RATE
-        return {
-            "label": raw_label,
-            "rate_display": f"{percent_match.group(1).replace('.', ',')}%",
-            "rate": rate,
-            "has_vat": rate != Decimal("0"),
-        }
-    return {
-        "label": raw_label,
-        "rate_display": "5%",
-        "rate": _INVOICE_VAT_RATE,
-        "has_vat": True,
-    }
 
 
 def _invoice_tax_payload(order: RepairOrder, profile_label: str = "") -> dict[str, Any]:

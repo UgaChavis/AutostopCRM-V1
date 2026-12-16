@@ -112,11 +112,12 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
             "relations": [],
         }
         self.write(operation="replace", diagram=graph)
-        self.page.goto(self.runtime.base_url + "/manager-structure")
-        self.page.evaluate(
-            "token => localStorage.setItem('kanban-operator-session',token)", self.admin
-        )
-        self.page.reload()
+        # Seed only this navigation. Later reloads must keep the actual session.
+        with self.page.add_init_script(
+            f"if (location.origin === {json.dumps(self.runtime.base_url)}) "
+            f"localStorage.setItem('kanban-operator-session', {json.dumps(self.admin)})"
+        ):
+            self.page.goto(self.runtime.base_url + "/manager-structure")
         self.page.locator("#modeToggle").click()
         self.page.locator("#mode").get_by_text("Владелец", exact=False).wait_for()
         self.page.locator('.node[data-id="T1"]').click()

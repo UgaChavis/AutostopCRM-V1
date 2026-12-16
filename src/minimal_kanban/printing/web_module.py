@@ -1151,11 +1151,10 @@ _PRINTING_SCRIPT_PART2 = r"""
       portrait: { width: 920, height: 1180 },
       landscape: { width: 1180, height: 860 },
     };
+    let previewViewport = REPAIR_ORDER_PRINT_PREVIEW_VIEWPORTS.portrait;
 
-    function repairOrderPrintPreviewViewport() {
-      const preview = repairOrderPrintCurrentPreview();
-      const page = preview?.pages?.[repairOrderPrintCurrentPageIndex()] || null;
-      const pageHtml = String(page?.html || '');
+    function repairOrderPrintPreviewViewport(pageHtml) {
+      if (!pageHtml) return REPAIR_ORDER_PRINT_PREVIEW_VIEWPORTS.portrait;
       const documentNode = new DOMParser().parseFromString(pageHtml, 'text/html');
       return documentNode.body.querySelector('.document-page.regulated-page--landscape')
         ? REPAIR_ORDER_PRINT_PREVIEW_VIEWPORTS.landscape
@@ -1163,16 +1162,15 @@ _PRINTING_SCRIPT_PART2 = r"""
     }
 
     function repairOrderPrintScale() {
-      const viewport = repairOrderPrintPreviewViewport();
       if (repairOrderPrintState.zoomMode === 'fit') {
-        const availableWidth = Math.max(320, (printEls.previewWrap?.clientWidth ?? viewport.width) - 24);
-        return Math.max(0.3, Math.min(1, availableWidth / viewport.width));
+        const availableWidth = Math.max(320, (printEls.previewWrap?.clientWidth ?? previewViewport.width) - 24);
+        return Math.max(0.3, Math.min(1, availableWidth / previewViewport.width));
       }
       return Math.max(0.4, Math.min(2, printFiniteNumber(repairOrderPrintState.zoom, 1)));
     }
 
     function applyRepairOrderPrintZoom() {
-      const viewport = repairOrderPrintPreviewViewport();
+      const viewport = previewViewport;
       const scale = repairOrderPrintScale();
       if (!printEls.previewFrame) return;
       if (printEls.previewStage) {
@@ -1210,6 +1208,7 @@ _PRINTING_SCRIPT_PART2 = r"""
       printEls.warnings.classList.toggle('is-blocked', Boolean(blocked));
       syncRepairOrderPrintPrinterState();
       if (printEls.exportButton) printEls.exportButton.disabled = Boolean(blocked);
+      previewViewport = repairOrderPrintPreviewViewport(page?.html);
       printEls.previewFrame.srcdoc = page?.html || '<!doctype html><html lang="ru"><body style="font-family: Segoe UI, sans-serif; padding: 32px; color: #444">Выберите документ для предпросмотра.</body></html>';
       scheduleCurrentPrintOperation(repairOrderPrintResetPreviewScroll, 0);
       printEls.footerMeta.textContent = preview ? ('Документ: ' + (activeDoc?.label || activeId) + '. Страниц: ' + previewPageCount + '.') : 'PDF генерируется из шаблона и текущих данных заказ-наряда.';

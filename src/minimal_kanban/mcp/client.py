@@ -295,11 +295,18 @@ class BoardApiClient:
         return self._request_with_identity("/api/create_sticky", payload, actor_name=actor_name)
 
     def get_cards(
-        self, *, include_archived: bool = False, compact: bool = True, limit: int | None = None
+        self,
+        *,
+        include_archived: bool = False,
+        compact: bool = True,
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> dict:
         payload: dict[str, object] = {"include_archived": include_archived, "compact": compact}
         if limit is not None:
             payload["limit"] = limit
+            if offset is not None:
+                payload["offset"] = offset
         return self._request("/api/get_cards", payload)
 
     def get_card(self, card_id: str) -> dict:

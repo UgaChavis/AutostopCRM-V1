@@ -181,8 +181,11 @@ def run_core(ids, *, root, environment, budget=1800, workers=None):
                     "PYTHONUTF8": "1",
                     "AUTOSTOP_REHEARSAL_RECEIPT_DIR": str(output),
                 }
+                # The Windows venv launcher forks a second process. Start the
+                # stdlib controller directly so its PID matches Popen.pid.
+                # Coverage and the tests still run under the selected venv.
                 command = [
-                    sys.executable,
+                    sys._base_executable if os.name == "nt" else sys.executable,
                     "-m",
                     "tests.runtime_process",
                     "--timeout-seconds",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from unittest.mock import patch
 
 # The fixture import sets up the src path before importing the application module.
 # ruff: noqa: I001
@@ -11,6 +12,25 @@ from minimal_kanban.services.card_service import ServiceError
 
 
 class CardMoveServiceTests(CardServiceCase):
+    def test_mark_ready_prepares_one_move_and_does_not_publish_a_failed_move(self):
+        card_id = self.service.create_card({"title": "Ready", "column": "inbox"})["card"]["id"]
+        payload = {"card_id": card_id, "column": "inbox", "response_mode": "delta"}
+        before = self.state_file.read_bytes()
+        with (
+            patch.object(self.service, "_save_bundle", side_effect=OSError("write failed")),
+            self.assertRaises(OSError),
+        ):
+            self.service.mark_card_ready(payload)
+        self.assertEqual(self.state_file.read_bytes(), before)
+        self.assertEqual(self.service.get_card(payload)["card"]["column"], "inbox")
+        with patch.object(
+            self.service, "_read_bundle_for_update", wraps=self.service._read_bundle_for_update
+        ) as prepare:
+            result = self.service.mark_card_ready(payload)
+        prepare.assert_called_once()
+        self.assertEqual(result["card"]["column_label"], "Готовые автомобили")
+        self.assertEqual(result["meta"]["response_mode"], "delta")
+
     def test_column_patch_counts_events_once_without_changing_card_projection(self) -> None:
         for clock_patch in self._patch_time(utc_now()):
             self.enterContext(clock_patch)

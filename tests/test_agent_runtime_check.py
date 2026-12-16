@@ -805,6 +805,45 @@ class AgentControlServiceTests(unittest.TestCase):
             self.assertEqual(agent_config.get_agent_request_timeout_seconds(), 120.0)
             self.assertEqual(agent_config.get_agent_poll_interval_seconds(), 60.0)
 
+    def test_agent_views_preserve_empty_and_damaged_storage(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            base = Path(temp_dir)
+            control = AgentControlService(AgentStorage(base))
+
+            def snapshot():
+                return {p.name: (p.stat().st_mtime_ns, p.read_bytes()) for p in base.iterdir()}
+
+            for damaged in (False, True):
+                with self.subTest(damaged=damaged):
+                    if damaged:
+                        for name in ("tasks.json", "schedules.json", "status.json", "runs.jsonl"):
+                            (base / name).write_bytes(b"\xff")
+                    before = snapshot()
+                    self.assertEqual(control.agent_status()["recent_runs"], [])
+                    self.assertEqual(control.agent_scheduled_tasks()["tasks"], [])
+                    self.assertEqual(before, snapshot())
+
+    def test_agent_views_read_tasks_once_and_keep_busy_ids_beyond_count_limit(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            storage = AgentStorage(Path(temp_dir))
+            control = AgentControlService(storage)
+            for name in ("busy", "free"):
+                storage.upsert_schedule({"id": name, "active": False})
+            tasks = [{"status": "pending"}] * 1000 + [
+                {"status": "pending", "metadata": {"scheduled_task_id": "busy"}},
+                {"status": "running"},
+                {"status": "completed", "metadata": {"scheduled_task_id": "free"}},
+            ]
+            task_path = storage.base_dir / "tasks.json"
+            task_path.write_text(json.dumps(tasks), encoding="utf-8")
+            with patch.object(storage, "_read_json_text", wraps=storage._read_json_text) as read:
+                queue = control.agent_status()["queue"]
+                self.assertEqual(queue, {"pending_total": 1000, "running_total": 1})
+                self.assertEqual(sum(c.args[0] == task_path for c in read.call_args_list), 1)
+                rows = control.agent_scheduled_tasks()["tasks"]
+                self.assertEqual({r["id"]: r["busy"] for r in rows}, {"busy": True, "free": False})
+                self.assertEqual(sum(c.args[0] == task_path for c in read.call_args_list), 2)
+
     def test_interval_schedule_reschedules_from_new_enqueue_time_after_overdue_tick(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             storage = AgentStorage(base_dir=Path(temp_dir) / "agent")

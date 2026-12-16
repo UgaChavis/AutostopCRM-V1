@@ -256,6 +256,8 @@ generation before the service checks the viewer-specific revision again. A
 response with `meta.watch_supported=true` allows a shorter delay between reads.
 Servers without watch capacity respond immediately using the existing format.
 Do not infer a visible board change from the wait duration.
+On Windows the watcher uses file metadata only to wake a waiting request.
+The service still checks the revision through its normal locked read path.
 
 Use compact board reads for polling:
 
@@ -263,10 +265,11 @@ Use compact board reads for polling:
 - `/api/get_board_snapshot?compact=1&include_archive=0`
 - `/api/get_cards` with `{"compact": true}`
 
-`POST /api/get_cards` also accepts an optional `limit` from 1 to 100.
-The server limits cards before projection and serialization; `meta.total`
-remains the total visible count, while `meta.returned` and `meta.has_more`
-describe the sample. Omitting `limit` keeps the full legacy response.
+`/api/get_cards` accepts an optional `limit` from 1 to 100. With a limit,
+`offset` is a nonnegative integer starting at zero. The server pages the
+visible ordered cards before serialization. `meta.total` counts all visible
+cards. `meta.offset`, `meta.returned` and `meta.has_more` describe the page.
+Without `limit` the server ignores `offset` and returns the full legacy response.
 
 High-traffic writes accept `response_mode=compact` where implemented and then
 return IDs and verification metadata instead of full cards.
@@ -381,6 +384,11 @@ idempotency, audit, and exact-card readback controls. A deployment without the
 agent runtime returns the existing retired-state response instead of inventing
 an unavailable background action.
 
+Reading `/api/agent_status` or `/api/agent_scheduled_tasks` leaves the queue,
+schedules and scheduler timestamps unchanged, even for overdue tasks. Polling
+these endpoints no longer drives the legacy scheduler. Existing explicit
+scheduler and manual actions retain their normal controls.
+
 ### Card timers
 
 `/api/create_card` creates a card with an inactive timer when `deadline` is
@@ -410,6 +418,10 @@ Search or suggest before creating a client. Cards link by confirmed
 `client_id`; a saved vehicle link additionally uses `client_vehicle_id`.
 Deletion, unlinking, and overwriting card fields require explicit owner intent.
 Do not infer identity from a partial phone, name, or vehicle match.
+
+After validation, `/api/update_client` returns `meta.changed=false` when the
+normalized profile is unchanged. The current `updated_at` stays valid and no
+client update event is written. A stale `expected_updated_at` still returns 409.
 
 The card editor checks the visible customer name, registration plate, engine
 model, gearbox model and drivetrain against the 120-character normalized

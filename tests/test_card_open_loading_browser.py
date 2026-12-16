@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import time
 
 from tests.browser_ui_support import UiBrowserTestCase
 
 
 class CardOpenLoadingBrowserTests(UiBrowserTestCase):
+    def wait_for_held_responses(self, held, count):
+        # route.fetch() finishes asynchronously. Keep dispatching Playwright events.
+        deadline = time.monotonic() + 5
+        while len(held) < count and time.monotonic() < deadline:
+            self.page.wait_for_timeout(20)
+
     def test_loading_from_employee_report_is_visible_and_returns_focus(self) -> None:
         card_id = self.create_card("Synthetic employee loading")
         self.load_board()
@@ -127,7 +134,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         tile = self.page.locator(f'.card[data-card-id="{card_id}"]:not([data-virtual-card="true"])')
         tile.click()
         self.page.locator('#cardModal[data-card-loading="true"]').wait_for()
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 1)
         self.assertEqual(len(held), 1)
         self.page.evaluate(
             """id => {
@@ -150,7 +157,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         )
         tile.click()
         self.page.locator('#cardModal[data-card-loading="true"]').wait_for()
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 2)
         self.assertEqual(len(held), 2, "Reopening after cancellation must issue a new GET")
         route, response = held.pop()
         route.fulfill(response=response)
@@ -188,7 +195,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         held = []
         self.page.route("**/api/get_card?**", lambda route: held.append((route, route.fetch())))
         self.page.locator(f'[data-mobile-card-id="{card_id}"]').click()
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 1)
         self.assertEqual(len(held), 1)
         self.page.set_viewport_size({"width": 1440, "height": 960})
         self.page.wait_for_function("!state.mobileLite")
@@ -203,7 +210,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         )
         tile.click()
         self.page.locator('#cardModal[data-card-loading="true"]').wait_for()
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 2)
         self.assertEqual(len(held), 2)
         route, response = held.pop(0)
         with self.page.expect_response("**/api/get_card?**") as old_response:
@@ -263,7 +270,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         }""",
             card_id,
         )
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 1)
         self.assertEqual(len(held), 1)
         self.assertIsNone(self.page.evaluate("window.mobileCardRead"))
         self.assertEqual(self.page.evaluate("state.mobileCardId"), "")
@@ -272,7 +279,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         self.page.keyboard.press("Escape")
         tile.click()
         self.page.locator('#cardModal[data-card-loading="true"]').wait_for()
-        self.page.wait_for_timeout(100)
+        self.wait_for_held_responses(held, 2)
         self.assertEqual(len(held), 2)
         route, response = held.pop(0)
         with self.page.expect_response("**/api/get_card?**") as old_response:

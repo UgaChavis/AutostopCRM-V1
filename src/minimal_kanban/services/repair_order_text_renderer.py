@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 
 from ..models import Card, business_timezone, normalize_text, parse_datetime
 from ..performance import measure_timing
 from ..repair_order import (
-    REPAIR_ORDER_STATUS_CLOSED,
-    REPAIR_ORDER_STATUS_READY,
     RepairOrderPayment,
     RepairOrderRow,
+    _format_decimal,
+    repair_order_cashless_gross_value,
     repair_order_payment_method_label,
+    repair_order_status_label,
 )
 from .errors import ServiceError
 from .operator_visibility import project_operator_result
@@ -23,6 +25,9 @@ def render_repair_order_text(
     operator_payload: dict[str, Any] | None = None,
 ) -> str:
     order = card.repair_order
+    works, materials, amounts = order.section_totals_and_payment_amounts()
+    noncash_total = repair_order_cashless_gross_value(Decimal(amounts["base_total"]))
+    prepayment = order.prepayment_amount()
     lines = [
         "ЗАКАЗ-НАРЯД",
         "",
@@ -31,11 +36,11 @@ def render_repair_order_text(
         f"Карточка: {card.heading()}",
         f"Card ID: {card.id}",
         "",
-        f"Status: {_repair_order_status_label(order.status)}",
+        f"Status: {repair_order_status_label(order.status)}",
         f"Opened at: {order.opened_at or _repair_order_card_datetime(card.created_at) or '-'}",
         f"Closed at: {order.closed_at or '-'}",
-        f"Форма оплаты: {order.to_dict()['payment_method_label']}",
-        f"Предоплата: {order.prepayment_amount()}",
+        f"Форма оплаты: {repair_order_payment_method_label(order.payment_method)}",
+        f"Предоплата: {prepayment}",
         "",
         "Оплаты:",
     ]
@@ -61,31 +66,27 @@ def render_repair_order_text(
         ]
     )
     lines.extend(_render_repair_order_rows(order.works))
-    lines.append(f"Итого работы: {order.works_total_amount()}")
+    lines.append(f"Итого работы: {works}")
     lines.extend(["", "Материалы:"])
     lines.extend(_render_repair_order_rows(order.materials))
-    lines.append(f"Итого материалы: {order.materials_total_amount()}")
-    payment_summary = order.payment_summary_value()
-    payment_summary_amounts = order.payment_summary_amounts()
-    cash_like_prepayment = payment_summary["base_paid_cash"]
-    cashless_prepayment = payment_summary["base_paid_noncash"]
+    lines.append(f"Итого материалы: {materials}")
     lines.extend(
         [
             "",
-            f"Стоимость заказ-наряда за наличный расчет: {order.subtotal_amount()}",
-            f"Стоимость заказ-наряда по безналичному расчету: {order.noncash_total_amount()}",
-            f"Предоплата всего: {order.prepayment_amount()}",
+            f"Стоимость заказ-наряда за наличный расчет: {amounts['base_total']}",
+            f"Стоимость заказ-наряда по безналичному расчету: {_format_decimal(noncash_total)}",
+            f"Предоплата всего: {prepayment}",
         ]
     )
-    if cash_like_prepayment:
-        lines.append(f"Предоплата за наличные: {payment_summary_amounts['base_paid_cash']}")
-    if cashless_prepayment:
-        lines.append(f"Предоплата по безналу: {payment_summary_amounts['base_paid_noncash']}")
-        lines.append(f"Налоги и сборы: {order.taxes_amount()}")
+    if Decimal(amounts["base_paid_cash"]):
+        lines.append(f"Предоплата за наличные: {amounts['base_paid_cash']}")
+    if Decimal(amounts["base_paid_noncash"]):
+        lines.append(f"Предоплата по безналу: {amounts['base_paid_noncash']}")
+        lines.append(f"Налоги и сборы: {amounts['taxes_and_fees']}")
     lines.extend(
         [
-            f"Доплата по безналичному расчету: {order.noncash_due_amount()}",
-            f"Доплата по наличному расчету: {order.due_total_amount()}",
+            f"Доплата по безналичному расчету: {amounts['noncash_due']}",
+            f"Доплата по наличному расчету: {amounts['cash_due']}",
             "",
             "JSON:",
             json_dumps(
@@ -121,14 +122,6 @@ def render_bounded_repair_order_text(
                 details={"file_name": file_name, "max_size_bytes": max_bytes},
             )
         return text
-
-
-def _repair_order_status_label(status: str) -> str:
-    if status == REPAIR_ORDER_STATUS_CLOSED:
-        return "Закрыт"
-    if status == REPAIR_ORDER_STATUS_READY:
-        return "Готов"
-    return "Открыт"
 
 
 def _repair_order_card_datetime(value: str | None) -> str:

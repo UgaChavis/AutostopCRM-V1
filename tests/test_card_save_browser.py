@@ -6,6 +6,76 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class CardSaveBrowserTests(UiBrowserTestCase):
+    def test_wrong_update_id_keeps_draft_until_exact_card_is_read_back(self) -> None:
+        card_id = self.create_card("Original")
+        other_id = self.create_card("Other card")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#cardTitle").fill("Confirmed by readback")
+
+        def wrong_id(route):
+            response = route.fetch()
+            body = response.json()
+            body["data"]["card"]["id"] = other_id
+            route.fulfill(response=response, json=body)
+
+        self.page.route("**/api/update_card", wrong_id)
+        self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_open()
+        self.assertEqual(self.page.evaluate("state.editingId"), card_id)
+        self.assertEqual(self.page.locator("#cardTitle").input_value(), "Confirmed by readback")
+        self.assertEqual(
+            self.page.evaluate("id => snapshotCardById(id).title", other_id), "Other card"
+        )
+        self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(self.writes.count("update_card"), 1)
+        self.assertEqual(self.stored_card(card_id)["title"], "Confirmed by readback")
+
+    def test_missing_revision_does_not_confirm_save_or_trigger_another_write(self):
+        card_id = self.create_card("Original")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#cardTitle").fill("Draft without revision")
+
+        def omit_revision(route):
+            response = route.fetch()
+            body = response.json()
+            del body["data"]["card"]["updated_at"]
+            route.fulfill(response=response, json=body)
+
+        self.page.route("**/api/update_card", omit_revision)
+        self.page.route("**/api/get_card?**", omit_revision)
+        for _ in range(2):
+            self.page.locator("#saveCardButton").click()
+            self.finish_save()
+            self.assert_card_open()
+        self.page.unroute("**/api/get_card?**")
+        self.page.locator("#saveCardButton").click()
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(self.writes.count("update_card"), 1)
+
+    def test_wrong_readback_id_with_matching_revision_cannot_allow_another_write(self):
+        card_id = self.create_card("Original")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#cardTitle").fill("Keep this draft")
+        other = {**self.stored_card(card_id), "id": "different-card"}
+        self.page.route("**/api/update_card", lambda route: route.abort("failed"))
+        self.page.route(
+            "**/api/get_card?**",
+            lambda route: route.fulfill(json={"ok": True, "data": {"card": other}}),
+        )
+        for _ in range(2):
+            self.page.locator("#saveCardButton").click()
+            self.finish_save()
+            self.assert_card_open()
+        self.assertEqual(self.writes.count("update_card"), 1)
+        self.assertEqual(self.page.locator("#cardTitle").input_value(), "Keep this draft")
+
     def test_reconciled_noop_save_still_acknowledges_read_before_reload(self) -> None:
         card_id = self.create_card("Unchanged card with lost request", source="mcp")
         self.load_board()

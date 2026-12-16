@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .json_safety import json_safe_value as _json_safe_value
 from .repair_order import RepairOrder
+from .texts import normalize_text
 from .vehicle_profile import VehicleProfile, build_vehicle_display, normalize_license_plate
 
 ColumnId = str
@@ -412,15 +413,6 @@ def normalize_column_id(value) -> str:
     column_id = _COLUMN_ID_PATTERN.sub("_", column_id)
     column_id = re.sub(r"_+", "_", column_id).strip("_")
     return column_id[:64]
-
-
-def normalize_text(value, *, default: str = "", limit: int | None = None) -> str:
-    text = str(value or "").strip()
-    if not text:
-        text = default
-    if limit is not None:
-        text = text[:limit]
-    return text
 
 
 def _normalize_card_description(value: Any) -> str:

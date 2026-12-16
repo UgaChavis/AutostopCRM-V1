@@ -87,6 +87,8 @@ from ..repair_order import (
     repair_order_payment_method_from_cashbox_name,
     repair_order_payment_method_from_payments,
     repair_order_payment_method_label,
+    repair_order_payment_state,
+    repair_order_status_label,
 )
 from ..repair_order_redaction import (
     redact_compact_item,
@@ -1465,11 +1467,10 @@ class CardService(
             }
 
     def get_ai_board_control_settings(self) -> dict[str, Any]:
-        with self._lock:
-            bundle = self._store.read_bundle()
-            return self._normalized_ai_board_control_settings(
-                bundle["settings"].get("ai_board_control")
-            )
+        bundle = self._store._read_context_bundle_snapshot(domains=("settings",))
+        return self._normalized_ai_board_control_settings(
+            bundle["settings"].get("ai_board_control")
+        )
 
     def get_gpt_wall(self, payload: dict | None = None) -> dict:
         return self._snapshot_service.get_gpt_wall(payload)
@@ -2501,12 +2502,19 @@ class CardService(
         if not create_if_missing:
             return read_context.get_readonly_repair_order(self, payload)
         with self._lock:
-            bundle = self._read_card_bundle_for_update(payload.get("card_id", ""))
+            stored, signature = self._store.read_bundle_with_signature()
+            current = self._find_card(stored["cards"], payload.get("card_id"))
+            self._ensure_repair_order_state_supported(current)
+            # Only order creation runs payment synchronization. Opening an existing
+            # order may update its fields and numbering, but never stock or payments.
+            domains = ("columns",)
+            if not self._card_has_repair_order(current) and not current.archived:
+                domains += ("cashboxes", "cash_transactions")
+            bundle = BundleDraft(stored, domains=domains, card_id=current.id, signature=signature)
             cards = bundle["cards"]
             events = bundle["events"]
             columns = bundle["columns"]
-            card = self._find_card(cards, payload.get("card_id"))
-            self._ensure_repair_order_state_supported(card)
+            card = self._find_card(cards, current.id)
             actor_name, source = self._audit_identity(payload, default_source="ui")
             created = self._ensure_repair_order_exists(
                 card,
@@ -2580,7 +2588,6 @@ class CardService(
             bundle = self._read_card_bundle_for_update(payload.get("card_id", ""))
             cards = bundle["cards"]
             events = bundle["events"]
-            columns = bundle["columns"]
             card = self._find_card(cards, payload.get("card_id"))
             self._ensure_not_archived(card)
             if card.repair_order.status == REPAIR_ORDER_STATUS_CLOSED:
@@ -2672,29 +2679,36 @@ class CardService(
                 operator_session=payload.get("_operator_session"),
             )
             numbering_changed = self._synchronize_repair_order_numbers(cards)
-            if changed or numbering_changed:
-                self._touch_card(card, actor_name)
-                self._refresh_card_ai_fingerprint_if_agent_changed(card, actor_name, source)
-                self._save_bundle(
-                    bundle,
-                    columns=columns,
-                    cards=cards,
-                    cashboxes=bundle["cashboxes"],
-                    cash_transactions=bundle["cash_transactions"],
-                    events=events,
-                )
-            return {
-                "repair_order": card.repair_order.to_dict(),
-                "card": self._serialize_card(
-                    card,
-                    events,
-                    column_labels=self._column_labels(columns),
-                    viewer_username=actor_name,
-                ),
-                "meta": {
-                    "changed": changed or numbering_changed,
-                },
-            }
+            return self._finish_repair_order_update(
+                bundle, card, actor_name, source, changed=changed or numbering_changed
+            )
+
+    def _finish_repair_order_update(
+        self,
+        bundle: BundleDraft,
+        card: Card,
+        actor_name: str,
+        source: str,
+        *,
+        changed: bool,
+        **details: object,
+    ) -> dict[str, Any]:
+        if changed:
+            self._touch_card(card, actor_name)
+            self._refresh_card_ai_fingerprint_if_agent_changed(card, actor_name, source)
+            self._save_bundle(
+                bundle, columns=bundle["columns"], cards=bundle["cards"], events=bundle["events"]
+            )
+        return {
+            "repair_order": card.repair_order.to_dict(),
+            "card": self._serialize_card(
+                card,
+                bundle["events"],
+                column_labels=self._column_labels(bundle["columns"]),
+                viewer_username=actor_name,
+            ),
+            "meta": {"changed": changed, **details},
+        }
 
     def preview_repair_order_reopen(self, payload: dict | None = None) -> dict:
         with self._lock:
@@ -3161,7 +3175,6 @@ class CardService(
             bundle = self._read_card_bundle_for_update(payload.get("card_id", ""))
             cards = bundle["cards"]
             events = bundle["events"]
-            columns = bundle["columns"]
             card = self._find_card(cards, payload.get("card_id"))
             self._ensure_not_archived(card)
             if card.repair_order.status == REPAIR_ORDER_STATUS_CLOSED:
@@ -3190,30 +3203,14 @@ class CardService(
                 operator_session=payload.get("_operator_session"),
             )
             numbering_changed = self._synchronize_repair_order_numbers(cards)
-            if changed or numbering_changed:
-                self._touch_card(card, actor_name)
-                self._refresh_card_ai_fingerprint_if_agent_changed(card, actor_name, source)
-                self._save_bundle(
-                    bundle,
-                    columns=columns,
-                    cards=cards,
-                    cashboxes=bundle["cashboxes"],
-                    cash_transactions=bundle["cash_transactions"],
-                    events=events,
-                )
-            return {
-                "repair_order": card.repair_order.to_dict(),
-                "card": self._serialize_card(
-                    card,
-                    events,
-                    column_labels=self._column_labels(columns),
-                    viewer_username=actor_name,
-                ),
-                "meta": {
-                    "changed": changed or numbering_changed,
-                    "rows": len(getattr(card.repair_order, field)),
-                },
-            }
+            return self._finish_repair_order_update(
+                bundle,
+                card,
+                actor_name,
+                source,
+                changed=changed or numbering_changed,
+                rows=len(getattr(card.repair_order, field)),
+            )
 
     def set_repair_order_status(self, payload: dict | None = None) -> dict:
         with self._lock:
@@ -3314,31 +3311,15 @@ class CardService(
                         "cycle_number": len(card.repair_order.cycles),
                     },
                 )
-            if changed or numbering_changed:
-                self._touch_card(card, actor_name)
-                self._refresh_card_ai_fingerprint_if_agent_changed(card, actor_name, source)
-                self._save_bundle(
-                    bundle,
-                    columns=columns,
-                    cards=cards,
-                    cashboxes=bundle["cashboxes"],
-                    cash_transactions=bundle["cash_transactions"],
-                    events=events,
-                )
-            return {
-                "repair_order": card.repair_order.to_dict(),
-                "card": self._serialize_card(
-                    card,
-                    events,
-                    column_labels=self._column_labels(columns),
-                    viewer_username=actor_name,
-                ),
-                "meta": {
-                    "changed": changed or numbering_changed,
-                    "status": card.repair_order.status,
-                    "cycle_number": len(card.repair_order.cycles),
-                },
-            }
+            return self._finish_repair_order_update(
+                bundle,
+                card,
+                actor_name,
+                source,
+                changed=changed or numbering_changed,
+                status=card.repair_order.status,
+                cycle_number=len(card.repair_order.cycles),
+            )
 
     def get_repair_order_text_download(
         self,
@@ -4597,6 +4578,12 @@ class CardService(
             }
 
     def move_card(self, payload: dict) -> dict:
+        return self._move_card(payload, mark_ready=False)
+
+    def mark_card_ready(self, payload: dict | None = None) -> dict:
+        return self._move_card(payload or {}, mark_ready=True)
+
+    def _move_card(self, payload: dict, *, mark_ready: bool) -> dict:
         with self._lock:
             response_mode = str(payload.get("response_mode") or "legacy").strip().casefold()
             if response_mode not in {"legacy", "delta"}:
@@ -4619,7 +4606,8 @@ class CardService(
             ready_column_id, ready_column_changed = self._ensure_ready_column_for_bundle(
                 bundle, actor_name=actor_name, source=source
             )
-            next_column = self._validated_column(payload.get("column", card.column), columns)
+            target = ready_column_id if mark_ready else payload.get("column", card.column)
+            next_column = self._validated_column(target, columns)
             before_card_id = (
                 normalize_text(payload.get("before_card_id"), default="", limit=128) or None
             )
@@ -4761,29 +4749,6 @@ class CardService(
                     viewer_username=actor_name,
                 )
             }
-
-    def mark_card_ready(self, payload: dict | None = None) -> dict:
-        with self._lock:
-            payload = payload or {}
-            bundle = self._read_bundle_for_update(
-                "cards", "columns", "cashboxes", "cash_transactions", "inventory_items"
-            )
-            actor_name, source = self._audit_identity(payload, default_source="api")
-            ready_column_id, ready_column_changed = self._ensure_ready_column_for_bundle(
-                bundle, actor_name=actor_name, source=source
-            )
-            if ready_column_changed:
-                self._save_bundle(
-                    bundle,
-                    columns=bundle["columns"],
-                    cards=bundle["cards"],
-                    events=bundle["events"],
-                )
-            next_payload = dict(payload)
-            next_payload["column"] = ready_column_id
-            next_payload["actor_name"] = actor_name
-            next_payload["source"] = source
-        return self.move_card(next_payload)
 
     def restore_card(self, payload: dict) -> dict:
         with self._lock:
@@ -8614,11 +8579,7 @@ class CardService(
         return normalized
 
     def _repair_order_status_label(self, status: str) -> str:
-        if status == REPAIR_ORDER_STATUS_CLOSED:
-            return "Закрыт"
-        if status == REPAIR_ORDER_STATUS_READY:
-            return "Готов"
-        return "Открыт"
+        return repair_order_status_label(status)
 
     def _parse_repair_order_business_datetime(self, value: str | None) -> datetime | None:
         return parse_business_datetime(value)
@@ -8664,12 +8625,6 @@ class CardService(
         if parsed is not None:
             return parsed.astimezone(UTC)
         return None
-
-    def _repair_order_opened_sort_value(self, card: Card) -> str:
-        order = card.repair_order
-        return self._repair_order_sortable_datetime(
-            order.opened_at or card.created_at or order.date
-        )
 
     def _repair_order_closed_sort_value(self, card: Card) -> str:
         return self._repair_order_sortable_datetime(card.repair_order.closed_at)
@@ -9336,6 +9291,8 @@ class CardService(
     ) -> dict[str, object]:
         path = self._repair_order_text_path(card)
         order = card.repair_order
+        amounts = order.payment_summary_amounts()
+        is_paid, status, status_label = repair_order_payment_state(amounts["cash_due"])
         item: dict[str, object] = {
             "card_id": card.id,
             "short_id": short_entity_id(card.id, prefix="C"),
@@ -9345,12 +9302,12 @@ class CardService(
             "status_label": self._repair_order_status_label(order.status),
             "heading": card.heading(),
             "vehicle": order.vehicle or card.vehicle,
-            "payment_status": order.payment_status(),
-            "payment_status_label": order.payment_status_label(),
-            "is_paid": order.is_paid(),
+            "payment_status": status,
+            "payment_status_label": status_label,
+            "is_paid": is_paid,
             "paid_total": order.prepayment_amount(),
-            "grand_total": order.grand_total_amount(),
-            "due_total": order.due_total_amount(),
+            "grand_total": amounts["grand_total"],
+            "due_total": amounts["cash_due"],
             "updated_at": card.updated_at,
             "file_name": path.name,
         }
@@ -9377,8 +9334,8 @@ class CardService(
         )
         order = card.repair_order
         paid_total = order.prepayment_amount()
-        amounts = order.payment_summary_amounts()
-        is_paid = Decimal(amounts["cash_due"]) <= 0
+        works_total, _, amounts = order.section_totals_and_payment_amounts()
+        is_paid, status, status_label = repair_order_payment_state(amounts["cash_due"])
         opened_at = order.opened_at
         if not opened_at:
             overflow = False
@@ -9414,8 +9371,8 @@ class CardService(
             "paid_total": paid_total,
             "paid_total_display": paid_total,
             "is_paid": is_paid,
-            "payment_status": "paid" if is_paid else "unpaid",
-            "payment_status_label": "Оплачен" if is_paid else "Не оплачен",
+            "payment_status": status,
+            "payment_status_label": status_label,
             "payments": [payment.to_dict() for payment in order.payments],
             "reason": order.reason,
             "heading": card.heading(),
@@ -9423,7 +9380,7 @@ class CardService(
             "tags": [tag.to_dict() for tag in order.tags],
             "subtotal_total": amounts["base_total"],
             "taxes_total": amounts["taxes_and_fees"],
-            "works_total": order.works_total_amount(),
+            "works_total": works_total,
             "grand_total": amounts["grand_total"],
             "due_total": amounts["cash_due"],
             "updated_at": card.updated_at,

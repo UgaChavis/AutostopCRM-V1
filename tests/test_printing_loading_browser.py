@@ -102,6 +102,47 @@ class PrintingLoadingBrowserTests(unittest.TestCase):
         )
         self.assertEqual(values, ["1", "", "", "0"])
 
+    def test_zoom_reuses_orientation_until_another_page_is_rendered(self):
+        def mixed_pages(route):
+            response = route.fetch()
+            data = response.json()
+            for doc in data["data"]["documents"]:
+                doc["pages"] = [
+                    {"html": '<section class="document-page">1</section>'},
+                    {
+                        "html": '<section class="document-page regulated-page--landscape">2</section>'
+                    },
+                ]
+                doc["page_count"] = 2
+            route.fulfill(response=response, json=data)
+
+        self.page.route("**/api/preview_repair_order_print_documents", mixed_pages)
+        self.page.locator("#repairOrderPrintButton").click()
+        self.wait_load_state("ready")
+        frame = self.page.locator("#repairOrderPrintPreviewFrame")
+        self.assertEqual(frame.evaluate("el => el.style.width"), "920px")
+        self.page.locator("#repairOrderPrintNextPageButton").click()
+        self.assertEqual(frame.evaluate("el => el.style.width"), "1180px")
+        parses = self.page.evaluate("""() => {
+            const parse = DOMParser.prototype.parseFromString;
+            let count = 0;
+            DOMParser.prototype.parseFromString = function(...args) {
+                count++;
+                return parse.apply(this, args);
+            };
+            try {
+                for (const action of ['FitWidth', 'ZoomIn', 'ZoomOut', 'ActualSize'])
+                    document.getElementById('repairOrderPrint' + action + 'Button').click();
+                window.dispatchEvent(new Event('resize'));
+                return count;
+            } finally { DOMParser.prototype.parseFromString = parse; }
+        }""")
+        self.assertEqual(parses, 0)
+        self.assertEqual(frame.evaluate("el => el.style.transform"), "scale(1)")
+        self.page.locator("#repairOrderPrintPrevPageButton").click()
+        self.assertEqual(frame.evaluate("el => el.style.width"), "920px")
+        self.assertFalse(self.errors)
+
     def test_blocked_preview_explains_disabled_print_and_pdf(self):
         def missing_quantity(route):
             response = route.fetch()

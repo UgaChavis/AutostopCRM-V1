@@ -8,6 +8,7 @@ import os
 import socket
 import tempfile
 import threading
+from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -108,11 +109,15 @@ class ClientSearchReadSafetyTests(CardServiceCase, IsolatedAsyncioTestCase):
         manager = patch("minimal_kanban.mcp.server._try_register_autostop_manager_tools")
         manager.start()
         self.addCleanup(manager.stop)
-        self.gateway = create_mcp_server(
-            self.board, self.logger, host="127.0.0.1", port=41841, path="/mcp"
-        )
+
+    @cached_property
+    def gateway(self):
+        return create_mcp_server(self.board, self.logger, host="127.0.0.1", port=41841, path="/mcp")
+
+    @cached_property
+    def raw(self):
         with patch.dict("os.environ", {"AUTOSTOP_AGENT_GATEWAY_ENABLED": "0"}):
-            self.raw = create_mcp_server(
+            return create_mcp_server(
                 self.board, self.logger, host="127.0.0.1", port=41841, path="/mcp"
             )
 
@@ -865,7 +870,10 @@ class ClientSearchReadSafetyTests(CardServiceCase, IsolatedAsyncioTestCase):
         self.edit_state(lambda state: state.update(settings="SYNTHETIC_LEGACY"))
         before = self.snapshot()
         with (
-            patch.object(self.store, "_read_state", wraps=self.store._read_state) as read,
+            patch.object(
+                json_store, "read_bytes_limited", wraps=json_store.read_bytes_limited
+            ) as read,
+            patch.object(self.store, "_decode_state", wraps=self.store._decode_state) as decode,
             patch.object(
                 self.service,
                 "_client_readonly_related_cards",
@@ -879,7 +887,8 @@ class ClientSearchReadSafetyTests(CardServiceCase, IsolatedAsyncioTestCase):
             second = self.service.search_clients_readonly({"query": "SYNTHETIC_A"})
             third = self.service.search_clients_readonly({"query": "SYNTHETIC_B"})
         self.assertEqual(read.call_count, 3 if json_store._SNAPSHOT_REQUIRES_FILE_LOCK else 1)
-        self.assertEqual(related.call_count, 3 if json_store._SNAPSHOT_REQUIRES_FILE_LOCK else 1)
+        self.assertEqual(decode.call_count, 1)
+        self.assertEqual(related.call_count, 1)
         self.assertNotEqual(second["clients"][0]["name"], "SYNTHETIC_MUTATION")
         self.assertNotEqual(second["clients"][0]["vehicles"][0]["vehicle"], "SYNTHETIC_MUTATION")
         self.assertNotEqual(

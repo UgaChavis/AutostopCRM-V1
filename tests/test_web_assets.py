@@ -2407,12 +2407,14 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("СОХРАНЯЮ КАРТОЧКУ. ЗАКРОЮ ПОСЛЕ СОХРАНЕНИЯ.", BOARD_WEB_APP_HTML)
         self.assertIn("const data = await persistCardPayload(payload);", BOARD_WEB_APP_HTML)
         self.assertIn("const savedCard = data?.card || null;", save_fragment)
-        self.assertIn("applySavedCardLocalPatch(savedCard, {", save_fragment)
-        self.assertIn("cardIsFull: data?.meta?.response_mode !== 'compact'", save_fragment)
+        self.assertNotIn("applySavedCardLocalPatch(", save_fragment)
+        self.assertIn(
+            "applySavedCardLocalPatch(card, { cardIsFull: full, payload });", BOARD_WEB_APP_HTML
+        )
         self.assertIn("response_mode: 'compact'", BOARD_WEB_APP_HTML)
         self.assertIn("ПРОВЕРЯЮ ДОСТУПНОСТЬ ФАЙЛОВ", BOARD_WEB_APP_HTML)
         self.assertNotIn("applyCardModalState(savedCard", save_fragment)
-        self.assertIn("rememberCardModalCleanState(payload);", save_fragment)
+        self.assertIn("rememberCardModalCleanState(payload);", BOARD_WEB_APP_HTML)
         self.assertIn(
             "const shouldCloseAfterSave = current && saveSucceeded && els.cardModal?.classList.contains('is-open');",
             save_fragment,
@@ -4161,7 +4163,7 @@ class WebAssetsTests(unittest.TestCase):
             "documentNode.body.querySelector('.document-page.regulated-page--landscape')",
             BOARD_WEB_APP_HTML,
         )
-        self.assertIn("Math.min(1, availableWidth / viewport.width)", BOARD_WEB_APP_HTML)
+        self.assertIn("Math.min(1, availableWidth / previewViewport.width)", BOARD_WEB_APP_HTML)
         self.assertNotIn(
             ".repair-order-print-layout,\n      .print-template-editor { grid-template-columns: 1fr; grid-template-areas: none; }",
             BOARD_WEB_APP_HTML,
@@ -4591,9 +4593,6 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("repairOrderInitialPayloadKey: ''", BOARD_WEB_APP_HTML)
         self.assertIn("state.repairOrderSaveInFlight = false", BOARD_WEB_APP_HTML)
         self.assertIn("state.repairOrderSavePromise = null", BOARD_WEB_APP_HTML)
-        self.assertIn("function repairOrderModalHasUnsavedChanges()", BOARD_WEB_APP_HTML)
-        self.assertIn("function syncRepairOrderSaveDirtyState()", BOARD_WEB_APP_HTML)
-        self.assertIn("function scheduleRepairOrderSaveDirtyStateSync()", BOARD_WEB_APP_HTML)
         self.assertIn(
             "els.repairOrderSaveButton.classList.toggle('is-dirty', hasUnsavedChanges);",
             BOARD_WEB_APP_HTML,

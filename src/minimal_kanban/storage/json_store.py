@@ -65,12 +65,7 @@ from .cashbox_receipts import (
 from .change_feed_projection import cached_crm_source_signatures
 from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
-from .limited_io import (
-    read_bytes_limited,
-    read_text_limited,
-    sync_directory,
-    write_synced_temp_file,
-)
+from .limited_io import read_bytes_limited, sync_directory, write_synced_temp_file
 from .state_shape import validate_state_shape
 
 if TYPE_CHECKING:
@@ -79,6 +74,7 @@ if TYPE_CHECKING:
 SLOW_STORAGE_OPERATION_MS = 250.0
 JSON_STORE_STATE_MAX_BYTES = 100 * 1024 * 1024
 _SNAPSHOT_REQUIRES_FILE_LOCK = sys.platform == "win32"
+_CLIENT_SEARCH_DOMAINS = ("client_search", "client_search_cards", "clients")
 _CARD_CONTENT_FIELDS = tuple(
     field.name for field in fields(Card) if field.name not in {"column", "position"}
 )
@@ -378,7 +374,7 @@ class StateWriteConflictError(RuntimeError):
     """Raised when a cached bundle no longer matches the on-disk state."""
 
 
-StateFileSignature = tuple[int, int, int, int, int]
+StateFileSignature = tuple[int, int, int, int, int] | tuple[int, int, int, int, int, str]
 
 
 class CashboxReceiptVersion(NamedTuple):
@@ -429,12 +425,15 @@ class JsonStore:
         self._context_snapshot_state: dict | None = None
         self._inventory_context_source = None
         self._search_snapshot = None
+        self._locked_search_snapshot = None
         self._profile_cards = None
         self._cold_card_signature = None
+        self._cold_card_digest = None
         self._search_client_profiles: _SearchClientProfiles | None = None
         self._committed_card_source = None
         self._pending_committed_payload = None
         self._validated_state_signature: StateFileSignature | None = None
+        self._validated_state_digest: str | None = None
         self._trusted_card_versions: dict[str, tuple[int, str]] = {}
         self._trusted_client_versions: dict[str, tuple[int, str]] = {}
         self._trusted_sticky_versions: dict[str, tuple[int, str]] = {}
@@ -468,7 +467,7 @@ class JsonStore:
 
     def mark_card_seen(self, card: Card, actor: str, signature: StateFileSignature) -> bool:
         with self._lock, self._process_lock.acquire():
-            if not signature or self._state_signature() != signature:
+            if not signature or self._bundle_signature() != signature:
                 raise StateWriteConflictError("Card notification changed.")
             return self._change_feed_store.mark_card_seen(
                 actor, card.id, card.created_at, card.seen_by_users[actor]
@@ -483,6 +482,10 @@ class JsonStore:
                 if (
                     current_signature is not None
                     and current_signature == self._change_feed_state_signature
+                    and (
+                        not _SNAPSHOT_REQUIRES_FILE_LOCK
+                        or self._digest_matches(self._committed_state_digest)
+                    )
                     and not self._change_feed_store.has_pending_state_write()
                 ):
                     return
@@ -528,12 +531,25 @@ class JsonStore:
     def _cashbox_receipt_state_matches(self, version: CashboxReceiptVersion) -> bool:
         if self._repair_order_file_signature() != version.signature:
             return False
-        if version.content_digest is None:
-            return not _SNAPSHOT_REQUIRES_FILE_LOCK
-        # Windows creation time cannot distinguish an in-place edit with its mtime
-        # restored. Verify the bytes under state.lock before reusing the projection.
-        with self._state_file.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest() == version.content_digest
+        return self._digest_matches(version.content_digest)
+
+    def _digest_matches(self, digest):
+        from .committed_context import matches_digest
+
+        return matches_digest(self, digest)
+
+    def _bundle_signature(self, *, cached=False) -> StateFileSignature | None:
+        # Windows path ctime is creation time. Bind snapshots and detached drafts
+        # to the exact bytes, even after an in-place edit with restored mtime.
+        signature = self._read_cache_signature if cached else self._state_signature()
+        if not _SNAPSHOT_REQUIRES_FILE_LOCK or signature is None:
+            return signature
+        digest = self._cold_card_digest
+        if not digest or signature != self._read_cache_signature:
+            return None
+        if not cached and not self._digest_matches(digest):
+            return None
+        return (*signature, digest)
 
     def _capture_cashbox_state_file(self) -> tuple[CashboxReceiptVersion, bytes]:
         # POSIX writers replace atomically. Capture the inode actually read.
@@ -655,13 +671,15 @@ class JsonStore:
                 raise StateWriteConflictError("Cashbox receipt state was replaced.")
             yield
 
-    def _read_context_bundle_snapshot(self, *, domains):
+    def _read_context_bundle_snapshot(self, *, domains, for_search=False):
         """Return a private snapshot for read-only service code; never mutate its models."""
         from .readonly_context_snapshot import build_context_snapshot, build_search_snapshot
 
         domain_key = tuple(sorted(domains))
         if _SNAPSHOT_REQUIRES_FILE_LOCK:
-            return self._read_file_locked_context_snapshot(domain_key)
+            from .readonly_context_snapshot import read_file_locked_context_snapshot
+
+            return read_file_locked_context_snapshot(self, domain_key, for_search=for_search)
         # Capture the file signature and its detached snapshot as one pair.
         # A writer preparing a replacement can leave this version current.
         cached = self._context_snapshots.get(domain_key)
@@ -684,7 +702,7 @@ class JsonStore:
             # version outside the store lock; publish only if it is still current.
             if state is None:
                 state = self._read_state(preserve_corrupted=False)
-            if domain_key == ("client_search", "client_search_cards", "clients"):
+            if domain_key == _CLIENT_SEARCH_DOMAINS:
                 snapshot = build_search_snapshot(self, state)
             else:
                 snapshot = build_context_snapshot(
@@ -698,31 +716,6 @@ class JsonStore:
                     self._context_snapshot_state = state
                     self._context_snapshots[domain_key] = (signature, snapshot)
             return snapshot
-
-    def _read_file_locked_context_snapshot(self, domain_key):
-        from .readonly_context_snapshot import build_context_snapshot
-        from .windows_state_verifier import verified_committed_file
-
-        with self._snapshot_lock:
-            with self._lock, self._process_lock.acquire(existing_only=True):
-                source = None
-                cached = self._committed_card_source
-                native_context = "client_search" in domain_key or domain_key == ("events",)
-                if cached is not None and sys.platform == "win32" and native_context:
-                    with verified_committed_file(self._state_file, cached[1]) as verified:
-                        if verified is not None and verified.current():
-                            source = cached[2]
-                    if source is None:
-                        self._committed_card_source = None
-                if source is None:
-                    return build_context_snapshot(
-                        self,
-                        self._read_state(preserve_corrupted=False),
-                        domain_key,
-                        read_search_clients=self._read_search_client_profiles,
-                    )
-            # The verified source is detached from subsequent writes.
-            return source.for_context(self, domain_key)
 
     def _decoded_context_for_signature(self, signature):
         # Called under the store lock. A missing signature keeps the file-lock path.
@@ -747,18 +740,11 @@ class JsonStore:
     def _read_single_card_snapshot(self, card_id, *, committed_only: bool = False):
         """Use an independently verified local commit, or the normal safe snapshot."""
         if _SNAPSHOT_REQUIRES_FILE_LOCK and sys.platform == "win32":
-            from .windows_state_verifier import verified_committed_file
+            from .committed_context import read_windows_card_snapshot
 
-            with self._lock:
-                cached = self._committed_card_source
-                if cached is not None:
-                    with self._process_lock.acquire(existing_only=True):
-                        with verified_committed_file(self._state_file, cached[1]) as verified:
-                            if verified is not None:
-                                result = cached[2].for_card(self, card_id)
-                                if verified.current():
-                                    return result
-                    self._committed_card_source = None
+            result = read_windows_card_snapshot(self, card_id, committed_only=committed_only)
+            if result is not None:
+                return result
         elif not _SNAPSHOT_REQUIRES_FILE_LOCK:
             from .readonly_context_snapshot import read_posix_committed_card_snapshot
 
@@ -891,22 +877,29 @@ class JsonStore:
                     and signature == self._read_cache_signature
                     and self._read_cache_bundle is not None
                 ):
-                    # A cash reader can finish an old decode after a writer primed
-                    # a newer bundle. Prove which bytes that bundle represents.
-                    source = self._cashbox_receipt_source
-                    if pending is None or (
-                        source is not None and self._cashbox_receipt_state_matches(source[0])
+                    if _SNAPSHOT_REQUIRES_FILE_LOCK:
+                        if self._digest_matches(self._cold_card_digest):
+                            return self._read_cache_bundle, self._bundle_signature(cached=True)
+                    elif (
+                        pending is None
+                        or self._cashbox_receipt_source is not None
+                        and self._cashbox_receipt_state_matches(self._cashbox_receipt_source[0])
                     ):
                         return self._read_cache_bundle, signature
                 if pending is not None and self._cashbox_receipt_state_matches(pending[0]):
                     state = pending[1]
                     self._validated_state_signature = signature
+                    self._validated_state_digest = pending[0].content_digest
                 else:
                     state = self._read_state()
                 if (
                     pending is not None
                     or not self._change_feed_initialized
                     or signature != self._change_feed_state_signature
+                    or (
+                        _SNAPSHOT_REQUIRES_FILE_LOCK
+                        and self._validated_state_digest != self._committed_state_digest
+                    )
                     or self._change_feed_store.has_pending_state_write()
                 ):
                     self._reconcile_change_feed_state_locked(state)
@@ -978,7 +971,7 @@ class JsonStore:
                 if self._read_cache_signature == self._validated_state_signature:
                     self._cold_card_signature = self._read_cache_signature
                 self._log_slow_operation("read_bundle", started_at)
-                return bundle, self._read_cache_signature
+                return bundle, self._bundle_signature(cached=True)
 
     def write_bundle(
         self,
@@ -998,7 +991,10 @@ class JsonStore:
         started_at = time.perf_counter()
         with self._lock:
             with self._process_lock.acquire():
-                if expected_signature is not None and expected_signature != self._state_signature():
+                if (
+                    expected_signature is not None
+                    and expected_signature != self._bundle_signature()
+                ):
                     raise StateWriteConflictError("Detached state no longer matches state.json.")
                 # The caller may already have mutated the cached domain objects. Drop
                 # their provenance before any fallible normalization or I/O so a
@@ -1108,12 +1104,12 @@ class JsonStore:
         started_at = time.perf_counter()
         with self._lock:
             with self._process_lock.acquire():
-                current_signature = self._state_signature()
+                current_signature = self._bundle_signature()
                 if (
                     source_bundle is not self._read_cache_bundle
                     or (expected_signature is not None and current_signature != expected_signature)
                     or current_signature is None
-                    or current_signature != self._read_cache_signature
+                    or current_signature != self._bundle_signature(cached=True)
                 ):
                     self._invalidate_read_cache()
                     record_timing("storage", (time.perf_counter() - started_at) * 1000)
@@ -1566,7 +1562,17 @@ class JsonStore:
                 raise FileNotFoundError("Файл состояния отсутствует.")
             return deepcopy(DEFAULT_STATE)
         try:
-            payload = self._decode_state(self._read_state_text())
+            raw = read_bytes_limited(
+                self._state_file, max_bytes=JSON_STORE_STATE_MAX_BYTES, label="state file"
+            )
+            # A subsequent feed reconciliation can read different bytes despite
+            # unchanged Windows timestamps. Bind the cache to this exact input.
+            digest = None
+            if preserve_corrupted and _SNAPSHOT_REQUIRES_FILE_LOCK:
+                digest = hashlib.sha256(raw).hexdigest()
+            text = raw.decode("utf-8")
+            del raw
+            payload = self._decode_state(text)
             if preserve_corrupted:
                 # Full normalization/feed publication may write every domain.
                 # Read-only snapshots validate just their requested domains and
@@ -1588,6 +1594,7 @@ class JsonStore:
             _validate_raw_financial_references(payload)
             _validate_cash_transaction_ids(payload)
             self._validated_state_signature = self._state_signature()
+            self._validated_state_digest = digest
         return payload
 
     @staticmethod
@@ -1600,13 +1607,6 @@ class JsonStore:
         if not isinstance(payload, dict):
             raise ValueError("state file must contain an object")
         return payload
-
-    def _read_state_text(self) -> str:
-        return read_text_limited(
-            self._state_file,
-            max_bytes=JSON_STORE_STATE_MAX_BYTES,
-            label="state file",
-        )
 
     def _corrupted_backup_path(self) -> Path:
         backup = self._state_file.with_suffix(".corrupted.json")
@@ -1723,13 +1723,15 @@ class JsonStore:
             == self._change_feed_state_signature
             == self._state_signature()
         ):
+            if _SNAPSHOT_REQUIRES_FILE_LOCK and not self._digest_matches(fingerprint):
+                raise StateWriteConflictError("File contents changed before no-op write.")
             # SQL confirmed these exact bytes were committed without a pending
             # outbox; the still-validated file already contains the requested state.
             record_timing("write", 0.0)
             record_timing("change_feed_commit", 0.0)
             if trusted_safe and serializer_provenance == [True]:
                 self._pending_committed_payload = payload
-            self._committed_state_digest = fingerprint
+            self._validated_state_digest = self._committed_state_digest = fingerprint
             return serialize_ms, 0.0
         temp_file = self._state_file.with_name(f".{self._state_file.name}.{uuid4().hex}.tmp")
         write_started_at = time.perf_counter()
@@ -1783,7 +1785,7 @@ class JsonStore:
                 (time.perf_counter() - feed_commit_started_at) * 1000,
             )
         self._validated_state_signature = written_signature
-        self._committed_state_digest = fingerprint
+        self._validated_state_digest = self._committed_state_digest = fingerprint
         if trusted_safe and serializer_provenance == [True]:
             self._pending_committed_payload = payload
         return serialize_ms, write_ms
@@ -1806,6 +1808,7 @@ class JsonStore:
         return hashlib.sha256(payload).hexdigest()
 
     def _invalidate_read_cache(self) -> None:
+        self._locked_search_snapshot = None
         self._pending_cashbox_state = None
         self._card_projection_cache.clear()
         self._read_cache_signature = None
@@ -1817,6 +1820,7 @@ class JsonStore:
         self._context_snapshots.clear()
         self._context_snapshot_state = None
         self._cold_card_signature = None
+        self._cold_card_digest = None
         self._committed_card_source = None
         self._pending_committed_payload = None
         self._trusted_card_versions.clear()
@@ -1863,6 +1867,7 @@ class JsonStore:
         state: dict,
     ) -> None:
         # A newly loaded or committed bundle retires all independent snapshots.
+        self._locked_search_snapshot = None
         self._pending_cashbox_state = None
         self._context_snapshot_signature = None
         self._context_snapshots.clear()
@@ -1870,6 +1875,7 @@ class JsonStore:
         self._repair_order_snapshot_signature = None
         self._repair_order_snapshot_cards = None
         self._cold_card_signature = None
+        self._cold_card_digest = self._validated_state_digest
         self._read_cache_signature = signature
         self._read_cache_bundle = bundle
         try:

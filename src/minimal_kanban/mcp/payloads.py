@@ -160,8 +160,11 @@ class ClientVehiclePayload(BaseModel):
     source_links_or_refs: list[str] | None = None
 
 
-class ClientProfilePayload(BaseModel):
-    client_type: Literal["person", "ip", "ooo", "company"] = "person"
+_ClientType = Literal["person", "ip", "ooo", "company"]
+
+
+class _ClientFields(BaseModel):
+    client_type: _ClientType | None = None
     last_name: str | None = Field(default=None, max_length=120)
     first_name: str | None = Field(default=None, max_length=120)
     middle_name: str | None = Field(default=None, max_length=120)
@@ -187,31 +190,12 @@ class ClientProfilePayload(BaseModel):
     vehicles: list[ClientVehiclePayload] | None = None
 
 
-class ClientPatchPayload(BaseModel):
-    client_type: Literal["person", "ip", "ooo", "company"] | None = None
-    last_name: str | None = Field(default=None, max_length=120)
-    first_name: str | None = Field(default=None, max_length=120)
-    middle_name: str | None = Field(default=None, max_length=120)
-    display_name: str | None = Field(default=None, max_length=160)
-    phone: str | None = Field(default=None, max_length=80)
-    phones: list[str] | None = Field(default=None, max_length=3)
-    email: str | None = Field(default=None, max_length=160)
-    emails: list[str] | None = Field(default=None, max_length=3)
-    comment: str | None = Field(default=None, max_length=2000)
-    legal_name: str | None = Field(default=None, max_length=160)
-    short_name: str | None = Field(default=None, max_length=160)
-    inn: str | None = Field(default=None, max_length=160)
-    kpp: str | None = Field(default=None, max_length=160)
-    ogrn: str | None = Field(default=None, max_length=160)
-    checking_account: str | None = Field(default=None, max_length=160)
-    bank_name: str | None = Field(default=None, max_length=160)
-    bik: str | None = Field(default=None, max_length=160)
-    correspondent_account: str | None = Field(default=None, max_length=160)
-    legal_address: str | None = Field(default=None, max_length=160)
-    actual_address: str | None = Field(default=None, max_length=160)
-    contact_person: str | None = Field(default=None, max_length=160)
-    contact_position: str | None = Field(default=None, max_length=160)
-    vehicles: list[ClientVehiclePayload] | None = None
+class ClientProfilePayload(_ClientFields):
+    client_type: _ClientType = "person"
+
+
+class ClientPatchPayload(_ClientFields):
+    pass
 
 
 def _deadline_part_value(value: Any, *, maximum: int) -> int:

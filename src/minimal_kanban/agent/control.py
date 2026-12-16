@@ -159,11 +159,9 @@ class AgentControlService:
 
     def agent_status(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         payload = payload or {}
-        self.trigger_scheduled_tasks(force=False)
-        pending_total = len(self._storage.list_tasks(limit=1000, statuses={"pending"}))
-        running_total = len(self._storage.list_tasks(limit=1000, statuses={"running"}))
-        status = self._storage.read_status()
-        schedules = self._storage.list_schedules()
+        queue, _ = self._storage.queue_summary()
+        status = self._storage.read_status(repair=False)
+        schedules = self._storage.list_schedules(repair=False)
         active_total = sum(1 for item in schedules if bool(item.get("active")))
         configured = bool(get_agent_openai_api_key())
         heartbeat_at = parse_datetime(str(status.get("last_heartbeat", "") or "").strip())
@@ -206,10 +204,7 @@ class AgentControlService:
                 "last_error": str(status.get("last_scheduler_error", "") or "").strip(),
             },
             "status": status,
-            "queue": {
-                "pending_total": pending_total,
-                "running_total": running_total,
-            },
+            "queue": queue,
             "scheduled": {
                 "total": len(schedules),
                 "active_total": active_total,
@@ -218,7 +213,8 @@ class AgentControlService:
             "recent_runs": self._storage.list_runs(
                 limit=self._normalize_limit(
                     payload.get("run_limit"), default=10, minimum=1, maximum=50
-                )
+                ),
+                repair=False,
             ),
         }
 
@@ -274,8 +270,11 @@ class AgentControlService:
         }
 
     def agent_scheduled_tasks(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-        self.trigger_scheduled_tasks(force=False)
-        tasks = [self._serialize_schedule(item) for item in self._storage.list_schedules()]
+        _, busy_ids = self._storage.queue_summary()
+        tasks = [
+            self._serialize_schedule(item, busy_ids=busy_ids)
+            for item in self._storage.list_schedules(repair=False)
+        ]
         return {"tasks": tasks, "meta": {"total": len(tasks)}}
 
     def save_agent_scheduled_task(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1429,7 +1428,9 @@ class AgentControlService:
         self._storage.update_schedule(task_id, **updates)
         return task
 
-    def _serialize_schedule(self, scheduled: dict[str, Any]) -> dict[str, Any]:
+    def _serialize_schedule(
+        self, scheduled: dict[str, Any], *, busy_ids: set[str] | None = None
+    ) -> dict[str, Any]:
         task_id = str(scheduled.get("id", "") or "").strip()
         scope_type = str(scheduled.get("scope_type", "all_cards") or "all_cards").strip().lower()
         interval_value = self._normalize_interval_value(scheduled.get("interval_value"))
@@ -1471,7 +1472,9 @@ class AgentControlService:
             "last_enqueued_at": str(scheduled.get("last_enqueued_at", "") or "").strip(),
             "last_task_id": str(scheduled.get("last_task_id", "") or "").strip(),
             "last_error": str(scheduled.get("last_error", "") or "").strip(),
-            "busy": self._storage.has_active_task_for_schedule(task_id),
+            "busy": task_id in busy_ids
+            if busy_ids is not None
+            else self._storage.has_active_task_for_schedule(task_id),
         }
 
     def _schedule_matches_card(

@@ -766,6 +766,7 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
         read_cases = (
             ("GET", "/api/get_board_snapshot?compact=0&include_archive=1", None),
             ("GET", "/api/get_cards?compact=0&include_archived=1", None),
+            ("GET", "/api/get_cards?compact=0&include_archived=1&limit=1&offset=0", None),
             ("GET", f"/api/get_card?card_id={card_id}", None),
             (
                 "POST",

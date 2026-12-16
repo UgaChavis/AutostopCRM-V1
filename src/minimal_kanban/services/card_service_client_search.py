@@ -401,15 +401,16 @@ class CardServiceClientSearchMixin:
         score = 0
         indexed = client_search_index.get(client.id, {})
         digits_blob = indexed.get("digits_blob", "")
-        direct_digit_values = indexed.get("direct_digit_values", set())
+        direct_digit_values = indexed.get("direct_digit_values")
         if direct_digit_values:
             if query_digits in direct_digit_values:
                 score += 1000
-            elif any(
-                query_digits in value or value in query_digits for value in direct_digit_values
-            ):
-                score += 200
-            if query_phone_variants.intersection(direct_digit_values):
+            else:
+                for value in direct_digit_values:
+                    if query_digits in value or value in query_digits:
+                        score += 200
+                        break
+            if not query_phone_variants.isdisjoint(direct_digit_values):
                 score += 1000
         if digits_blob and query_digits in digits_blob:
             score += 10

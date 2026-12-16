@@ -28,6 +28,19 @@ class ClientUpdateCasTests(CardServiceCase):
         )["client"]
         self.client_id = self.client["id"]
 
+    def test_unchanged_patch_keeps_revision_and_does_not_save(self):
+        before = self.state_file.read_bytes()
+        version = self.client["updated_at"]
+        with patch.object(self.service, "_save_bundle") as save:
+            for patch_data in ({}, {"comment": "ORIGINAL"}, {"patch": {"comment": " ORIGINAL "}}):
+                result = self.service.update_client(
+                    {"client_id": self.client_id, "expected_updated_at": version, **patch_data}
+                )
+                self.assertFalse(result["meta"]["changed"])
+                self.assertEqual(result["client"]["updated_at"], version)
+            save.assert_not_called()
+        self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_stale_version_rejects_without_file_or_event_changes(self):
         version = self.client["updated_at"]
         latest = self.service.update_client(

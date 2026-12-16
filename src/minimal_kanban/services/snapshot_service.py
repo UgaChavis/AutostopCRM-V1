@@ -227,7 +227,7 @@ class SnapshotService:
             compact_cards = self._validated_optional_bool(payload, "compact", default=False)
             bundle = self._store.read_bundle()
             cards = self._visible_cards(bundle["cards"], include_archived=include_archived)
-            cards, total_cards = card_sample(cards, payload, self._validated_limit)
+            cards, page = card_sample(cards, payload, self._validated_limit)
             viewer_username = self._viewer_username(payload)
             column_labels, event_counts = self._card_serialization_context(
                 cards,
@@ -247,9 +247,7 @@ class SnapshotService:
                 "meta": {
                     "include_archived": include_archived,
                     "compact": compact_cards,
-                    "total": total_cards,
-                    "returned": len(serialized_cards),
-                    "has_more": total_cards > len(serialized_cards),
+                    **page,
                 },
             }
 
@@ -257,25 +255,16 @@ class SnapshotService:
         result = self._get_board_snapshot(payload, prepared=False)
         if isinstance(result, PreparedSnapshotData):  # pragma: no cover - internal invariant
             raise RuntimeError("Prepared snapshot escaped the HTTP-only path.")
-        return project_operator_result(payload, result)
+        return result
 
     def get_board_snapshot_for_http(
         self, payload: dict | None = None
     ) -> dict | PreparedSnapshotData:
-        if operator_can_access_employees_cashboxes(payload):
-            return self._get_board_snapshot(payload, prepared=True)
-        result = self._get_board_snapshot(payload, prepared=False)
-        if isinstance(result, PreparedSnapshotData):  # pragma: no cover - internal invariant
-            raise RuntimeError("Prepared snapshot escaped the restricted HTTP path.")
-        return project_operator_result(payload, result)
+        return self._get_board_snapshot(payload, prepared=True)
 
-    def _get_board_snapshot(
-        self,
-        payload: dict | None,
-        *,
-        prepared: bool,
-    ) -> dict | PreparedSnapshotData:
-        payload = payload or {}
+    def _snapshot_view(
+        self, payload: dict
+    ) -> tuple[tuple[Any, ...], tuple[str | None, bool, bool, bool, int]]:
         compact_cards = self._validated_optional_bool(payload, "compact", default=False)
         include_archive = self._validated_optional_bool(payload, "include_archive", default=True)
         archive_limit = (
@@ -285,19 +274,29 @@ class SnapshotService:
             if include_archive
             else 0
         )
-        viewer_username = self._viewer_username(payload)
-        employees_cashboxes_access = operator_can_access_employees_cashboxes(payload)
-        cache_key = self._snapshot_cache.key(
-            viewer_username=viewer_username,
-            employees_cashboxes_access=employees_cashboxes_access,
+        viewer = self._viewer_username(payload)
+        can_view_private = operator_can_access_employees_cashboxes(payload)
+        receipt_revision = self._store.change_feed_store.card_receipt_revision(
+            normalize_actor_name(viewer, default="")
+        )
+        key = self._snapshot_cache.key(
+            viewer_username=viewer,
+            employees_cashboxes_access=can_view_private,
             compact_cards=compact_cards,
             include_archive=include_archive,
             archive_limit=archive_limit,
-        ) + (
-            self._store.change_feed_store.card_receipt_revision(
-                normalize_actor_name(viewer_username, default="")
-            ),
-        )
+        ) + (receipt_revision,)
+        return key, (viewer, can_view_private, compact_cards, include_archive, archive_limit)
+
+    def _get_board_snapshot(
+        self,
+        payload: dict | None,
+        *,
+        prepared: bool,
+    ) -> dict | PreparedSnapshotData:
+        payload = payload or {}
+        cache_key, view = self._snapshot_view(payload)
+        viewer_username, can_view_private, compact_cards, include_archive, archive_limit = view
         if compact_cards:
             signature = self._store._current_read_bundle_cache_signature()
             result = restore_compact_snapshot(
@@ -330,7 +329,7 @@ class SnapshotService:
                 cards + archive,
                 columns=bundle["columns"],
                 events=bundle["events"],
-                include_private=employees_cashboxes_access,
+                include_private=can_view_private,
             )
             revision = str((cache_entry or {}).get("revision") or "")
             if not revision:
@@ -368,7 +367,7 @@ class SnapshotService:
             serialized_settings = public_snapshot_settings(
                 bundle["settings"],
                 detach=True,
-                include_employees_cashboxes=employees_cashboxes_access,
+                include_employees_cashboxes=can_view_private,
             )
             meta = build_snapshot_meta(
                 archive_limit=archive_limit,
@@ -389,6 +388,9 @@ class SnapshotService:
                 "settings": serialized_settings,
                 "meta": meta,
             }
+            # Both the dictionary and the encoded HTTP response must be safe
+            # for the exact viewer, permission scope and receipt in cache_key.
+            result = project_operator_result(payload, result)
             entry = dict(cache_entry or {})
             entry.update(
                 {
@@ -420,33 +422,15 @@ class SnapshotService:
             return result
 
     def get_board_revision(self, payload: dict | None = None) -> dict:
+        # A file change only wakes the waiter. The revision read still validates
+        # the current bytes under the normal platform-specific locking rules.
         return watch_board_revision(
-            payload, self._current_board_revision, self._store._current_read_bundle_cache_signature
+            payload, self._current_board_revision, self._store._state_signature
         )
 
     def _current_board_revision(self, payload: dict) -> dict:
-        compact_cards = self._validated_optional_bool(payload, "compact", default=False)
-        include_archive = self._validated_optional_bool(payload, "include_archive", default=True)
-        archive_limit = (
-            self._validated_limit(
-                payload.get("archive_limit"), default=ARCHIVE_PREVIEW_LIMIT, maximum=50
-            )
-            if include_archive
-            else 0
-        )
-        viewer_username = self._viewer_username(payload)
-        employees_cashboxes_access = operator_can_access_employees_cashboxes(payload)
-        cache_key = self._snapshot_cache.key(
-            viewer_username=viewer_username,
-            employees_cashboxes_access=employees_cashboxes_access,
-            compact_cards=compact_cards,
-            include_archive=include_archive,
-            archive_limit=archive_limit,
-        ) + (
-            self._store.change_feed_store.card_receipt_revision(
-                normalize_actor_name(viewer_username, default="")
-            ),
-        )
+        cache_key, view = self._snapshot_view(payload)
+        viewer_username, can_view_private, compact_cards, include_archive, archive_limit = view
         signature = self._store._current_read_bundle_cache_signature()
         cache_entry = self._snapshot_cache.get(signature, cache_key)
         if cache_entry is not None:
@@ -473,7 +457,7 @@ class SnapshotService:
                     cards=cards,
                     archive=archive,
                     stickies=stickies,
-                    event_counts=_event_counts(events, include_private=employees_cashboxes_access),
+                    event_counts=_event_counts(events, include_private=can_view_private),
                     settings=bundle["settings"],
                     viewer_username=viewer_username,
                     compact_cards=compact_cards,
@@ -957,7 +941,7 @@ class SnapshotService:
         payload = payload or {}
         include_archived = self._validated_optional_bool(payload, "include_archived", default=False)
         limit = self._validated_limit(payload.get("limit"), default=20, maximum=100)
-        bundle = self._store._read_context_bundle_snapshot(domains=("events",))
+        bundle = self._store._read_context_bundle_snapshot(domains=("events",), for_search=True)
         columns = bundle["columns"]
         viewer_username = self._viewer_username(payload)
         query = self._validated_search_query(payload.get("query"))

@@ -3,6 +3,7 @@ from __future__ import annotations
 # Fixture import selects this checkout before importing application modules.
 # ruff: noqa: I001
 import json
+import os
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
@@ -10,6 +11,45 @@ from minimal_kanban.storage import json_store, readonly_context_snapshot
 
 
 class ClientSearchIndexingTests(CardServiceCase):
+    def test_compact_list_rechecks_file_and_keeps_search_separate(self) -> None:
+        self.service.create_client({"display_name": "SYNTHETIC AAA"})
+        # Simulate a cold reader after another process published the file.
+        self.store._committed_card_source = None
+        payload = {"include_stats": False, "limit": 35}
+        with (
+            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True),
+            patch.object(
+                json_store, "read_bytes_limited", wraps=json_store.read_bytes_limited
+            ) as read,
+            patch.object(self.store, "_decode_state", wraps=self.store._decode_state) as decode,
+        ):
+            first = self.service.list_clients(payload)["clients"][0]
+            self.assertEqual(first["name"], "SYNTHETIC AAA")
+            first["name"] = "SYNTHETIC MUTATION"
+            self.assertIn("stats", self.service.list_clients()["clients"][0])
+            second = self.service.list_clients(payload)["clients"][0]
+            self.assertEqual(second["name"], "SYNTHETIC AAA")
+            self.assertNotIn("stats", second)
+            self.assertEqual((read.call_count, decode.call_count), (3, 2))
+
+            original = self.state_file.stat()
+            raw = self.state_file.read_bytes()
+            self.state_file.write_bytes(raw.replace(b"SYNTHETIC AAA", b"SYNTHETIC BBB"))
+            os.utime(self.state_file, ns=(original.st_atime_ns, original.st_mtime_ns))
+            third = self.service.list_clients(payload)["clients"][0]
+            self.assertEqual(third["name"], "SYNTHETIC BBB")
+            self.assertEqual((read.call_count, decode.call_count), (4, 3))
+            read.side_effect = PermissionError
+            with self.assertRaises(PermissionError):
+                self.service.list_clients(payload)
+
+    def test_client_fingerprints_preserve_legacy_scalars(self) -> None:
+        values = [None, float("inf"), 1, 1.0, True, 2**90, "\ud800", "null"]
+        fingerprints = {
+            readonly_context_snapshot._client_fingerprint({"comment": value}) for value in values
+        }
+        self.assertEqual(len(fingerprints), len(values))
+
     def test_client_search_reuses_related_cards_for_selected_results(self) -> None:
         client = self.service.create_client(
             {
@@ -368,6 +408,36 @@ class ClientSearchIndexingTests(CardServiceCase):
         archived = next(c for c in bundle["cards"] if c.id == card["id"])
         self.assertIsNone(self.service._print_module_client(bundle, archived))
         self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_link_audit_ranks_each_query_once_and_projects_only_the_page(self) -> None:
+        phone = "+7 913 000-11-22"
+        for number in ("+7 913 000-11-23", phone, phone):
+            self.service.create_card(
+                {"title": "Диагностика", "vehicle_profile": {"customer_phone": number}}
+            )
+        self.service.create_client({"display_name": "Клиент", "phone": phone})
+        with (
+            patch.object(
+                self.service, "_rank_client_matches", wraps=self.service._rank_client_matches
+            ) as rank,
+            patch.object(
+                self.service,
+                "_manager_client_candidate_item",
+                wraps=self.service._manager_client_candidate_item,
+            ) as project,
+        ):
+            page = self.service.audit_client_links({"limit": 1, "offset": 1})
+        self.assertEqual(rank.call_count, 2)
+        self.assertEqual(project.call_count, 1)
+        self.assertEqual(page["meta"]["issue_counts"]["client_unlinked"], 3)
+        self.assertTrue(page["meta"]["has_more"])
+        self.assertNotIn("phone", page["cards"][0]["candidates"][0]["client"])
+        full = self.service.audit_client_links({"redact_private": False})
+        first, second, third = full["cards"]
+        self.assertFalse(third["candidates"])
+        self.assertTrue(first["candidates"][0]["client"]["phone"])
+        self.assertEqual(first["candidates"], second["candidates"])
+        self.assertIsNot(first["candidates"][0]["client"], second["candidates"][0]["client"])
 
     def test_audit_client_links_prepares_search_indexes_once(self) -> None:
         client = self.service.create_client(

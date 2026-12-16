@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -970,7 +971,10 @@ class AgentGatewayV2Tests(
         self.manager_register = self.manager_patch.start()
         self.addCleanup(self.manager_patch.stop)
         self.board_api = FakeBoardApi()
-        self.server = create_mcp_server(
+
+    @cached_property
+    def server(self):
+        return create_mcp_server(
             self.board_api,
             self.logger,
             host="127.0.0.1",

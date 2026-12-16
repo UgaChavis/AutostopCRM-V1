@@ -286,7 +286,7 @@ state.pendingCardClientId='';state.pendingCardClientVehicleId='';
 state.pendingCreateClientVehicleFromCard=false;
 state.activeCard.client_id='';state.activeCard.client_vehicle_id='';
 function requireCardLinkSettled(id){assert.equal(id,'A');}
-api=async(path,options)=>{calls.push({path,options});return {card:{id:'A'},meta:{response_mode:'compact'}};};
+api=async(path,options)=>{calls.push({path,options});return {card:{id:'A',updated_at:'v2'},meta:{response_mode:'compact'}};};
 const result=await persistCardPayload({title:'Changed title',description:'Changed description'});
 assert.equal(result.meta.response_mode,'compact');
 assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/update_card');

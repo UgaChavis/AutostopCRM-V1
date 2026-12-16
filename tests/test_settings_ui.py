@@ -18,7 +18,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import QApplication, QLineEdit, QMessageBox
 
@@ -279,6 +279,14 @@ class SettingsWindowIntegrationTests(unittest.TestCase):
         self.assertEqual(self.window.settings_button.accessibleName(), "Настройки")
         dialog.close()
 
+    def test_closed_settings_dialogs_are_released(self):
+        for _ in range(3):
+            QTimer.singleShot(0, lambda: self.window._settings_window.reject())
+            self.window.open_settings()
+            self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            self.assertIsNone(self.window._settings_window)
+            self.assertEqual(self.window.findChildren(SettingsWindow), [])
+
     def test_connect_gpt_button_opens_settings_and_wizard(self) -> None:
         settings = self.settings_service.load()
         saved = self.settings_service.save(
@@ -312,6 +320,7 @@ class SettingsWindowIntegrationTests(unittest.TestCase):
         build_dialog.assert_called_once_with()
         single_shot.assert_called_once_with(0, dialog.open_chatgpt_wizard)
         dialog.exec.assert_called_once_with()
+        dialog.deleteLater.assert_called_once_with()
 
     def test_connect_runtime_starts_once_without_blocking_ui_thread(self) -> None:
         settings = self.settings_service.load()

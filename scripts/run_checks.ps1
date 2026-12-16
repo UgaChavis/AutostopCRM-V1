@@ -77,6 +77,7 @@ $managedEnvironmentNames = @(
     "PYTHONUTF8",
     "TEMP",
     "TMP",
+    "RUNNER_TEMP",
     "COVERAGE_FILE",
     "QT_QPA_PLATFORM",
     "QTWEBENGINE_DISABLE_SANDBOX",
@@ -120,6 +121,8 @@ try {
     [void](New-Item -ItemType Directory -Path $ciFixtureTemp -ErrorAction Stop)
     $env:TEMP = $ciFixtureTemp
     $env:TMP = $ciFixtureTemp
+    # Nested cohorts need a short parent outside the per-run Python cache.
+    $env:RUNNER_TEMP = $tempRoot
     $env:PYTHONUTF8 = "1"
     $env:COVERAGE_FILE = Join-Path $ciPycachePath ".coverage"
     $env:QT_QPA_PLATFORM = "offscreen"

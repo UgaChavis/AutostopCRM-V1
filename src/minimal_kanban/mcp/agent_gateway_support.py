@@ -333,6 +333,37 @@ def _cursor_offset(cursor: str | None) -> int:
         return 0
 
 
+def _board_digest_page(
+    data: Any, *, offset: int, limit: int | None
+) -> tuple[list[dict[str, Any]], int] | None:
+    """Validate the whole page before using its row count to advance the cursor."""
+    cards = data.get("cards") if isinstance(data, dict) else data
+    page = data.get("meta", {}) if isinstance(data, dict) else {}
+    if not isinstance(cards, list) or not isinstance(page, dict):
+        return None
+    total = page.get("total", len(cards) if limit is None else None)
+    if type(total) is not int or total < 0:
+        return None
+    start = page.get("offset", 0)
+    returned = page.get("returned", len(cards))
+    # A legacy endpoint may have ignored both limit and offset.
+    expected = total
+    if limit is not None and ("offset" in page or len(cards) != total):
+        expected = min(limit, max(0, total - offset))
+    more = offset + len(cards) < total
+    if (
+        type(start) is not int
+        or start != offset
+        or type(returned) is not int
+        or returned != len(cards)
+        or returned != expected
+        or page.get("has_more", more) is not more
+        or not all(isinstance(card, dict) for card in cards)
+    ):
+        return None
+    return cards, total
+
+
 def _selected_fields(fields: list[str] | None) -> tuple[str, ...]:
     if not fields:
         return DEFAULT_CARD_FIELDS

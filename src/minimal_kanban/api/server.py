@@ -674,7 +674,7 @@ class HttpResponseWriter:
         ):
             headers["Content-Encoding"] = "gzip"
             headers["Vary"] = "Accept-Encoding"
-            return gzip.compress(body), headers
+            return gzip.compress(body, compresslevel=6), headers
         if content_type.startswith("application/json"):
             headers["Vary"] = "Accept-Encoding"
         return body, headers
@@ -1625,18 +1625,15 @@ class JsonRouteDispatcher:
                         request_id=request_id,
                     )
                 else:
-                    result = project_operator_result(
-                        payload,
-                        result,
-                        include_payroll=route in EMPLOYEES_READ_PERMISSION_ROUTES
-                        or route == "/api/list_employees",
-                    )
-                    body = _json_response(
-                        ok=True,
-                        data=result,
-                        error=None,
-                        request_id=request_id,
-                    )
+                    # SnapshotService filters before caching either representation.
+                    if route != "/api/get_board_snapshot":
+                        result = project_operator_result(
+                            payload,
+                            result,
+                            include_payroll=route in EMPLOYEES_READ_PERMISSION_ROUTES
+                            or route == "/api/list_employees",
+                        )
+                    body = _json_response(ok=True, data=result, error=None, request_id=request_id)
                 app_duration_ms = max(perf_counter() - started_at, 0.0) * 1000
                 server_timing = performance_trace.server_timing(app_duration_ms=app_duration_ms)
                 response_body, extra_headers = handler._prepare_response_body(

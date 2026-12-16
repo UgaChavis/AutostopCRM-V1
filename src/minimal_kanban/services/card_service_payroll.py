@@ -6,6 +6,7 @@ from collections.abc import Iterable, Sequence
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Any
 
 from .. import models as model_helpers
@@ -28,7 +29,7 @@ from ..operator_permissions import (
     EMPLOYEES_READ_ACCESS_PERMISSION,
     operator_has_permission,
 )
-from ..repair_order import REPAIR_ORDER_STATUS_CLOSED, RepairOrder, RepairOrderRow
+from ..repair_order import REPAIR_ORDER_STATUS_CLOSED, RepairOrder, RepairOrderRow, _format_decimal
 from ..vehicle_profile import normalize_license_plate
 from .card_service_dashboard import DASHBOARD_VISIBLE_FIELD, is_administrative_position
 from .card_service_salary_ledger import CardServiceSalaryLedgerMixin
@@ -1918,7 +1919,6 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
         month = self._validated_payroll_month(payload.get("month"))
         with self._lock:
             bundle = self._store.read_bundle()
-            employees = self._employees_from_settings(bundle["settings"])
             operator_session = payload.get("_operator_session")
             can_read_payroll = isinstance(operator_session, dict) and operator_has_permission(
                 operator_session, EMPLOYEES_READ_ACCESS_PERMISSION
@@ -1943,7 +1943,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                                 else {}
                             ),
                         }
-                        for employee in employees
+                        for employee in self._employees_from_settings(bundle["settings"])
                     ],
                     "month": month,
                     "summary": {},
@@ -2390,11 +2390,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
         return parsed
 
     def _format_payroll_decimal(self, value: Decimal) -> str:
-        quantized = value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        text = format(quantized, "f")
-        if "." in text:
-            text = text.rstrip("0").rstrip(".")
-        return text or "0"
+        return _format_decimal(value)
 
     def _normalized_payroll_term(
         self,
@@ -2948,9 +2944,11 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             if normalized is None:
                 continue
             accruals.append(normalized)
+        # Several employees can share a shift time. Reuse its key only within this sort.
+        sort_time = lru_cache(maxsize=128)(self._repair_order_sortable_datetime)
         accruals.sort(
             key=lambda item: (
-                self._repair_order_sortable_datetime(item.get("created_at")),
+                sort_time(item["created_at"]),
                 item.get("id") or "",
             )
         )

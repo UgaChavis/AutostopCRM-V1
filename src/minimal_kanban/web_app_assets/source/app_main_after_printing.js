@@ -894,14 +894,6 @@
           if (!isCurrent() || !data) return false;
           const savedCard = data?.card || null;
           saveChanged = data?.meta?.changed === true && !savedCard?.is_unread && !savedCard?.has_unseen_update;
-          if (savedCard) {
-            applySavedCardLocalPatch(savedCard, {
-              cardIsFull: data?.meta?.response_mode !== 'compact',
-              payload,
-            });
-          } else {
-            rememberCardModalCleanState(payload);
-          }
           saveSucceeded = true;
           setStatus('КАРТОЧКА СОХРАНЕНА.', false);
           return true;

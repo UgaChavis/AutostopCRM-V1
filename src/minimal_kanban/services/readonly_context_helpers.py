@@ -5,6 +5,7 @@ from copy import deepcopy
 
 from ..models import normalize_actor_name, parse_datetime
 from ..storage.json_store import StateFileCorruptedError
+from .errors import ServiceError
 from .operator_visibility import visible_audit_event_sources, visible_audit_events
 
 
@@ -211,9 +212,26 @@ def detached_card_response(card, read_warnings):
 def card_sample(cards, payload, validated_limit):
     """Bound card projection while retaining the full visible total."""
     total = len(cards)
+    offset = 0
+    page = {"total": total}
     if payload.get("limit") is not None:
-        cards = cards[: validated_limit(payload.get("limit"), default=20, maximum=100)]
-    return cards, total
+        limit = validated_limit(payload["limit"], default=20, maximum=100)
+        offset = payload.get("offset", 0)
+        try:
+            if isinstance(offset, str) and offset.isdecimal():
+                offset = int(offset)
+            if type(offset) is not int or offset < 0:
+                raise ValueError
+        except ValueError:
+            raise ServiceError(
+                "validation_error",
+                "Смещение должно быть неотрицательным целым числом.",
+                details={"field": "offset"},
+            ) from None
+        cards = cards[offset : offset + limit]
+        page["offset"] = offset
+    page.update(returned=len(cards), has_more=offset + len(cards) < total)
+    return cards, page
 
 
 def get_card_context(service, payload):

@@ -22,7 +22,7 @@ from minimal_kanban.mcp.agent_gateway_support import (
 )
 from minimal_kanban.mcp.client import BoardApiClient, BoardApiTransportError
 from minimal_kanban.mcp.server import create_mcp_server
-from minimal_kanban.services.card_service import CardService
+from minimal_kanban.services.card_service import CardService, ServiceError
 from minimal_kanban.storage.json_store import JsonStore
 from tests.test_agent_gateway_v2 import (
     GATEWAY_ENV,
@@ -94,10 +94,23 @@ class ServerErrorAfterCreateBoard(CreateRecoveryBoard):
             return client._request("/api/create_card", arguments)
 
 
+def synthetic_card_service(case, base):
+    logger = logging.getLogger(case.id())
+    store = JsonStore(state_file=base / "state.json", logger=logger)
+    case.addCleanup(store.close)
+    return CardService(
+        store,
+        logger,
+        attachments_dir=base / "attachments",
+        repair_orders_dir=base / "repair-orders",
+    )
+
+
 class GatewayStabilityFixTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
         # Keep global application/maintenance reads isolated on every platform;
         # clearing USERPROFILE without APPDATA makes Path.home fail on Windows.
         env = patch.dict("os.environ", {**GATEWAY_ENV, "APPDATA": directory.name}, clear=True)
@@ -469,29 +482,174 @@ class GatewayStabilityFixTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("Synthetic case", search.call_args.kwargs["query"])
         self.assertEqual(2, search.call_args.kwargs["limit"])
 
+    async def test_digest_pages_match_visible_order_and_serialize_each_card_once(self):
+        service = synthetic_card_service(self, self.base)
+        for index in range(6):
+            created = service.create_card({"title": f"Synthetic {index}"})["card"]
+        service.archive_card(
+            {"card_id": created["id"], "expected_updated_at": created["updated_at"]}
+        )
+        board = BoardApiClient("http://127.0.0.1:1")
+        server, _ = self.server(board)
+        digest = server._tool_manager.get_tool("agent_board_digest")
+
+        def request(path, payload):
+            self.assertEqual(path, "/api/get_cards")
+            return {"ok": True, "data": service.get_cards(payload), "meta": {"request_id": "test"}}
+
+        async def page(offset, archived):
+            result = await digest.run(
+                {"cursor": str(offset), "limit": 2, "include_archived": archived, "fields": ["id"]},
+                convert_result=False,
+            )
+            self.assertTrue(result.structuredContent["ok"])
+            return result.structuredContent
+
+        snapshot = service._snapshot_service
+        with patch.object(board, "_request", side_effect=request) as read:
+            for archived, total in ((False, 5), (True, 6)):
+                full = board.get_cards(include_archived=archived)["data"]["cards"]
+                self.assertEqual(len(full), total)
+                combined = []
+                with patch.object(
+                    snapshot, "_serialize_card", wraps=snapshot._serialize_card
+                ) as emit:
+                    for offset in (0, 2, 4, 6):
+                        response = await page(offset, archived)
+                        self.assertEqual(read.call_args.args[1]["offset"], offset)
+                        self.assertEqual(read.call_args.args[1]["limit"], 2)
+                        self.assertEqual(response["summary"]["total"], total)
+                        self.assertEqual(response["page"]["has_more"], offset + 2 < total)
+                        self.assertEqual(
+                            response["page"]["next_cursor"],
+                            str(offset + 2) if offset + 2 < total else None,
+                        )
+                        combined.extend(response["data"]["cards"])
+                    self.assertEqual(emit.call_count, total)
+                self.assertEqual(combined, [{"id": card["id"]} for card in full])
+
+            # Numeric cursors refer to the current board, even when its order changes.
+            first = await page(0, False)
+            service.create_card({"title": "New first card"})
+            changed = await page(first["page"]["next_cursor"], False)
+            current = board.get_cards()["data"]["cards"]
+            self.assertEqual(changed["summary"]["total"], 6)
+            self.assertEqual(changed["data"]["cards"], [{"id": c["id"]} for c in current[2:4]])
+
+    async def test_digest_never_marks_an_inconsistent_page_complete(self):
+        board = FakeBoardApi()
+        server, _ = self.server(board)
+        digest = server._tool_manager.get_tool("agent_board_digest")
+        one = [{"id": "card-1"}]
+        for cards, meta in (
+            ([], {"total": 3}),
+            (one, {"has_more": True}),
+            (one, {"total": 1}),
+            (one, {"total": 3, "returned": 2}),
+            (one, {"total": 3, "has_more": False}),
+            (one, {"total": 3, "offset": True}),
+            ([None], {"total": 2}),
+        ):
+            data = {"cards": cards, "meta": {"offset": 1, **meta}}
+            with (
+                self.subTest(data=data),
+                patch.object(board, "get_cards", return_value={"ok": True, "data": data}),
+            ):
+                result = await digest.run({"cursor": "1", "limit": 1}, convert_result=False)
+                self.assertFalse(result.structuredContent["ok"])
+                self.assertEqual(result.structuredContent["data"]["cards"], [])
+                self.assertIsNone(result.structuredContent["page"]["next_cursor"])
+
+    async def test_digest_first_page_without_total_recovers_from_complete_legacy_read(self):
+        board = FakeBoardApi()
+        server, _ = self.server(board)
+        first, full = board.get_cards(limit=1), board.get_cards()
+        for response in (first, full):
+            del response["data"]["meta"]
+        with patch.object(board, "get_cards", side_effect=[first, full]):
+            result = await server._tool_manager.get_tool("agent_board_digest").run(
+                {"limit": 1, "fields": ["id"]}, convert_result=False
+            )
+        self.assertTrue(result.structuredContent["ok"])
+        self.assertEqual(result.structuredContent["summary"]["total"], 3)
+        self.assertEqual(result.structuredContent["page"]["next_cursor"], "1")
+
+    async def test_digest_slices_first_legacy_page_when_limit_was_ignored(self):
+        board = FakeBoardApi()
+        server, _ = self.server(board)
+        full = board.get_cards()
+        del full["data"]["meta"]["offset"]
+        with patch.object(board, "get_cards", return_value=full) as read:
+            result = await server._tool_manager.get_tool("agent_board_digest").run(
+                {"limit": 1, "fields": ["id"]}, convert_result=False
+            )
+        read.assert_called_once()
+        self.assertEqual(result.structuredContent["data"]["cards"], [{"id": "card-0"}])
+        self.assertEqual(result.structuredContent["page"]["next_cursor"], "1")
+
+    async def test_digest_rejects_legacy_first_page_when_offset_was_ignored(self):
+        board = FakeBoardApi()
+        server, _ = self.server(board)
+        old_page = board.get_cards(limit=1)
+        old_page["data"]["meta"].pop("offset")
+        with patch.object(board, "get_cards", return_value=old_page):
+            result = await server._tool_manager.get_tool("agent_board_digest").run(
+                {"cursor": "1", "limit": 1}, convert_result=False
+            )
+        self.assertFalse(result.structuredContent["ok"])
+        self.assertIn("board_digest_offset_unsupported", result.structuredContent["warnings"])
+        self.assertEqual(result.structuredContent["data"]["cards"], [])
+        self.assertIsNone(result.structuredContent["page"]["next_cursor"])
+
+    async def test_digest_slices_a_complete_legacy_read_when_offset_is_unsupported(self):
+        board = FakeBoardApi()
+        server, _ = self.server(board)
+        first, full = board.get_cards(limit=1), board.get_cards()
+        for response in (first, full):
+            response["data"]["meta"].pop("offset")
+        with patch.object(board, "get_cards", side_effect=[first, full]) as read:
+            result = await server._tool_manager.get_tool("agent_board_digest").run(
+                {"cursor": "1", "limit": 1, "fields": ["id"]}, convert_result=False
+            )
+        self.assertNotIn("limit", read.call_args.kwargs)
+        self.assertEqual(result.structuredContent["data"]["cards"], [{"id": "card-1"}])
+        self.assertEqual(result.structuredContent["page"]["next_cursor"], "2")
+
 
 class BoundedCardSampleTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.service = synthetic_card_service(self, Path(directory.name))
+
     def test_limit_is_applied_before_serialization_and_default_keeps_all_cards(self):
-        with tempfile.TemporaryDirectory() as folder:
-            base = Path(folder)
-            logger = logging.getLogger(self.id())
-            service = CardService(
-                JsonStore(state_file=base / "state.json", logger=logger),
-                logger,
-                attachments_dir=base / "attachments",
-                repair_orders_dir=base / "repair-orders",
-            )
-            for index in range(5):
-                service.create_card({"title": f"Synthetic {index}", "actor_name": "ALICE"})
-            snapshot = service._snapshot_service
-            with patch.object(
-                snapshot, "_serialize_cards_payload", wraps=snapshot._serialize_cards_payload
-            ) as serialize:
-                result = service.get_cards({"compact": True, "limit": 2, "actor_name": "ALICE"})
-            self.assertEqual(2, len(result["cards"]))
-            self.assertEqual(5, result["meta"]["total"])
-            self.assertTrue(result["meta"]["has_more"])
-            self.assertEqual(2, len(serialize.call_args.args[0]))
-            legacy = service.get_cards({"compact": True, "actor_name": "ALICE"})
-            self.assertEqual(5, len(legacy["cards"]))
-            self.assertFalse(legacy["meta"]["has_more"])
+        for index in range(5):
+            self.service.create_card({"title": f"Synthetic {index}", "actor_name": "ALICE"})
+        options = {"compact": True, "actor_name": "ALICE"}
+        legacy = self.service.get_cards(options)
+        self.assertEqual(len(legacy["cards"]), 5)
+        self.assertFalse(legacy["meta"]["has_more"])
+        self.assertNotIn("offset", legacy["meta"])
+        self.assertEqual(len(self.service.get_cards({**options, "offset": 2})["cards"]), 5)
+        snapshot = self.service._snapshot_service
+        with patch.object(
+            snapshot, "_serialize_cards_payload", wraps=snapshot._serialize_cards_payload
+        ) as serialize:
+            result = self.service.get_cards({**options, "limit": 2, "offset": "1"})
+        self.assertEqual(
+            [c["id"] for c in result["cards"]], [c["id"] for c in legacy["cards"][1:3]]
+        )
+        self.assertEqual(result["meta"]["total"], 5)
+        self.assertTrue(result["meta"]["has_more"])
+        self.assertEqual(len(serialize.call_args.args[0]), 2)
+        last = self.service.get_cards({**options, "limit": 2, "offset": 4})
+        self.assertEqual(last["meta"]["returned"], 1)
+        self.assertFalse(last["meta"]["has_more"])
+        self.assertFalse(self.service.get_cards({**options, "limit": 2, "offset": 5})["cards"])
+
+    def test_card_offset_must_be_a_non_negative_integer(self):
+        for offset in (-1, 1.5, True, "2a", "2.5", None, "9" * 5000):
+            with self.subTest(offset=offset), self.assertRaises(ServiceError) as error:
+                self.service.get_cards({"limit": 2, "offset": offset})
+            self.assertEqual(error.exception.code, "validation_error")
+            self.assertEqual(error.exception.details["field"], "offset")

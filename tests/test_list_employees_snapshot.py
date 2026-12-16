@@ -333,6 +333,25 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         after_write = self.service.list_employees({"month": "2026-09"})
         self.assertEqual(after_write["employees"][0]["balance_total"], "123.45")
 
+    def test_shift_sort_reuses_equal_times_only_within_one_read(self) -> None:
+        shift = {"employee_id": "test", "amount_minor": 100}
+        settings = {
+            "employee_shift_accruals": [
+                dict(shift, id="b", created_at="2026-09-16T12:00:00+07:00"),
+                dict(shift, id="c", created_at="2026-09-16T04:00:00+00:00"),
+                dict(shift, id="a", created_at="2026-09-16T12:00:00+07:00"),
+            ]
+        }
+        with patch.object(
+            self.service,
+            "_repair_order_sortable_datetime",
+            wraps=self.service._repair_order_sortable_datetime,
+        ) as sort_time:
+            for call_count in (2, 4):
+                rows = self.service._employee_shift_accruals_from_settings(settings)
+                self.assertEqual([row["id"] for row in rows], ["c", "a", "b"])
+                self.assertEqual(sort_time.call_count, call_count)
+
     def test_list_employees_is_identical_with_cold_and_warm_datetime_parse_cache(self) -> None:
         employee = self.service.save_employee(
             {

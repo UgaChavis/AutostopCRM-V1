@@ -45,8 +45,42 @@ class DetachedBatchTests(unittest.TestCase):
             previous = {"cards": list(reversed(state["cards"]))}
             self.assertEqual(detached_context(orjson.dumps(state), state, previous), state)
 
+    def test_event_retention_aligns_batches_but_still_checks_nested_changes(self):
+        old = {"events": [{"id": str(i), "details": [i]} for i in range(130)]}
+        state = orjson.loads(orjson.dumps(old))
+        events = state["events"]
+        del events[:2]
+        events.extend([{"id": "130"}, {"id": "131"}])
+        events[65]["details"].append("edited")
+        saved = orjson.dumps(state)
+        current = detached_context(saved, state, old)
+        events[65]["details"].clear()
+        self.assertEqual(current, orjson.loads(saved))
+        self.assertIs(current["events"][0], old["events"][2])
+        self.assertIsNot(current["events"][65], old["events"][67])
+
 
 class ColdCardTests(CardServiceCase):
+    def test_private_indexes_follow_verified_rows_and_retire_changed_references(self):
+        from minimal_kanban.storage.readonly_context_snapshot import CommittedCardSource
+
+        state = {"cards": [], "clients": [{"id": "A"}], "events": [{"id": "1", "card_id": "B"}]}
+        first = CommittedCardSource(self.store, orjson.loads(orjson.dumps(state)))
+        state["cards"].append({"id": "B"})
+        snapshot = detached_context(orjson.dumps(state), state, first.context_state)
+        second = CommittedCardSource(self.store, snapshot, previous=first)
+        self.assertIs(second._clients, first._clients)
+        self.assertIs(second._events_by_card, first._events_by_card)
+        self.assertIsNot(second._contexts, first._contexts)
+        state["clients"][0]["id"] = "C"
+        state["events"][0]["card_id"] = "D"
+        snapshot = detached_context(orjson.dumps(state), state, second.context_state)
+        third = CommittedCardSource(self.store, snapshot, previous=second)
+        self.assertEqual(list(third._clients), ["C"])
+        self.assertEqual(list(third._events_by_card), ["D"])
+        self.assertEqual(list(second._clients), ["A"])
+        self.assertEqual(list(second._events_by_card), ["B"])
+
     def test_validated_generation_is_detached_and_replaced_on_external_change(self):
         from unittest.mock import patch
 

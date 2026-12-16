@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 import tempfile
 import unittest
@@ -148,6 +149,18 @@ class CardSearchIndexTests(unittest.TestCase):
             "search-card-1",
             [row["id"] for row in self.service.search_cards({"query": "search-card-1"})["cards"]],
         )
+
+    def test_locked_search_scopes_the_snapshot_and_rechecks_same_size_edits(self):
+        with patch("minimal_kanban.storage.json_store._SNAPSHOT_REQUIRES_FILE_LOCK", True):
+            self.service.search_clients({"query": "Tiida"})
+            self.assertTrue(self.service.search_cards({"query": "K12B"})["cards"])
+            self.service.search_clients({"query": "Tiida"})
+            self.assertTrue(self.service.search_cards({"query": "K12B"})["cards"])
+            before = self.state_file.stat()
+            self.state_file.write_bytes(self.state_file.read_bytes().replace(b"K12B", b"Z99A"))
+            os.utime(self.state_file, ns=(before.st_atime_ns, before.st_mtime_ns))
+            self.assertFalse(self.service.search_cards({"query": "K12B"})["cards"])
+            self.assertTrue(self.service.search_cards({"query": "Z99A"})["cards"])
 
     def test_filter_only_skips_normalization_and_clock_filters_remain_live(self) -> None:
         snapshots = self.service._snapshot_service

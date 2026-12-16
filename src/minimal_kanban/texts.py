@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 APP_DISPLAY_NAME = "AutoStop CRM"
 
 STARTUP_ERROR_TITLE = "Ошибка запуска"
@@ -26,3 +28,8 @@ BUTTON_HIDE_SECRET = "Скрыть"
 BUTTON_COPY = "Копировать"
 
 TOOLTIP_SETTINGS = "Открыть настройки интеграции с ChatGPT, OpenAI и MCP"
+
+
+def normalize_text(value, *, default: str = "", limit: int | None = None) -> str:
+    text = str(value or "").strip() or default
+    return text if limit is None else text[:limit]

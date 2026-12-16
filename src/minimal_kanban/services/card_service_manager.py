@@ -79,13 +79,7 @@ class CardServiceManagerMixin:
             offset = self._validated_integral_number(payload.get("offset", 0), field="offset")
             if offset < 0:
                 self._fail("validation_error", "Смещение не может быть отрицательным.")
-            client_search_index = self._client_search_index_for(clients)
-            related_fields_by_client_id = self._client_related_vehicle_fields_index_for(
-                clients, cards
-            )
-            related_search_index_by_client_id = self._client_related_search_index(
-                related_fields_by_client_id
-            )
+            candidates = {}
             for card in cards:
                 issues = self._client_role_issues(card, clients_by_id.get(card.client_id))
                 if not issues:
@@ -97,31 +91,35 @@ class CardServiceManagerMixin:
                     if not (card.archived or card.client_id)
                     else ""
                 )
-                matches = (
-                    [
-                        {
-                            "score": score,
-                            "client": self._manager_client_candidate_item(
-                                client, redact_private=redact_private
-                            ),
-                        }
-                        for score, client in self._rank_client_matches(
-                            clients,
-                            query,
-                            cards,
-                            client_search_index=client_search_index,
-                            related_fields_by_client_id=related_fields_by_client_id,
-                            related_search_index_by_client_id=related_search_index_by_client_id,
-                        )[:candidate_limit]
-                        if score > 1
-                    ]
-                    if query
-                    else []
+                if query:
+                    candidates[query] = []
+                items.append((card, issues, query))
+
+            # Match each distinct query once. Even off-page matches affect the sort.
+            if candidates:
+                client_search_index = self._client_search_index_for(clients)
+                related_fields_by_client_id = self._client_related_vehicle_fields_index_for(
+                    clients, cards
                 )
-                items.append((card, issues, query, matches))
-            items.sort(key=lambda row: (row[0].archived, not row[3]))
+                related_search_index_by_client_id = self._client_related_search_index(
+                    related_fields_by_client_id
+                )
+                for query in candidates:
+                    ranked = self._rank_client_matches(
+                        clients,
+                        query,
+                        cards,
+                        client_search_index=client_search_index,
+                        related_fields_by_client_id=related_fields_by_client_id,
+                        related_search_index_by_client_id=related_search_index_by_client_id,
+                    )
+                    candidates[query] = [
+                        (score, client) for score, client in ranked[:candidate_limit] if score > 1
+                    ]
+
+            items.sort(key=lambda row: (row[0].archived, not candidates.get(row[2])))
             page = []
-            for card, issues, query, matches in items[offset : offset + limit]:
+            for card, issues, query in items[offset : offset + limit]:
                 item = self._manager_card_item(card, column_labels, now=now)
                 if redact_private:
                     for field in ("heading", "title", "vehicle", "column_label"):
@@ -132,7 +130,15 @@ class CardServiceManagerMixin:
                 item["archived"] = card.archived
                 item["issues"] = issues
                 item["client_link_query"] = self._manager_redact_private_text(query)
-                item["candidates"] = matches
+                item["candidates"] = [
+                    {
+                        "score": score,
+                        "client": self._manager_client_candidate_item(
+                            client, redact_private=redact_private
+                        ),
+                    }
+                    for score, client in candidates.get(query, ())
+                ]
                 page.append(item)
             return {
                 "cards": page,

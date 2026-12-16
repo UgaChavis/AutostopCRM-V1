@@ -11,8 +11,10 @@ from unittest.mock import MagicMock, patch
 from tests.services_case import CardServiceCase
 from minimal_kanban.agent.control import AgentControlService
 from minimal_kanban.agent.runner import AgentRunner
+from minimal_kanban.agent.storage import AgentStorage
 from minimal_kanban.agent.tools import AgentToolExecutor
 from minimal_kanban.api.route_registry import build_service_routes
+from minimal_kanban.api.server import ApiServer
 from minimal_kanban.mcp.client import BoardApiClient
 from minimal_kanban.services.errors import ServiceError
 
@@ -104,6 +106,53 @@ class AgentContextReadonlyTests(CardServiceCase):
         self.assertIn("Synthetic client", result["repair_order_text"]["text"])
         self.assertTrue(self.calls[0][1]["read_only"])
         self.assertEqual(before, self.snapshot())
+
+    def test_agent_reads_leave_overdue_schedule_untouched_in_both_modes(self):
+        for center in (False, True):
+            with (
+                self.subTest(center=center),
+                patch.dict("os.environ", {"AUTOSTOP_AUTOMATION_CENTER_ENABLED": str(int(center))}),
+            ):
+                self.service.attach_agent_control(None)
+                routes = ApiServer(self.service, self.logger)._make_handler().ROUTES
+                status = routes["/api/agent_status"]
+                schedules = routes["/api/agent_scheduled_tasks"]
+                run = routes["/api/run_agent_scheduled_task"]
+                self.assertFalse(status({})["agent"]["available"])
+                self.assertEqual(schedules({})["tasks"], [])
+
+                storage = AgentStorage(Path(self.temp_dir.name) / f"agent-{center}")
+                control = AgentControlService(storage)
+                control.bind_board_service(self.service)
+                self.service.attach_agent_control(control)
+                storage.upsert_schedule(
+                    {
+                        "id": "due",
+                        "active": True,
+                        "schedule_type": "once",
+                        "prompt": "Synthetic task",
+                        "next_run_at": "2000-01-01T00:00:00+00:00",
+                    }
+                )
+                before = self.snapshot()
+                for _ in range(2):
+                    self.assertEqual(status({})["queue"]["pending_total"], 0)
+                    self.assertTrue(schedules({})["tasks"][0]["active"])
+                after = self.snapshot()
+                changed = [
+                    key for key in before.keys() | after.keys() if before.get(key) != after.get(key)
+                ]
+                self.assertEqual(changed, [])
+                if center:
+                    with self.assertRaises(ServiceError) as error:
+                        run({"task_id": "due"})
+                    self.assertEqual(error.exception.code, "agent_scheduler_deprecated")
+                    self.assertEqual(before, self.snapshot())
+                else:
+                    self.assertFalse(run({"task_id": "due"})["meta"]["already_running"])
+                    self.assertTrue(run({"task_id": "due"})["meta"]["already_running"])
+                    self.assertEqual(len(storage.list_tasks()), 1)
+                    self.assertTrue(schedules({})["tasks"][0]["busy"])
 
     def test_scope_prompt_read_preserves_order_and_artifacts(self):
         before = self.snapshot()

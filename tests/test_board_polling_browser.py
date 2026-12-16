@@ -197,6 +197,40 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertTrue(all("statistics" not in item for item in data["cashboxes"]))
         self.assertTrue(self.page.locator("#cashboxesButton").is_hidden())
 
+    def test_open_card_switches_pending_board_timer_to_modal_interval(self):
+        self.page.clock.install()
+        self.load_board()
+        self.page.evaluate("""() => {
+            window.polls = [];
+            refreshSnapshotRevision = async ({watch = false} = {}) => polls.push(watch);
+            startSnapshotPolling();
+            pushModal('card', els.cardModal);
+        }""")
+        self.page.clock.run_for(1000)
+        self.assertEqual(self.page.evaluate("polls"), [])
+        self.page.clock.run_for(15000)
+        self.assertEqual(self.page.evaluate("polls"), [False])
+        self.page.evaluate("popModal('card')")
+        self.page.clock.run_for(500)
+        self.assertEqual(self.page.evaluate("polls"), [False, True])
+
+    def test_late_watch_defers_changed_snapshot_until_card_closes(self):
+        self.load_board()
+        reply = {"ok": True, "data": {"revision": "changed", "meta": {"watch_supported": True}}}
+        self.page.route("**/api/get_board_revision?**", lambda route: route.fulfill(json=reply))
+        self.page.evaluate("""async () => {
+            window.originalRevision = state.lastSnapshotRevision;
+            window.snapshots = 0;
+            refreshSnapshot = async () => snapshots++;
+            const pending = refreshSnapshotRevision({watch: true});
+            pushModal('card', els.cardModal);
+            await pending;
+        }""")
+        self.assertTrue(self.page.evaluate("state.lastSnapshotRevision === originalRevision"))
+        self.assertEqual(self.page.evaluate("snapshots"), 0)
+        self.page.evaluate("popModal('card'); refreshSnapshotRevision({watch: true})")
+        self.assertEqual(self.page.evaluate("snapshots"), 1)
+
     def test_closing_profile_advances_only_the_board_timer(self):
         self.page.clock.install()
         self.load_board()
@@ -219,7 +253,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
             lambda route: route.fulfill(json={"ok": True, "data": {"revision": "test"}}),
         )
         with self.page.expect_request("**/api/get_board_revision?**") as request:
-            self.page.clock.run_for(2500)
+            self.page.clock.run_for(1000)
         self.assertIn("wait_revision=", request.value.url)
 
     def test_resume_coalesces_revision_and_late_failure_cannot_affect_new_session(self) -> None:

@@ -7,7 +7,7 @@ import os
 import tempfile
 import threading
 from copy import deepcopy
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,6 +64,34 @@ class RepairOrderReadSafetyTests(CardServiceCase):
             for path in root.rglob("*")
             if path.is_file()
         }
+
+    def test_open_new_order_still_detaches_cash_for_payment_sync(self):
+        card_id = self.service.create_card({"title": "New order"})["card"]["id"]
+        original, _ = self.store.read_bundle_with_signature()
+        cash = original["cashboxes"], original["cash_transactions"]
+        with patch("minimal_kanban.services.bundle_draft.deepcopy", wraps=deepcopy) as clone:
+            result = self.service.get_repair_order({"card_id": card_id})
+
+        self.assertTrue(result["meta"]["created"])
+        for source in cash:
+            self.assertTrue(any(call.args[0] is source for call in clone.call_args_list))
+
+    def test_open_existing_order_cleans_comment_without_copying_cash_or_inventory(self):
+        bundle = self.store.read_bundle()
+        card = next(item for item in bundle["cards"] if item.id == self.card_id)
+        card.repair_order.comment = card.description
+        self.store.write_bundle(**bundle)
+        original, _ = self.store.read_bundle_with_signature()
+        skipped = original["cashboxes"], original["cash_transactions"], original["inventory_items"]
+        stored = next(item for item in original["cards"] if item.id == self.card_id)
+        with patch("minimal_kanban.services.bundle_draft.deepcopy", wraps=deepcopy) as clone:
+            result = self.service.get_repair_order({"card_id": self.card_id})
+
+        self.assertFalse(result["meta"]["created"])
+        self.assertEqual(result["repair_order"]["comment"], "")
+        self.assertEqual(stored.repair_order.comment, card.description)
+        for source in skipped:
+            self.assertFalse(any(call.args[0] is source for call in clone.call_args_list))
 
     def test_list_handles_extreme_dates_without_writes(self):
         bundle = self.store.read_bundle()
@@ -126,7 +154,14 @@ class RepairOrderReadSafetyTests(CardServiceCase):
                     self.service._repair_order_sortable_datetime(value)
 
     def test_list_propagates_unexpected_sort_overflow(self):
-        for parsed in (None, datetime(2025, 1, 1), datetime(1, 1, 2, 12), datetime(9999, 12, 30)):
+        # The business parser returns aware datetimes. Naive boundary years
+        # would invoke the host's local-time conversion before the injected failure.
+        for parsed in (
+            None,
+            datetime(2025, 1, 1, tzinfo=UTC),
+            datetime(1, 1, 2, 12, tzinfo=UTC),
+            datetime(9999, 12, 30, tzinfo=UTC),
+        ):
             with (
                 self.subTest(parsed=parsed),
                 patch.object(

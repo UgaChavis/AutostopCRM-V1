@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ctypes
-import mmap
 import os
 import stat
 import sys
@@ -67,6 +66,16 @@ class _VerifiedFile:
             return False
 
 
+def _matches_payload(handle, payload: bytes) -> bool:
+    """Compare every byte through the pinned handle with bounded temporary memory."""
+    offset = 0
+    while chunk := handle.read(256 * 1024):
+        if not payload.startswith(chunk, offset):
+            return False
+        offset += len(chunk)
+    return offset == len(payload)
+
+
 @contextmanager
 def verified_committed_file(path, payload):
     """Yield a pinned verified file, or None when verification is unavailable.
@@ -76,7 +85,6 @@ def verified_committed_file(path, payload):
     retain the normal locked snapshot path.
     """
     handle = None
-    mapping = None
     verified = None
     try:
         try:
@@ -89,17 +97,11 @@ def verified_committed_file(path, payload):
                 and payload
             ):
                 candidate = _VerifiedFile(path, handle, _identity(initial))
-                if candidate.current():
-                    mapping = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
-                    if len(mapping) == len(payload) and mapping.find(payload) == 0:
-                        verified = candidate
+                if candidate.current() and _matches_payload(handle, payload):
+                    verified = candidate
         except (MemoryError, OSError, OverflowError, ValueError):
             verified = None
         yield verified
     finally:
-        try:
-            if mapping is not None:
-                mapping.close()
-        finally:
-            if handle is not None:
-                handle.close()
+        if handle is not None:
+            handle.close()

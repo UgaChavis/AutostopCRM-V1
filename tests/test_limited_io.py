@@ -62,6 +62,28 @@ class LimitedIoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "state is too large"):
             read_bytes_limited(path, max_bytes=limit, label="state")
 
+    def test_reusing_bytes_checks_every_chunk_and_actual_end_of_file(self) -> None:
+        reference = b"a" * (2 * 64 * 1024) + b"end"
+        path = Mock(spec=Path)
+        path.stat.return_value = SimpleNamespace(st_size=len(reference))
+        for actual in (
+            reference,
+            b"b" + reference[1:],
+            reference[:-1] + b"!",
+            reference[: 64 * 1024],
+            reference + b"!",
+        ):
+            path.open.return_value = io.BytesIO(actual)
+            result = read_bytes_limited(
+                path, max_bytes=len(reference) + 1, label="state", reuse=reference
+            )
+            self.assertEqual(result, actual)
+            if actual == reference:
+                self.assertIs(result, reference)
+        path.open.return_value = io.BytesIO(reference + b"!")
+        with self.assertRaisesRegex(ValueError, "state is too large"):
+            read_bytes_limited(path, max_bytes=len(reference), label="state", reuse=reference)
+
     def test_read_preserves_utf8_across_chunk_boundaries_and_rejects_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

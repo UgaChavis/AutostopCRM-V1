@@ -89,6 +89,7 @@ class ClientsReopenRefreshBrowserTests(UiBrowserTestCase):
 
     def test_reopen_shows_cached_rows_and_refreshes_without_losing_selected_draft(self):
         first, second = self.prepare()
+        self.page.evaluate("() => { window.originalClientRows = [...els.clientsList.children]; }")
         self.page.locator('[data-close="clients"]').click()
         created = self.runtime.service.create_client({"display_name": "SYNTHETIC OTHER OPERATOR"})[
             "client"
@@ -98,6 +99,11 @@ class ClientsReopenRefreshBrowserTests(UiBrowserTestCase):
         self.page.locator("#clientsButton").click()
         self.page.wait_for_timeout(150)
         self.assertEqual(len(held), 1)
+        self.assertTrue(
+            self.page.evaluate(
+                "originalClientRows.every((row, i) => row === els.clientsList.children[i])"
+            )
+        )
         self.assertEqual(self.page.locator(f'#clientsList [data-client-id="{first}"]').count(), 1)
         self.assertEqual(self.page.locator(f'#clientsList [data-client-id="{created}"]').count(), 0)
         self.assertIn("ЗАГРУЗКА", self.page.locator("#clientsMeta").inner_text())

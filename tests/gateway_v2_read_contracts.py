@@ -101,7 +101,12 @@ class GatewayV2ReadContractTestsMixin:
 
 
 def fake_board_cards(
-    self, *, include_archived: bool = False, compact: bool = True, limit: int | None = None
+    self,
+    *,
+    include_archived: bool = False,
+    compact: bool = True,
+    limit: int | None = None,
+    offset: int = 0,
 ) -> dict:
     cards = [
         {
@@ -125,6 +130,9 @@ def fake_board_cards(
     ]
     return {
         "ok": True,
-        "data": {"cards": cards if limit is None else cards[:limit]},
+        "data": {
+            "cards": cards if limit is None else cards[offset : offset + limit],
+            "meta": {"total": len(cards), "offset": offset},
+        },
         "meta": {"compact": compact},
     }

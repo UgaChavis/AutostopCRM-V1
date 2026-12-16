@@ -475,7 +475,7 @@
     }
 
     const SNAPSHOT_POLL_INTERVAL_MS = 8000;
-    const SNAPSHOT_WATCH_DELAY_MS = 2400;
+    const SNAPSHOT_WATCH_DELAY_MS = 500;
     const SNAPSHOT_POLL_MODAL_INTERVAL_MS = 15000;
     const SNAPSHOT_POLL_HIDDEN_INTERVAL_MS = 120000;
     const API_READ_RETRY_LIMIT = 1;
@@ -1854,27 +1854,9 @@
       const vehicleProfile = payload?.vehicle_profile && typeof payload.vehicle_profile === 'object'
         ? payload.vehicle_profile
         : (sourceCard?.vehicle_profile && typeof sourceCard.vehicle_profile === 'object' ? sourceCard.vehicle_profile : {});
-      const vehicleProfileCompact = payload?.vehicle_profile_compact && typeof payload.vehicle_profile_compact === 'object'
-        ? aiCompactPickFields(payload.vehicle_profile_compact, [
-          'make_display',
-          'model_display',
-          'production_year',
-          'mileage',
-          'vin',
-          'engine_model',
-          'gearbox_model',
-          'drivetrain',
-          'display_name',
-          'has_any_data',
-          'source_summary',
-          'source_confidence',
-          'data_completion_state',
-          'manual_fields',
-          'autofilled_fields',
-          'tentative_fields',
-          'warnings',
-        ])
-        : null;
+      const compactProfileSource = payload?.vehicle_profile_compact && typeof payload.vehicle_profile_compact === 'object'
+        ? payload.vehicle_profile_compact
+        : vehicleProfile;
       const repairOrderLabel = aiChatContextRepairOrderLabel(activeRepairOrder);
       const keyFields = [
         cardVehicle ? { key: 'vehicle', label: 'Машина', value: cardVehicle } : null,
@@ -1918,27 +1900,12 @@
         wall_digest_available: Boolean(digest?.has_wall),
         attachment_count: finiteNonNegativeNumber(sourceCard?.attachment_count),
         events_count: finiteNonNegativeNumber(sourceCard?.events_count),
-        vehicle_profile_compact: vehicleProfileCompact || (vehicleProfile && typeof vehicleProfile === 'object'
-          ? aiCompactPickFields(vehicleProfile, [
-            'make_display',
-            'model_display',
-            'production_year',
-            'mileage',
-            'vin',
-            'engine_model',
-            'gearbox_model',
-            'drivetrain',
-            'display_name',
-            'has_any_data',
-            'source_summary',
-            'source_confidence',
-            'data_completion_state',
-            'manual_fields',
-            'autofilled_fields',
-            'tentative_fields',
-            'warnings',
-          ])
-          : null),
+        vehicle_profile_compact: aiCompactPickFields(compactProfileSource, [
+          'make_display', 'model_display', 'production_year', 'mileage', 'vin',
+          'engine_model', 'gearbox_model', 'drivetrain', 'display_name', 'has_any_data',
+          'source_summary', 'source_confidence', 'data_completion_state',
+          'manual_fields', 'autofilled_fields', 'tentative_fields', 'warnings',
+        ]),
       };
     }
 
@@ -4655,13 +4622,13 @@
       syncDesktopClientProfile();
       if (state.clientsLoaded && !String(state.clientsQuery || '').trim()) {
         maybeOpenModal(els.clientsModal, true);
-        renderClientsList();
         if (!state.clients.length && !state.clientsActiveId && !state.clientsActiveProfile) renderClientProfileEmptyState();
+        else if (!syncClientsListSelection()) renderClientsList();
         loadClients({ reopenRefresh: true });
         return;
       }
       if (!state.clients.length && !state.clientsActiveId && !state.clientsActiveProfile) renderClientProfileEmptyState();
-      if (els.clientsList) els.clientsList.innerHTML = '<div class="empty">ЗАГРУЗКА КЛИЕНТОВ...</div>';
+      if (state.clientsLoaded && els.clientsList) els.clientsList.innerHTML = '<div class="empty">ЗАГРУЗКА КЛИЕНТОВ...</div>';
       maybeOpenModal(els.clientsModal, true);
       await loadClients({ openModal: false });
     }
@@ -10940,8 +10907,7 @@
     }
 
     function repairOrderDirtyComparisonPayload(order = readRepairOrderFromForm()) {
-      const normalized = normalizeRepairOrder(order);
-      const { payment_summary, ...comparison } = normalized;
+      const { payment_summary, ...comparison } = order;
       return comparison;
     }
 
@@ -10954,15 +10920,18 @@
       syncRepairOrderSaveDirtyState();
     }
 
-    function repairOrderModalHasUnsavedChanges() {
+    function repairOrderModalHasUnsavedChanges(rows) {
       if (!els.repairOrderModal?.classList.contains('is-open')) return false;
       if (state.repairOrderSaveInFlight) return false;
       const initialKey = String(state.repairOrderInitialPayloadKey || '');
-      return Boolean(initialKey && initialKey !== repairOrderModalPayloadKey());
+      return Boolean(initialKey && initialKey !== repairOrderModalPayloadKey(readRepairOrderFromForm(rows)));
     }
 
-    function syncRepairOrderSaveDirtyState() {
-      const hasUnsavedChanges = repairOrderModalHasUnsavedChanges();
+    let pendingRepairOrderCheck = null;
+
+    function syncRepairOrderSaveDirtyState(rows) {
+      pendingRepairOrderCheck = null;
+      const hasUnsavedChanges = repairOrderModalHasUnsavedChanges(rows);
       if (!els.repairOrderSaveButton) return;
       els.repairOrderSaveButton.classList.toggle('is-dirty', hasUnsavedChanges);
       els.repairOrderSaveButton.setAttribute(
@@ -10974,8 +10943,16 @@
         : 'Сохранить заказ-наряд';
     }
 
-    function scheduleRepairOrderSaveDirtyStateSync() {
-      requestAnimationFrame(syncRepairOrderSaveDirtyState);
+    function scheduleRepairOrderSaveDirtyStateSync(rows) {
+      if (pendingRepairOrderCheck) {
+        pendingRepairOrderCheck.rows = rows;
+        return;
+      }
+      const check = { rows };
+      pendingRepairOrderCheck = check;
+      requestAnimationFrame(() => {
+        if (pendingRepairOrderCheck === check) syncRepairOrderSaveDirtyState(check.rows);
+      });
     }
 
     function emptyRepairOrderRow(overrides = {}) {
@@ -11719,20 +11696,19 @@
     }
 
     function repairOrderIsFullyPaid(order) {
-      const normalized = normalizeRepairOrder(order);
-      const subtotal = repairOrderRoundMoney(
-        repairOrderRowsTotalValue(normalized.works) + repairOrderRowsTotalValue(normalized.materials)
-      );
-      const summary = repairOrderSummaryValue(subtotal, normalized.payments);
-      return summary.cash_due <= 0;
+      return normalizeRepairOrder(order).payment_summary.cash_due <= 0;
     }
 
     function syncRepairOrderCloseButtonState(order = null) {
-      const normalized = normalizeRepairOrder(order || readRepairOrderFromForm());
+      const normalized = order ? normalizeRepairOrder(order) : readRepairOrderFromForm();
+      renderRepairOrderCloseButton(normalized.status, normalized.payment_summary);
+    }
+
+    function renderRepairOrderCloseButton(status, summary) {
       const verificationPending = repairOrderNeedsVerification();
       const writeBlocked = state.repairOrderLoading || state.repairOrderWriteReady === false;
       const closeAvailable = !verificationPending && !writeBlocked
-        && (normalized.status === 'closed' || repairOrderIsFullyPaid(normalized));
+        && (status === 'closed' || summary.cash_due <= 0);
       els.repairOrderCloseButton.disabled = !closeAvailable;
       els.repairOrderCloseButton.dataset.closeAvailable = closeAvailable ? 'true' : 'false';
       els.repairOrderCloseButton.title = closeAvailable
@@ -12286,12 +12262,15 @@
       setStatus('ИНДИВИДУАЛЬНОЕ НАЧИСЛЕНИЕ СТРОКИ СБРОШЕНО.', false);
     }
 
-    function syncRepairOrderSectionTotals(section) {
+    function syncRepairOrderSectionTotals(section, rows) {
       const body = repairOrderRowsBody(section);
       let subtotal = 0;
       Array.from(body.querySelectorAll('tr[data-repair-order-row]')).forEach((row) => {
         const normalized = readRepairOrderRowElement(row);
+        rows?.push(normalized);
         const totalValue = repairOrderResolvedRowTotalValue(normalized);
+        subtotal += totalValue ?? (repairOrderParseNumber(normalized.total) ?? 0);
+        if (row.dataset.repairOrderTotalRaw === normalized.total) return;
         const hasDisplayTotal = totalValue !== null || Boolean(normalized.total);
         row.dataset.repairOrderTotalRaw = normalized.total;
         const totalCell = row.querySelector('[data-repair-order-row-total]');
@@ -12299,7 +12278,6 @@
           totalCell.textContent = hasDisplayTotal ? repairOrderFormatMoney(totalValue ?? normalized.total) : '-';
           totalCell.dataset.empty = hasDisplayTotal ? 'false' : 'true';
         }
-        subtotal += totalValue ?? (repairOrderParseNumber(normalized.total) ?? 0);
       });
       const roundedSubtotal = repairOrderRoundMoney(subtotal);
       document.querySelectorAll('[data-repair-order-total="' + section + '"]').forEach((node) => {
@@ -12309,8 +12287,9 @@
     }
 
     function syncRepairOrderTotals() {
-      const worksTotal = syncRepairOrderSectionTotals('works');
-      const materialsTotal = syncRepairOrderSectionTotals('materials');
+      const rows = { works: [], materials: [] };
+      const worksTotal = syncRepairOrderSectionTotals('works', rows.works);
+      const materialsTotal = syncRepairOrderSectionTotals('materials', rows.materials);
       const subtotal = repairOrderRoundMoney(worksTotal + materialsTotal);
       syncRepairOrderPaymentMethodFromPayments();
       const summary = repairOrderSummaryValue(subtotal, state.repairOrderPayments);
@@ -12336,7 +12315,8 @@
       document.querySelectorAll('[data-repair-order-total-block="taxes"]').forEach((node) => {
         node.classList.toggle('is-hidden', summary.taxes_and_fees === 0);
       });
-      syncRepairOrderCloseButtonState();
+      renderRepairOrderCloseButton(els.repairOrderStatus.dataset.status, summary);
+      return rows;
     }
 
     function renderRepairOrderPayments({ syncTotals = true } = {}) {
@@ -12796,7 +12776,7 @@
       rememberRepairOrderModalCleanState(normalized);
     }
 
-    function readRepairOrderFromForm() {
+    function readRepairOrderFromForm(rows) {
       const paymentMethod = repairOrderPaymentMethodFromPayments(state.repairOrderPayments, 'cash');
       syncRepairOrderPaymentMethod(paymentMethod);
       const payments = (state.repairOrderPayments || []).map((item, index) => normalizeRepairOrderPayment({
@@ -12822,8 +12802,8 @@
         client_information: els.repairOrderComment.value,
         note: els.repairOrderNote.value,
         tags: state.repairOrderTags,
-        works: readRepairOrderRows('works'),
-        materials: readRepairOrderRows('materials'),
+        works: rows?.works ?? readRepairOrderRows('works'),
+        materials: rows?.materials ?? readRepairOrderRows('materials'),
       });
     }
 
@@ -14944,8 +14924,15 @@
       if (!(state.boardRenderedCards instanceof WeakMap)) state.boardRenderedCards = new WeakMap();
       const previous = new Map(Array.from(currentList.children).map((node) => [node.dataset.cardId, node]));
       const models = cards.map((card) => {
-        // Only the root position controls ordering rather than card presentation.
-        const { position, ...presentation } = card;
+        // Ordering and live timer visuals are updated in place. Keep the deadline and timer state.
+        const {
+          position, remaining_seconds, remaining_ratio, remaining_display,
+          deadline_progress_ratio, deadline_progress_percent, deadline_progress_bucket,
+          deadline_progress_step_percent, deadline_heat_color, deadline_heat_border_color,
+          deadline_heat_ring_color, deadline_heat_glow_color, status, indicator, is_blinking,
+          ...presentation
+        } = card;
+        if (!Number.isFinite(Date.parse(card.deadline_timestamp))) presentation.remaining_seconds = remaining_seconds;
         const signature = JSON.stringify([variant, presentation]);
         const node = previous.get(String(card.id));
         return { card, signature, node: node && state.boardRenderedCards.get(node) === signature ? node : null };
@@ -15301,6 +15288,8 @@
             || mutationGeneration !== state.boardMutationGeneration) return;
           const nextRevision = String(data?.revision || data?.meta?.revision || '');
           if (!nextRevision || nextRevision !== String(previousRevision)) {
+            // Leave the old revision in place for the next modal or board poll.
+            if (watch && (document.hidden || hasOpenWorkspaceModal())) return;
             await refreshSnapshot(false, { retryRead: false });
             return;
           }
@@ -15706,7 +15695,8 @@
         state.pollHandle = null;
         void refreshOperatorProfileIfDue();
         try {
-          if (active && !document.hidden && !hasOpenWorkspaceModal()) {
+          if (active) {
+            if (document.hidden || hasOpenWorkspaceModal()) return;
             await refreshSnapshotRevision({ watch: true });
           } else {
             await refreshSnapshotRevision();
@@ -17620,8 +17610,8 @@
           }
         }
       }
-      if (target.closest('tr[data-repair-order-row]')) syncRepairOrderTotals();
-      scheduleRepairOrderSaveDirtyStateSync();
+      const rows = target.closest('tr[data-repair-order-row]') ? syncRepairOrderTotals() : null;
+      scheduleRepairOrderSaveDirtyStateSync(rows);
     }
 
     function saveRepairOrderDraft() {

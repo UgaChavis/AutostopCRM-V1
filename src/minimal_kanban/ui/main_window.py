@@ -364,14 +364,23 @@ class MainWindow(QMainWindow):
         self._publish_connector_files(settings)
 
     def open_settings(self) -> None:
-        dialog = self.build_settings_window()
-        dialog.exec()
+        self._run_settings_dialog()
 
     def open_chatgpt_setup(self) -> None:
         self._ensure_publication_runtime_for_connect()
+        self._run_settings_dialog(wizard=True)
+
+    def _run_settings_dialog(self, *, wizard: bool = False) -> None:
         dialog = self.build_settings_window()
-        QTimer.singleShot(0, dialog.open_chatgpt_wizard)
-        dialog.exec()
+        try:
+            if wizard:
+                QTimer.singleShot(0, dialog.open_chatgpt_wizard)
+            dialog.exec()
+        finally:
+            if self._settings_window is dialog:
+                self._settings_window = None
+            if isValid(dialog):
+                dialog.deleteLater()
 
     def _open_once_after_start(self) -> None:
         if self._auto_open_done:

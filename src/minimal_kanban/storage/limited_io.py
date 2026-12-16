@@ -40,7 +40,10 @@ def read_text_limited(path: Path, *, max_bytes: int, label: str) -> str:
     return read_bytes_limited(path, max_bytes=max_bytes, label=label).decode("utf-8")
 
 
-def read_bytes_limited(path: Path, *, max_bytes: int, label: str) -> bytes:
+def read_bytes_limited(
+    path: Path, *, max_bytes: int, label: str, reuse: bytes | None = None
+) -> bytes:
+    """Read every byte, reusing a known immutable prefix only after comparison."""
     max_bytes = _normalize_max_bytes(max_bytes, label=label)
     if path.stat().st_size > max_bytes:
         raise ValueError(f"{label} is too large")
@@ -56,8 +59,14 @@ def read_bytes_limited(path: Path, *, max_bytes: int, label: str) -> bytes:
             bytes_read += len(chunk)
             if bytes_read > max_bytes:
                 raise ValueError(f"{label} is too large")
+            if reuse is not None:
+                offset = bytes_read - len(chunk)
+                if reuse.startswith(chunk, offset):
+                    continue
+                chunks.append(reuse[:offset])
+                reuse = None
             chunks.append(chunk)
-    return b"".join(chunks)
+    return reuse[:bytes_read] if reuse is not None else b"".join(chunks)
 
 
 def copy_file_limited(source_path: Path, target_path: Path, *, max_bytes: int, label: str) -> int:

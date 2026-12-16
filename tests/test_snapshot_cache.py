@@ -126,7 +126,6 @@ class SnapshotCacheTests(unittest.TestCase):
             self.assertTrue(resume.wait(5))
 
         with (
-            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False),
             patch.object(board_watch.time, "sleep", side_effect=pause),
             ThreadPoolExecutor(max_workers=1) as pool,
         ):
@@ -147,10 +146,7 @@ class SnapshotCacheTests(unittest.TestCase):
         view = self._compact_view()
         revision = self.service.get_board_revision(view)["revision"]
         watching = dict(view, wait_revision=revision)
-        with (
-            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False),
-            patch.object(board_watch, "_BOARD_WAIT_SECONDS", 0),
-        ):
+        with patch.object(board_watch, "_BOARD_WAIT_SECONDS", 0):
             result = self.service.get_board_revision(watching)
             self.assertEqual(result["revision"], revision)
             self.assertTrue(result["meta"]["watch_supported"])
@@ -303,6 +299,30 @@ class SnapshotCacheTests(unittest.TestCase):
             self.assertEqual(self.store.read_bundle()["cards"][0].title, "After!")
             self.assertEqual(self.service.get_board_snapshot(view)["cards"][0]["title"], "After!")
             self.assertNotEqual(self.service.get_board_revision(view)["revision"], revision)
+
+    def test_windows_same_metadata_edit_invalidates_prepared_board_and_revision(self):
+        view = self._compact_view()
+        with patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True):
+            self._create_card(title="Before")
+            original = self.service.get_board_snapshot_for_http(view)
+            revision = self.service.get_board_revision(view)["revision"]
+            signature = self.store._state_signature()
+            raw = self.state_file.read_bytes()
+            edited = raw.replace(b'"title":"Before"', b'"title":"After!"')
+            self.assertNotEqual(raw, edited)
+            self.state_file.write_bytes(edited)
+            # Windows creation time and a restored mtime can both remain unchanged.
+            with patch.object(self.store, "_state_signature", return_value=signature):
+                current = self.service.get_board_revision(view)["revision"]
+                prepared = self.service.get_board_snapshot_for_http(view)
+                public = self.service.get_board_snapshot(view)
+        self.assertNotEqual(current, revision)
+        self.assertIsNot(prepared, original)
+        self.assertEqual(public["meta"]["revision"], current)
+        self.assertEqual(public["cards"][0]["title"], "After!")
+        self.assertEqual(
+            json.loads(prepared.render(generated_at=public["meta"]["generated_at"])), public
+        )
 
     def test_ctime_change_rejects_stale_bundle_writes(self) -> None:
         for cached in (False, True):
@@ -586,6 +606,42 @@ class SnapshotCacheTests(unittest.TestCase):
         card = next(item for item in public["cards"] if item["id"] == card_id)
         self.assertEqual(card["title"], "Snapshot cache card")
 
+    def test_prepared_data_is_filtered_once_per_permission_scope_before_caching(self):
+        self._create_card()
+        view = self._compact_view()
+        restricted = {**view, "_operator_session": {"permissions": []}}
+        serialize = self.snapshot_service._serialize_cards_payload
+
+        def with_private_fields(*args, **kwargs):
+            cards = serialize(*args, **kwargs)
+            for card in cards:
+                card["extra"] = [{"salary_amount": "private", "name": "public"}]
+            return cards
+
+        with (
+            patch.object(self.snapshot_service, "_serialize_cards_payload", with_private_fields),
+            patch.object(snapshot_service_module.time, "monotonic", return_value=100.0),
+            patch.object(
+                snapshot_service_module,
+                "project_operator_result",
+                wraps=snapshot_service_module.project_operator_result,
+            ) as project,
+        ):
+            for query in (view, restricted, view, restricted):
+                prepared = self.service.get_board_snapshot_for_http(query)
+                self.assertIsInstance(prepared, PreparedSnapshotData)
+                direct = self.service.get_board_snapshot(query)
+                body = json.loads(prepared.render(generated_at=direct["meta"]["generated_at"]))
+                self.assertEqual(body, direct)
+                row = {"name": "public"}
+                if query is view:
+                    row["salary_amount"] = "private"
+                self.assertEqual(direct["cards"][0]["extra"], [row])
+                direct["cards"][0]["extra"].clear()
+            # Revision hashing separately filters each stored card.
+            snapshots = [call for call in project.call_args_list if "cards" in call.args[1]]
+            self.assertEqual([call.args[0] for call in snapshots], [view, restricted])
+
     def test_warm_http_snapshots_use_current_file_while_writer_holds_both_locks(self) -> None:
         self._create_card()
         full = self._compact_view()
@@ -615,11 +671,12 @@ class SnapshotCacheTests(unittest.TestCase):
                 full_read = pool.submit(read, full)
                 restricted_read = pool.submit(read, restricted)
                 self.assertIs(full_read.result(timeout=2), full_before)
-                self.assertEqual(restricted_read.result(timeout=2), restricted_before)
+                self.assertIs(restricted_read.result(timeout=2), restricted_before)
             finally:
                 release.set()
             writer.result(timeout=5)
-            self.assertEqual(len(read(restricted)["cards"]), 2)
+            refreshed = json.loads(read(restricted).render(generated_at="2026-01-01T00:00:00Z"))
+            self.assertEqual(len(refreshed["cards"]), 2)
             self.assertIsNot(read(full), full_before)
 
     def test_compact_snapshot_cache_expires_after_monotonic_ttl(self) -> None:

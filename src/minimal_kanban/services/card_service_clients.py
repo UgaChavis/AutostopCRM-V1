@@ -75,13 +75,12 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         payload = payload or {}
         limit = self._validated_limit(payload.get("limit"), default=200, maximum=1000)
         include_stats = self._validated_optional_bool(payload, "include_stats", default=True)
-        bundle = (
-            self._store._read_context_bundle_snapshot(
-                domains=("clients", "client_search", "client_search_cards")
-            )
+        domains = (
+            ("clients", "client_search", "client_search_cards")
             if include_stats
-            else self._store._read_context_bundle_snapshot(domains=("clients", "client_search"))
+            else ("clients", "client_search")
         )
+        bundle = self._store._read_context_bundle_snapshot(domains=domains, for_search=True)
         clients = bundle["clients"]
         for client in clients:
             bundle.require_client_sort_key(client)
@@ -527,7 +526,6 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             merged["id"] = client.id
             merged["created_at"] = client.created_at
             next_client = ClientProfile.from_dict(merged)
-            self._touch_client(next_client)
             existing_ids = {vehicle.id for vehicle in client.vehicles}
             next_ids = {vehicle.id for vehicle in next_client.vehicles}
             self._validate_client_vehicle_alias_collisions(
@@ -539,6 +537,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             )
             changed = before != next_client.to_storage_dict()
             if changed:
+                self._touch_client(next_client)
                 index = clients.index(client)
                 clients[index] = next_client
                 self._append_event(
@@ -1450,61 +1449,6 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 if key:
                     client_ids_by_key.setdefault(key, set()).add(client.id)
         return client_ids_by_key
-
-    def _append_client_related_card(
-        self,
-        related_by_client_id: dict[str, list[Card]],
-        seen_cards_by_client: dict[str, set[str]],
-        clients_by_id: dict[str, ClientProfile],
-        client_id: str,
-        card: Card,
-    ) -> None:
-        if client_id not in clients_by_id:
-            return
-        seen_cards = seen_cards_by_client.setdefault(client_id, set())
-        if card.id in seen_cards:
-            return
-        seen_cards.add(card.id)
-        related_by_client_id.setdefault(client_id, []).append(card)
-
-    def _client_related_cards_map(
-        self, clients: list[ClientProfile], cards: list[Card]
-    ) -> dict[str, list[Card]]:
-        if not clients:
-            return {}
-        clients_by_id = {client.id: client for client in clients}
-        client_ids_by_key = self._client_ids_by_match_key(clients)
-
-        related_by_client_id: dict[str, list[Card]] = {client.id: [] for client in clients}
-        seen_cards_by_client: dict[str, set[str]] = {client.id: set() for client in clients}
-
-        for card in cards:
-            if card.client_id:
-                self._append_client_related_card(
-                    related_by_client_id,
-                    seen_cards_by_client,
-                    clients_by_id,
-                    card.client_id,
-                    card,
-                )
-            matched_client_ids: set[str] = set()
-            for key in self._card_client_values(card):
-                matched_client_ids.update(client_ids_by_key.get(key, set()))
-            for client_id in matched_client_ids:
-                self._append_client_related_card(
-                    related_by_client_id,
-                    seen_cards_by_client,
-                    clients_by_id,
-                    client_id,
-                    card,
-                )
-
-        for related_cards in related_by_client_id.values():
-            related_cards.sort(
-                key=lambda item: (item.updated_at, item.created_at, item.id),
-                reverse=True,
-            )
-        return related_by_client_id
 
     def _client_related_vehicle_fields_for_card(
         self, card: Card, *, explicit_link: bool = False

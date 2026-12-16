@@ -130,17 +130,24 @@ _SearchClientProfiles = tuple[
 ]
 
 
+def _client_fingerprint(row: dict) -> bytes:
+    # orjson maps non-finite floats to null. Preserve the distinction, as well
+    # as large integers and escaped surrogates from the legacy decoder.
+    try:
+        encoded = orjson.dumps(row)
+    except TypeError:
+        encoded = None
+    if encoded is None or b"null" in encoded:
+        encoded = json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(encoded).digest()
+
+
 def _reuse_search_client_profiles(
     rows: list[dict], cached: _SearchClientProfiles | None
 ) -> tuple[list[ClientProfile], _SearchClientProfiles]:
     # The caller has validated detached JSON inputs. Preserve object key order
     # and JSON scalar types in each fingerprint.
-    fingerprints = tuple(
-        hashlib.sha256(
-            json.dumps(row, ensure_ascii=True, separators=(",", ":")).encode("ascii")
-        ).digest()
-        for row in rows
-    )
+    fingerprints = tuple(_client_fingerprint(row) for row in rows)
     previous = {}
     if cached is not None:
         old_fingerprints, complete_profiles, previous = cached
@@ -466,7 +473,8 @@ _ENCODER_ENFORCES_STATE_DEPTH = encoder_enforces_state_depth()
 class CommittedCardSource:
     """Detached context from a verified local write, indexed for one-card reads."""
 
-    def __init__(self, store, state):
+    def __init__(self, store, state, *, previous=None, content_digest=None):
+        self.content_digest = content_digest
         cards = state.get("cards")
         clients = state.get("clients", [])
         events = state.get("events", [])
@@ -492,20 +500,26 @@ class CommittedCardSource:
             if name in state
         }
         self._contexts = {}
+        # detached_context retains a list only after checking all of its bytes.
+        # Reuse its private read indexes, never the prior projection cache.
+        old = previous.context_state if previous is not None else {}
         self._cards = defaultdict(list)
-        self._clients = _index(clients)
+        self._clients = previous._clients if clients is old.get("clients") else _index(clients)
         self._positions = {}
         for position, card in enumerate(cards):
             card_id = normalize_text(card.get("id"), limit=128)
             if card_id:
                 self._cards[card_id].append(card)
                 self._positions.setdefault(card_id, position)
-        self._events_by_card = defaultdict(list)
-        for event in events:
-            if isinstance(event, dict):
-                card_id = normalize_text(event.get("card_id"), limit=128)
-                if card_id:
-                    self._events_by_card[card_id].append(event)
+        if events is old.get("events"):
+            self._events_by_card = previous._events_by_card
+        else:
+            self._events_by_card = defaultdict(list)
+            for event in events:
+                if isinstance(event, dict):
+                    card_id = normalize_text(event.get("card_id"), limit=128)
+                    if card_id:
+                        self._events_by_card[card_id].append(event)
         self._columns, _ = store._normalize_columns(state)
 
     def for_context(self, store, domains):
@@ -632,6 +646,66 @@ def _refresh_search_cards(store, previous, rows, columns):
     return cards
 
 
+def read_file_locked_context_snapshot(store, domain_key, *, for_search):
+    from .json_store import _CLIENT_SEARCH_DOMAINS
+    from .windows_state_verifier import verified_committed_file
+
+    with store._snapshot_lock:
+        with store._lock, store._process_lock.acquire(existing_only=True):
+            source = None
+            cached = store._committed_card_source
+            native_context = "client_search" in domain_key or domain_key in {
+                ("events",),
+                ("settings",),
+            }
+            if cached is not None and sys.platform == "win32" and native_context:
+                with verified_committed_file(store._state_file, cached[1]) as verified:
+                    if verified is not None and verified.current():
+                        source = cached[2]
+                if source is None:
+                    store._committed_card_source = None
+            if source is None:
+                if for_search or domain_key == _CLIENT_SEARCH_DOMAINS:
+                    return read_locked_search_snapshot(store, domain_key)
+                return build_context_snapshot(
+                    store,
+                    store._read_state(preserve_corrupted=False),
+                    domain_key,
+                    read_search_clients=store._read_search_client_profiles,
+                )
+        # The verified source is detached from subsequent writes.
+        return source.for_context(store, domain_key)
+
+
+def read_locked_search_snapshot(store, domains):
+    """The caller holds the file lock. Windows timestamps alone cannot prove freshness."""
+    from . import json_store
+
+    try:
+        raw = json_store.read_bytes_limited(
+            store._state_file, max_bytes=json_store.JSON_STORE_STATE_MAX_BYTES, label="state file"
+        )
+        digest = hashlib.sha256(raw).digest()
+        cached = store._locked_search_snapshot
+        if cached is None or cached[0] != digest:
+            store._locked_search_snapshot = None
+            projections = {}
+        else:
+            projections = cached[1]
+            if domains in projections:
+                return projections[domains]
+        del cached
+        state = store._decode_state(raw.decode("utf-8"))
+    except (ValueError, RecursionError):
+        raise StateFileCorruptedError("Файл состояния поврежден.") from None
+    snapshot = build_context_snapshot(
+        store, state, domains, read_search_clients=store._read_search_client_profiles
+    )
+    projections[domains] = snapshot
+    store._locked_search_snapshot = digest, projections
+    return snapshot
+
+
 @measure_timing("client_search_snapshot")
 def build_search_snapshot(store, state):
     card_inputs = _card_inputs(state)
@@ -679,6 +753,8 @@ def build_search_snapshot(store, state):
 def build_context_snapshot(
     store, state, domains, *, read_search_clients=None, known_clients=None, previous_cards=None
 ):
+    if domains == ("settings",):
+        return {"settings": store._normalize_settings(state)[0]}
     if domains == ("inventory",):
         try:
             validate_state_shape(state)
@@ -803,6 +879,9 @@ def build_context_snapshot(
         else []
     )
     settings = store._normalize_settings(state)[0] if "settings" in domains else {}
+    if domains == ("client_search", "clients"):
+        # The compact client list never uses or indexes historical events.
+        state = {"clients": raw_clients}
     return ReadonlyContextSnapshot(
         {
             "columns": columns,
