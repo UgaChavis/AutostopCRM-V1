@@ -29,6 +29,7 @@ class ManagerToolCatalogWireTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
+        self.network_file = root / "manager_network.json"
         logger = logging.getLogger(f"test.catalog-wire.{self._testMethodName}")
         logger.addHandler(logging.NullHandler())
         logger.propagate = False
@@ -306,3 +307,21 @@ class ManagerToolCatalogWireTests(unittest.TestCase):
                     self.assertEqual(status, 200)
                     self.assertEqual(body["data"]["state"], "unknown" if age else "ready")
                     self.assertNotIn("private", body["data"])
+
+    def test_network_is_optional_and_only_for_interactive_owner(self):
+        route = "/api/manager_structure/network"
+        self.assertEqual(self.request(route)[0], 401)
+        with patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "ADMIN"}):
+            self.assertEqual(self.request(route, headers=self.admin)[1]["data"], {})
+            self.network_file.write_text('{"svg":"PHN2Zy8+","other":"hidden"}')
+            self.assertEqual(
+                self.request(route, headers=self.admin)[1]["data"],
+                {"svg": "PHN2Zy8+", "devices": []},
+            )
+            self.assertNotIn(
+                "svg", self.request("/api/manager_structure", headers=self.admin)[1]["data"]
+            )
+            self.network_file.write_text("malformed")
+            self.assertEqual(self.request(route, headers=self.admin)[1]["data"], {})
+        with patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "OTHER"}):
+            self.assertEqual(self.request(route, headers=self.admin)[0], 403)

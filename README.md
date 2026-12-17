@@ -135,6 +135,11 @@ yellow **«Временно не работает»**, or green **«Работа
 mark. Other operators only read the mark. These marks never call or enable a
 provider, and never establish part fitment or stock.
 
+In clean view the owner can pan right to an optional second diagram, press
+**Сеть**, or open `/manager-structure#network`. **Вместить** returns to the Manager graph.
+The owner-only [network snapshot](API_GUIDE.md) is stored outside source control.
+It shares the camera and zoom, without changing the standard layout or editor.
+
 Generated orthogonal routes may cross at a visible bridge. Shared runs and free
 parallel lanes closer than 10 diagram units are rejected. Manual routes can also
 use quadratic or cubic SVG curves; their saved paths are preserved, with endpoints

@@ -354,6 +354,11 @@
     }
   },
   "intentional_exemptions": {
+    "/api/manager_structure/network": {
+      "kind": "human_private_infrastructure",
+      "scope": "interactive owner browser session only",
+      "rationale": "The network diagram contains internal device names and private workstation assignments."
+    },
     "/api/manager_structure/qwen": {
       "kind": "human_private_infrastructure",
       "scope": "interactive owner browser session only",

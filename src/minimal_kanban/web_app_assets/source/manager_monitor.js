@@ -145,6 +145,7 @@ function listUnmonitored(){
   }));
 }
 function resetTelemetry(){
+  clearNetwork();
   automationRequest?.abort();
   automationRequest=null;
   lastAutomation=lastQwen=0;

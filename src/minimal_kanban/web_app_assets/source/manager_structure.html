@@ -169,6 +169,11 @@ body.clean #mapExplorer{left:230px;top:14px;width:clamp(244px,23vw,358px)}
 #mapTools,#mapNavigation{display:flex;gap:3px;align-items:center;padding:5px;bottom:16px}
 body:not(.clean) #mapNavigation{display:none}
 #mapTools{left:16px}
+#mapTools #viewNetwork[hidden]{display:none}
+#networkDevice{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px}
+#deviceName{margin:0;color:var(--accent)}
+#networkMap rect{fill:transparent;cursor:pointer}
+#networkMap rect:is(:hover,:focus-visible){stroke:var(--accent);stroke-width:2;outline:none}
 #mapTools button,#mapNavigation button{height:44px;min-width:44px;padding:0 10px;background:transparent;border:1px solid transparent;display:flex;align-items:center;justify-content:center;gap:7px;font-weight:550}
 #mapTools svg{width:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
 #mapTools button:hover,#mapNavigation button:hover,#mapTools button[aria-expanded=true]{background:#223e54;border-color:#456881}
@@ -941,6 +946,7 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   <button id="viewBack" title="Назад" disabled>←</button>
   <button id="viewForward" title="Вперёд" disabled>→</button>
   <button id="viewHub" title="К агенту Codex (A)">A2</button>
+  <button id="viewNetwork" hidden title="Перейти к схеме сети" aria-label="Сеть"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8v6H8zM12 9v4H5v3m7-3h7v3M2 16h6v5H2zm14 0h6v5h-6z"/></svg><span>Сеть</span></button>
   <button id="viewSettings" aria-expanded="false" aria-controls="viewOptions" title="Вид и фильтры"><svg viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></svg><span>Вид</span></button>
   <button id="fullView" title="Полный экран (Shift + F)"><svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></svg></button>
 </nav>
@@ -962,6 +968,10 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   <button id="mapZoomIn" type="button" aria-label="Увеличить масштаб" title="Увеличить масштаб (+)" disabled>+</button>
   <button id="mapFit" type="button" title="Вместить схему (0)" disabled>Вместить</button>
 </nav>
+<dialog id="networkDevice" aria-labelledby="deviceName"><h2 id="deviceName"></h2>
+  <p id="deviceLabel"></p><p id="deviceDate"></p>
+  <form method="dialog"><button>К карте</button></form>
+</dialog>
 <dialog id="groupMap" aria-labelledby="groupTitle"><header><h2 id="groupTitle"></h2><button id="groupClose">К карте</button></header><div id="groupBody"></div></dialog>
 
 <header><div><h1>Конструктор структуры менеджера</h1><p>Модули, инструкции и маршруты связей · схема сохраняется в CRM</p></div><div class="head-actions"><span id="mode" class="badge">Загрузка…</span><a href="/" aria-label="Вернуться в CRM">Вернуться в CRM</a></div></header>
@@ -1417,6 +1427,7 @@ $('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClic
     // @include manager_explorer.js
     // @include manager_flow.js
     // @include manager_motion.js
+    // @include manager_network.js
     // @include manager_view.js
     // @include manager_activity.js
     // @include manager_signals.js

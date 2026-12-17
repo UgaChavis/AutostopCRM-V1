@@ -151,6 +151,7 @@ function rebuildView(){
       g.append(badge);
     }
   }
+  drawNetwork();
   buildMiniMap();
   if($('groupMap').open){
     const {id,edges}=$('groupMap').dataset;
@@ -381,6 +382,7 @@ function buildMiniMap(){
   mini.replaceChildren();
   const boxes=[...displayGraph().elements],anchor=qwenAnchor();
   if(anchor)for(const dx of [0,qCard.width+qCard.gap])boxes.push({x:anchor.x+dx,y:anchor.y,width:qCard.width,height:qCard.height,color:'#72dfbf'});
+  if(networkBox)boxes.push({...networkBox,color:'#42cdbb'});
   if(!boxes.length){viewBounds=null;return}
   const x=Math.min(...boxes.map(n=>n.x))-55,y=Math.min(...boxes.map(n=>n.y))-55;
   const width=Math.max(...boxes.map(n=>n.x+n.width))-x+55,height=Math.max(...boxes.map(n=>n.y+n.height))-y+55;
@@ -395,7 +397,10 @@ function syncMiniVisibility(){
     offsetX+(viewBounds.x+55)*scale>=0&&offsetY+(viewBounds.y+55)*scale>=0&&
     offsetX+(viewBounds.x+viewBounds.width-55)*scale<=innerWidth&&
     offsetY+(viewBounds.y+viewBounds.height-55)*scale<=innerHeight;
-  $('miniMap').toggleAttribute('hidden',!$('viewMini').checked||!viewBounds||Boolean(fits&&!manualMini));
+  const networkFits=networkBox&&offsetX+networkBox.x*scale>=0&&offsetY+networkBox.y*scale>=0&&
+    offsetX+(networkBox.x+networkBox.width)*scale<=innerWidth&&
+    offsetY+(networkBox.y+networkBox.height)*scale<=innerHeight;
+  $('miniMap').toggleAttribute('hidden',!$('viewMini').checked||!viewBounds||Boolean((fits||networkFits)&&!manualMini));
 }
 function positionMiniMap(){
   const rect=$('miniWindow');

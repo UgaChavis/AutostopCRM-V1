@@ -536,6 +536,26 @@ class ManagerStructureService:
         data["can_edit_tool_status"] = data["can_edit"] and data["catalog_metadata"]["available"]
         return data
 
+    def network(self, payload: dict) -> dict[str, Any]:
+        """The owner's optional side diagram is never part of a graph export or MCP."""
+        self._require_editor({**payload, "source": "browser"})
+        try:
+            with self._file.with_name("manager_network.json").open("rb") as source:
+                content = json.loads(source.read(1_048_577))
+            svg = content["svg"]
+            if isinstance(svg, str) and re.fullmatch(r"[A-Za-z0-9+/]{1,1048576}={0,2}", svg):
+                devices = [
+                    {
+                        key: row[key]
+                        for key in ("x", "y", "width", "height", "name", "label", "date")
+                    }
+                    for row in content.get("devices", [])
+                ]
+                return {"svg": svg, "devices": devices}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+            pass
+        return {}
+
     def tool_catalog(self, payload: dict | None = None) -> dict[str, Any]:
         return self._tool_catalog_loader()
 

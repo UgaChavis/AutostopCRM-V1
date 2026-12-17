@@ -44,6 +44,7 @@ def build_manager_structure_routes(service: Any) -> dict:
 def manager_structure_route_handlers(diagram: Any) -> dict:
     return {
         "/api/manager_structure": diagram.read,
+        "/api/manager_structure/network": lambda payload: diagram.network(payload),
         "/api/manager_structure/qwen": qwen_status,
         "/api/manager_structure/tool_catalog": lambda payload: diagram.tool_catalog(payload),
         "/api/manager_structure/apply": diagram.apply,

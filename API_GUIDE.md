@@ -190,6 +190,11 @@ points adjusted when a connected module moves. See the
 [constructor contract](docs/agent/module_operations/manager_structure.md#programmatic-operations)
 for route modes, anchors and label controls.
 
+`GET /api/manager_structure/network` requires the interactive diagram owner. The optional
+`manager_network.json` beside the CRM state supplies a base64 SVG image (1680 × 1010)
+and device hit areas (x, y, width, height, name, label, date). An absent file returns
+an empty data object. This private layer is outside graph edits, exports and MCP.
+
 The owner browser reads `GET /api/manager_structure/qwen` every two seconds in clean view. The snapshot contains state, current run ID and seconds, GPU load and memory, daily completion and error counts, and up to 20 outcomes. Fresh snapshots carry `fresh_for_ms`, the remaining validity within the ten-second window at response time. The UI deducts request time before scheduling expiry. Missing or stale snapshots return state `unknown`. This route is private to the owner session and outside MCP.
 
 The authenticated `GET|POST /api/manager_structure/tool_catalog` reads the

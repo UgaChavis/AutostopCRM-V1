@@ -253,3 +253,53 @@ class ManagerDesktopTests(unittest.TestCase):
         self.assertEqual(stage.get_attribute("transform"), camera)
         self.assertEqual(self.read(), before)
         self.assertEqual(self.errors, [])
+
+    def test_owner_network_shares_camera_but_not_editor_or_graph(self):
+        page = self.page
+        page.set_viewport_size({"width": 3440, "height": 1440})
+        private = {
+            "svg": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4=",
+            "devices": [
+                dict(
+                    x=1300,
+                    y=430,
+                    width=290,
+                    height=55,
+                    name="TEST-PC",
+                    label="Workstation",
+                    date="01.01.2026",
+                )
+            ],
+        }
+        page.route(
+            "**/api/manager_structure/network",
+            lambda route: route.fulfill(json={"ok": True, "data": private}),
+        )
+        graph = json.loads(
+            (Path(__file__).parents[1] / "templates/manager_structure.json").read_text()
+        )
+        self.load_map(graph, "network-map")
+        before = self.read()
+        page.locator("body.panoramic").wait_for()
+        page.locator("#viewNetwork").click()
+        layer = page.locator("#networkMap")
+        page.wait_for_function(
+            """()=>document.querySelector('#networkMap image').getBoundingClientRect().right<=innerWidth"""
+        )
+        self.assertTrue(
+            page.evaluate("""()=>document.querySelector('#networkMap').getBoundingClientRect().left >
+            Math.max(...Array.from(document.querySelectorAll('#stage .node'),n=>n.getBoundingClientRect().right))""")
+        )
+        layer.locator("rect").first.click()
+        self.assertEqual(page.locator("#deviceName").text_content(), "TEST-PC")
+        page.keyboard.press("Escape")
+        page.locator("#modeToggle").click()
+        self.assertEqual(layer.count(), 0)
+        page.locator("#modeToggle").click()
+        layer.wait_for()
+        page.evaluate("""()=>{localStorage.removeItem('kanban-operator-session');
+            dispatchEvent(new StorageEvent('storage',{key:'kanban-operator-session'}))}""")
+        self.assertEqual(layer.count(), 0)
+        self.assertTrue(page.locator("#viewNetwork").is_hidden())
+        self.assertEqual(self.read(), before)
+        self.assertEqual(self.errors, [])

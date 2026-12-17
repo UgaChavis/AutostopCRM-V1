@@ -53,6 +53,7 @@ PARITY_INVENTORY_TEST_FILES = frozenset(
 ALLOWED_INTENTIONAL_EXEMPTIONS = frozenset(
     {
         "/api/get_operator_profile",
+        "/api/manager_structure/network",
         "/api/manager_structure/qwen",
         "/api/get_module_map_infrastructure",
         "/api/login_operator",
@@ -63,7 +64,11 @@ ALLOWED_INTENTIONAL_EXEMPTIONS = frozenset(
     }
 )
 POST_BASELINE_HUMAN_EXEMPTIONS = frozenset(
-    {"/api/save_telegram_agent_behavior", "/api/manager_structure/qwen"}
+    {
+        "/api/save_telegram_agent_behavior",
+        "/api/manager_structure/network",
+        "/api/manager_structure/qwen",
+    }
 )
 READ_OPERATION_OVERRIDES = frozenset(
     {
