@@ -10,12 +10,11 @@ used by the agent. It does not execute a workflow or establish provider availabi
 
 The 48 IDs map to the 33 project documents and 15 automotive/research documents
 in the sealed Manager catalog. A2 uses AGENTS.md. A5 fits the CRM field by using
-a stable pointer to the full index. The Q1 and Q2 owner panels come from
-the browser monitor and stay outside both portable artifacts.
+a stable pointer to the full index.
 
 | Modules | Links | What was checked |
 |---|---|---|
-| A1–A5, Q1–Q2 | L1, L2, L37, L38 | Instruction lookup, CLI and optional delegation. Removed stale counts. |
+| A1–A5 | L1, L2, L37, L38 | Instruction lookup and CLI. Removed stale counts. |
 | B1–B4 | L3–L7 | Separate work and personal channels. Accepted work messages enter the client queue, including the owner's. Unknown senders wait for verification. |
 | C2–C7 | L10, L11, L36 | CRM access through its connector and a distinct internal Store API. |
 | D1–D5 | L12, L14–L16, L35 | Local MCP adapters, file lookup and persistence. D4 describes a task, with no dedicated generic MCP operation. |

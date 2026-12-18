@@ -277,37 +277,6 @@ class ManagerToolCatalogWireTests(unittest.TestCase):
                 self.assertFalse(fresh["can_edit"])
                 self.assertFalse(fresh["can_edit_tool_status"])
 
-    def test_private_monitor_age_and_access(self):
-        import time
-
-        route = "/api/manager_structure/qwen"
-        self.assertEqual(self.request(route)[0], 401)
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch.dict("os.environ", {"AUTOSTOP_MANAGER_STRUCTURE_OWNER_LOGIN": "ADMIN"}),
-        ):
-            path = Path(folder) / "qwen.json"
-            with patch("minimal_kanban.api.manager_structure_routes.QWEN_FILE", path):
-                for age in (0, 20):
-                    path.write_text(
-                        json.dumps(
-                            dict(
-                                at=int(time.time()) - age,
-                                state="ready",
-                                current=None,
-                                history=[],
-                                gpu=None,
-                                completed=0,
-                                errors=0,
-                                private="hidden",
-                            )
-                        )
-                    )
-                    status, body = self.request(route, headers=self.admin)
-                    self.assertEqual(status, 200)
-                    self.assertEqual(body["data"]["state"], "unknown" if age else "ready")
-                    self.assertNotIn("private", body["data"])
-
     def test_network_is_optional_and_only_for_interactive_owner(self):
         route = "/api/manager_structure/network"
         self.assertEqual(self.request(route)[0], 401)

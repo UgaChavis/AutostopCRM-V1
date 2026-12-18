@@ -26,8 +26,6 @@ const mapMarks={
   A2:['terminal','M14 2 25 8V20L14 26 3 20V8ZM14 8 19 11V17L14 20 9 17V11ZM14 2V8M25 20 19 17M3 20 9 17'],
   A3:['terminal','M6 4H22Q25 4 25 7V21Q25 24 22 24H6Q3 24 3 21V7Q3 4 6 4ZM3 10H25M7 7H7.2M11 7H11.2M7 14 10 17 7 20M14 20H20'],
   D1:['gear','M10 10H18V18H10ZM14 10V5H5M18 14H24M14 18V23H22M10 14H4M2 3H6V7H2ZM22 12H26V16H22ZM21 21H25V25H21ZM2 12H6V16H2Z'],
-  Q1:['','M3 10H10V18H3ZM10 14H14V6H24M20 2 24 6 20 10M14 14V22H24M20 18 24 22 20 26'],
-  Q2:['','M8 5H20Q23 5 23 8V20Q23 23 20 23H8Q5 23 5 20V8Q5 5 8 5ZM10 10H18V18H10ZM10 2V5M18 2V5M10 23V26M18 23V26M2 10H5M2 18H5M23 10H26M23 18H26']
 };
 const itemMarks={
   C4:'B3',C5:'E1',C6:'M2',C7:'A1',D4:'D2',D5:'A4',F3:'D3',F4:'H1',F5:'A1',
@@ -75,7 +73,7 @@ function moduleMark(node,tone,size,x,y){
 function cardDepth(g,width,height){
   const face=g.querySelector('rect');
   // Only the four live modules cast light. A shared radial paint avoids blur filters.
-  if(['A2','Q1','Q2','G1'].includes(g.dataset.id)){
+  if(['A2','G1'].includes(g.dataset.id)){
     face.before(S('ellipse',{class:'optical-depth',cx:width/2,cy:height*.57,rx:width*.73,ry:height*.98,fill:'url(#spill)'}));
   }
   face.before(S('path',{class:'card-shadow',d:'M4 '+(height-17)+' q0 18 15 18 h'+(width-38)+' q15 0 15 -18',

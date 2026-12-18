@@ -25,7 +25,7 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
                 .observe(document.getElementById('diagram'), {childList: true});
         }""")
 
-    def test_status_age_hidden_tab_and_compact_refresh_without_svg_replacement(self):
+    def test_hidden_tab_and_compact_refresh_without_svg_replacement(self):
         self.page.clock.install()
         full = self.read()
         full["elements"] = [
@@ -33,7 +33,7 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
             for index, key in enumerate(("A2", "G1"))
         ]
         full["relations"] = []
-        counts = {"graph": 0, "automation": 0, "qwen": 0}
+        counts = {"graph": 0, "automation": 0}
 
         def graph(route):
             counts["graph"] += 1
@@ -48,19 +48,11 @@ class ManagerToolConcurrencyBrowserTests(unittest.TestCase):
             state = "on" if counts["automation"] == 1 else "stale"
             route.fulfill(json={"ok": True, "data": {"controller": {"overall_state": state}}})
 
-        def qwen(route):
-            counts["qwen"] += 1
-            route.fulfill(json={"ok": True, "data": {"state": "ready", "fresh_for_ms": 900}})
-
         self.page.route("**/api/manager_structure", graph)
         self.page.route("**/api/automation_center/status", automation)
-        self.page.route("**/api/manager_structure/qwen", qwen)
         self.page.reload()
-        self.page.locator("#Q2Info").filter(has_text="Свободна").wait_for(timeout=3000)
         self.page.locator('.status-light[fill="#65d9a0"]').wait_for()
         self.observe_redraws()
-        self.page.clock.fast_forward(1000)
-        self.assertIn("Нет свежих", self.page.locator("#Q2Info").text_content())
 
         def hidden(value):
             self.page.evaluate(

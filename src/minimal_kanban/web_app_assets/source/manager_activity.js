@@ -9,7 +9,6 @@ const mapActivity=(()=>{
       display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0;border:0;background:none}
     #activityDrawer strong{font-size:18px}
     #activityDrawer small{color:#adc3d2;font-size:13px}
-    #activityDrawer select{width:auto}
     #activityDrawer label{display:flex;align-items:center;gap:7px;font-size:14px}
     #activityDrawer input{width:auto;accent-color:var(--accent)}
     #activityList{overflow:auto;overscroll-behavior:contain;min-height:52px}
@@ -43,14 +42,10 @@ const mapActivity=(()=>{
   const close=element('button','activityClose','×');
   close.setAttribute('aria-label','Закрыть активность');
   header.append(textElement('strong','Последняя активность'),close);
-  const filters=textElement('div','','activity-filters'),source=element('select','activitySource');
-  source.setAttribute('aria-label','Источник событий');
-  source.add(new Option('Все источники','all'));
-  source.add(new Option('Qwen','Q1'));
-  source.add(new Option('Автоматизации','G1'));
+  const filters=textElement('div','','activity-filters');
   const label=textElement('label','Только ошибки'),errors=element('input','activityErrors');
   errors.type='checkbox';label.prepend(errors);
-  filters.append(source,label);
+  filters.append(label);
   const list=element('div','activityList'),clear=element('button','activityClear','Очистить');
   footer.append(textElement('small','До 100 событий · Красноярск'),clear);
   panel.append(header,filters,list,footer);
@@ -71,14 +66,13 @@ const mapActivity=(()=>{
 
   const clock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Krasnoyarsk',timeStyle:'medium'});
   const empty=()=>({running:null,enabled:null,errors:null,timers:null,last:'',next:''});
-  let rows=[],unread=0,summary=empty(),previousJobs=null,controllerState='',qReady=false;
-  const seen=new Set();
+  let rows=[],unread=0,summary=empty(),previousJobs=null,controllerState='';
   function render(){
     badge.hidden=!unread;
     badge.textContent=String(unread);
     toggle.setAttribute('aria-expanded',String(!panel.hidden&&!errors.checked));
     if(panel.hidden)return;
-    const visible=rows.filter(row=>(source.value==='all'||source.value===row.id)&&(!errors.checked||row.kind==='error'));
+    const visible=rows.filter(row=>!errors.checked||row.kind==='error');
     const fragment=document.createDocumentFragment();
     if(!visible.length)fragment.append(textElement('small','Пока нет событий по этим условиям'));
     for(const row of visible){
@@ -86,12 +80,11 @@ const mapActivity=(()=>{
       button.dataset.source=row.id;button.dataset.kind=row.kind;
       const stamp=textElement('time',clock.format(row.at));
       stamp.title=new Date(row.at).toLocaleString('ru-RU',{timeZone:'Asia/Krasnoyarsk'});
-      button.append(stamp,textElement('b',row.id==='Q1'?'Qwen':'Автоматизации'),textElement('span',row.message));
+      button.append(stamp,textElement('b','Автоматизации'),textElement('span',row.message));
       button.onclick=()=>{
         hide();
         if(diagramSession!==sessionIdentity())return;
-        if(row.id==='G1')$('sourceJobs').click();
-        else if(qwenAnchor())visitMonitorTarget('Q2');
+        $('sourceJobs').click();
       };
       fragment.append(button);
     }
@@ -100,58 +93,29 @@ const mapActivity=(()=>{
   }
   function hide(){selectTab(overview)}
   function reset(){
-    rows=[];unread=0;seen.clear();previousJobs=null;controllerState='';qReady=false;summary=empty();
-    source.value='all';errors.checked=false;tabs.hidden=toggle.hidden=true;
+    rows=[];unread=0;previousJobs=null;controllerState='';summary=empty();
+    errors.checked=false;tabs.hidden=toggle.hidden=true;
     hide();list.replaceChildren();
   }
   function sync(){
     tabs.hidden=toggle.hidden=!desktopMedia.matches||!cleanView()||!diagram||!diagramSession||diagramSession!==sessionIdentity();
-    source.options[1].hidden=!qwenAnchor();
     if(toggle.hidden)hide();
   }
   for(const button of tabs.children)button.onclick=()=>selectTab(button);
   monitor.addEventListener('toggle',()=>{if(!monitor.open)hide()});
   close.onclick=()=>{hide();overview.focus()};
   errors.onchange=()=>selectTab(errors.checked?issues:toggle);
-  source.onchange=render;
   hide();
   clear.onclick=()=>{rows=[];unread=0;render()};
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){qReady=false;previousJobs=null;controllerState='';summary=empty()}
+    if(document.hidden){previousJobs=null;controllerState='';summary=empty()}
   });
-  function append(id,kind,message,at,live,brief=false){
-    rows.unshift({id,kind,message,at});
+  function append(kind,message,at){
+    rows.unshift({id:'G1',kind,message,at});
     rows.sort((a,b)=>b.at-a.at);
     if(rows.length>100)rows.length=100;
-    if(live&&panel.hidden)unread=Math.min(unread+1,100);
-    if(live&&cleanView()&&desktopMedia.matches&&!document.hidden)activitySignal(id,kind,brief);
-  }
-  function qwen(data){
-    if(!qwenAnchor()||document.hidden||!data||data.state==='unknown'){qReady=false;return}
-    const events=[];
-    for(const item of Array.isArray(data.history)?data.history:[]){
-      if(!item||!Number.isFinite(item.time)||!Number.isFinite(item.seconds)||item.seconds<0||!item.id)continue;
-      const kind=item.status==='completed'?'success':
-        ['transport','context','timeout','failed','empty','sandbox'].includes(item.status)?'error':'warning';
-      const label=Object.hasOwn(qStates,item.status)?qStates[item.status]:'Нет результата';
-      events.push({job:item.id,key:'end/'+item.id+'/'+item.time,kind,message:label+' · '+duration(item.seconds),at:(item.time+item.seconds)*1000});
-    }
-    if(data.state==='running'&&data.current?.id&&Number.isFinite(data.current.seconds)){
-      events.push({key:'start/'+data.current.id,kind:'start',message:'Начато делегирование',
-        at:(Number.isFinite(data.at)?data.at*1000:Date.now())-data.current.seconds*1000});
-    }
-    let changed=false;
-    for(const event of events.sort((a,b)=>a.at-b.at)){
-      if(seen.has(event.key)||!Number.isFinite(new Date(event.at).getTime()))continue;
-      seen.add(event.key);
-      if(seen.size>200)seen.delete(seen.values().next().value);
-      if(!qReady&&event.kind==='start')continue;
-      append('Q1',event.kind,event.message,event.at,qReady,
-        Boolean(event.job&&!seen.has('start/'+event.job)));
-      changed=true;
-    }
-    qReady=true;
-    if(changed)render();
+    if(panel.hidden)unread=Math.min(unread+1,100);
+    if(cleanView()&&desktopMedia.matches&&!document.hidden)activitySignal(kind);
   }
   function automation(status,state){
     summary=empty();
@@ -181,7 +145,7 @@ const mapActivity=(()=>{
         const prior=previousJobs?.get(key)||0;
         current.set(key,Math.max(time||0,prior));
         if(previousJobs&&previousJobs.has(key)&&time>prior){
-          append('G1','start',type+' · зафиксирован запуск',time,true);
+          append('start',type+' · зафиксирован запуск',time);
           changed=true;
         }
       }
@@ -191,11 +155,11 @@ const mapActivity=(()=>{
     if(Number.isFinite(next))summary.next=clock.format(next);
     if(controllerState&&controllerState!==state){
       const kind=state==='red'?'error':state==='green'?'success':'warning';
-      append('G1',kind,'Контроллер · '+lampStates[state][1],now,true);
+      append(kind,'Контроллер · '+lampStates[state][1],now);
       changed=true;
     }
     controllerState=state;
     if(changed)render();
   }
-  return {qwen,automation,reset,sync,get summary(){return summary}};
+  return {automation,reset,sync,get summary(){return summary}};
 })();

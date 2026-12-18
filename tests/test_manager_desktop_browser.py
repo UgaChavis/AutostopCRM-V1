@@ -115,8 +115,7 @@ class ManagerDesktopTests(unittest.TestCase):
             first, second = (stage.locator(f".node[data-id={key}]") for key in pair)
             self.assertAlmostEqual(first.bounding_box()["y"], second.bounding_box()["y"])
         stage.locator(".node[data-id=A2]").hover()
-        stage.locator(".node.nearby[data-id=Q1]").wait_for()
-        self.assertTrue(stage.locator(".node.nearby[data-id=Q2]").is_visible())
+        stage.locator(".node.nearby[data-id=H1]").wait_for()
         self.assertFalse(stage.locator(".node[data-id=F2].nearby").count())
         page.mouse.move(10, 10)
         self.assertEqual(self.read(), before)
@@ -178,24 +177,10 @@ class ManagerDesktopTests(unittest.TestCase):
         page = self.page
         page.set_viewport_size({"width": 3440, "height": 1440})
         page.emulate_media(reduced_motion="reduce")
-        page.route(
-            "**/api/manager_structure/qwen",
-            lambda route: route.fulfill(
-                json={
-                    "ok": True,
-                    "data": {
-                        "state": "running",
-                        "current": {"id": "overlay", "seconds": 12},
-                        "gpu": {"util_pct": 81, "used_mib": 32512, "total_mib": 36864},
-                    },
-                }
-            ),
-        )
         graph = json.loads(
             (Path(__file__).parents[1] / "templates/manager_structure.json").read_text("utf-8")
         )
         self.load_map(graph, "panorama-panel-overlay")
-        page.locator("#qBranch.running").wait_for()
         before = self.read()
         stage = page.locator("#stage")
         camera = stage.get_attribute("transform")
@@ -214,10 +199,6 @@ class ManagerDesktopTests(unittest.TestCase):
               return b.right<=a.left||b.left>=a.right||b.bottom<=a.top||b.top>=a.bottom;
             }""")
         )
-        self.assertEqual(
-            page.locator("#qBranch .node").first.evaluate("n => getComputedStyle(n).opacity"),
-            "1",
-        )
         right.click()
         reader = page.locator("#toolDialog")
         reader.wait_for()
@@ -234,15 +215,6 @@ class ManagerDesktopTests(unittest.TestCase):
         page.keyboard.press("Escape")
         self.assertEqual(stage.get_attribute("transform"), camera)
 
-        model = stage.locator(".node[data-id=Q2]")
-        model.focus()
-        hint.wait_for()
-        self.assertIn("VRAM", hint.text_content())
-        model.press("Enter")
-        page.locator("#qwenPanel").wait_for()
-        self.assertTrue(hint.is_hidden())
-        self.assertEqual(stage.get_attribute("transform"), camera)
-        page.keyboard.press("Escape")
         stage.locator(".edge[data-id=L2]").press("Enter")
         sheet = page.locator("#mapInspector")
         sheet.wait_for()

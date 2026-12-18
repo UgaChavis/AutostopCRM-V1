@@ -171,7 +171,6 @@ CANONICAL_DOCS = frozenset(
         "docs/manager-map-v7/README.md",
         "docs/manager-map-v7/active.png",
         "docs/manager-map-v7/idle.png",
-        "docs/manager-map-v7/qwen.mp4",
         "docs/OPERATIONS_RUNBOOK.md",
         "docs/PRINTING_MONEY_POLICY.md",
         "docs/agent/module_operations/README.md",

@@ -64,10 +64,6 @@ class ManagerExplorerTests(unittest.TestCase):
                   title.every(t=>{const b=t.getBBox();return b.x+b.width<=box.width && b.y>=0 && b.y+b.height<=box.height})];
             })""")
             self.assertCountEqual(labels, [[n["id"], n["title"], True] for n in graph["elements"]])
-        search.fill("Q2")
-        search.press("Enter")
-        page.locator("#qwenPanel").wait_for()
-        page.keyboard.press("Escape")
         page.locator("#modeToggle").click()
         page.locator("#jump").select_option("element:A1")
         page.locator("[name=instruction]").fill("Черновик")

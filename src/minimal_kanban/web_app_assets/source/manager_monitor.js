@@ -29,8 +29,7 @@ monitor.addEventListener('keydown',event=>{
 });
 function visitMonitorTarget(id){
   monitor.open=false;
-  if(id==='Q2'&&qwenAnchor())$('Q2Info')?.dispatchEvent(new MouseEvent('click',{bubbles:true}));
-  else inspectItem('element',id,true);
+  inspectItem('element',id,true);
 }
 const monitorClock=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Krasnoyarsk',timeStyle:'medium'});
 function patchText(element,value){
@@ -47,12 +46,6 @@ function refreshMonitor(){
     const id=automatic.includes('G1')?'G1':automatic[0];
     sources.push({id,targets:automatic,title:id+' · Автоматизации',state:automationState,stamp:automationStamp});
   }
-  if(qwenAnchor()){
-    const {state,at}=qData;
-    const tone={ready:'green',running:'green',offline:'red',failed:'red',unknown:'unknown'}[state]||'yellow';
-    const stamp=at?' · '+monitorClock.format(at*1000)+' Красноярск':'';
-    sources.push({id:'Q2',targets:['Q1','Q2'],title:'Q1 / Q2 · Qwen',state:tone,stamp,label:qStates[state]});
-  }
   const count=sources.length;
   for(const node of diagram.elements){
     if(modeFor(node)!=='manual')continue;
@@ -65,7 +58,7 @@ function refreshMonitor(){
   if(snapshot===monitorSnapshot){
     for(const source of sources){
       if(source.stamp==null)continue;
-      const label=source.label||(lampStates[source.state]||lampStates.unknown)[1];
+      const label=(lampStates[source.state]||lampStates.unknown)[1];
       patchText(monitorRows.get(source.id).button.lastChild,label+source.stamp);
     }
     if(monitorGroup)monitorHighlight();
@@ -79,7 +72,7 @@ function refreshMonitor(){
     if($('viewStatus').value&&$('stage'))syncView(true);
   }
   const groups={};
-  for(const {id,title,targets,state,stamp='',label,manual} of sources){
+  for(const {id,title,targets,state,stamp='',manual} of sources){
     const group=manual?'manual':state==='off'?'yellow':state;
     groups[group]=(groups[group]||0)+1;
     if(!monitorRows.has(id)){
@@ -95,10 +88,9 @@ function refreshMonitor(){
     if(row.button.parentElement!==container)container.append(row.button);
     const [color,status]=lampStates[state]||lampStates.unknown;
     row.button.dataset.state=state;
-    row.button.dataset.running=String(id==='Q2'&&qData.state==='running');
     row.button.style.setProperty('--tone',color);
     patchText(row.button.firstChild,title);
-    patchText(row.button.lastChild,(label||status)+stamp);
+    patchText(row.button.lastChild,status+stamp);
   }
   for(const [id,row] of monitorRows){
     if(!sources.some(source=>source.id===id)){row.button.remove();monitorRows.delete(id)}
@@ -122,8 +114,8 @@ document.addEventListener('pointerdown',event=>{
 });
 $('diagram').addEventListener('maprender',refreshMonitor);
 
-// Consume the existing two polls, without keeping job payloads in the DOM.
-let lastAutomation=0,lastQwen=0,offlineKey='';
+// Reuse the automation poll, without keeping job payloads in the DOM.
+let lastAutomation=0,offlineKey='';
 const offline=$('monitorOffline'),offlineList=offline.lastElementChild;
 offline.firstElementChild.onclick=()=>{
   offlineList.hidden=!offlineList.hidden;
@@ -148,14 +140,12 @@ function resetTelemetry(){
   clearNetwork();
   automationRequest?.abort();
   automationRequest=null;
-  lastAutomation=lastQwen=0;
+  lastAutomation=0;
   mapActivity.reset();
   setAutomation('unknown');
-  clearQwen();
   $('sourceStrip').hidden=true;
   monitor.open=false;
 }
-for(const id of ['sourceQwen','sourceGPU','sourceErrors'])$(id).onclick=()=>visitMonitorTarget('Q2');
 $('sourceStamp').onclick=()=>{monitor.open=true};
 $('sourceJobs').onclick=()=>{
   const targets=diagram.elements.filter(n=>modeFor(n)==='automation');
@@ -165,31 +155,23 @@ $('sourceJobs').onclick=()=>{
 };
 function updateSummary(){
   if(!desktopMedia.matches)return;
-  const owner=Boolean(qwenAnchor());
   const current=diagramSession===sessionIdentity();
   $('sourceStrip').toggleAttribute('hidden',!current);
   if(!current)return;
-  const stat=(id,value,tone='',visible=true)=>{
+  const stat=(id,value,tone='')=>{
     const button=$(id),label=button.lastElementChild;
-    button.toggleAttribute('hidden',!visible);
     const text=String(value??'—');
     if(label.textContent!==text)label.textContent=text;
     const next=value==null?'none':tone;
     if(button.dataset.tone!==next)button.dataset.tone=next;
   };
-  const {state,gpu,errors,current:job}=qData;
-  const known=owner&&state!=='unknown';
-  const label=state==='running'&&job?'Задание '+duration(job.seconds):qStates[state];
-  stat('sourceQwen',known?label:null,['running','ready'].includes(state)?'good':state==='offline'?'bad':'warn',owner);
-  stat('sourceGPU',known&&Number.isFinite(gpu?.util_pct)?gpu.util_pct+'%':null,'',owner);
-  stat('sourceErrors',known?errors:null,'',owner);
   const jobs=mapActivity.summary;
   const running=jobs.running>0;
   const color={green:'good',yellow:'warn',red:'bad',off:'warn'}[automationState];
   const text=running&&automationState==='green'?'В работе · '+jobs.running:
     ({green:'Включены',yellow:'Применение',red:'Ошибка',off:'Отключены'})[automationState];
   stat('sourceJobs',text,color);
-  const stamp=Math.max(lastAutomation,owner?lastQwen:0);
+  const stamp=lastAutomation;
   stat('sourceStamp',stamp?monitorClock.format(stamp):null);
   const details=[['Включено',jobs.enabled],['Выполняется',jobs.running],['Таймеров',jobs.timers],
     ['Ошибок',jobs.errors],['Последний запуск',jobs.last],['Следующий запуск',jobs.next]];

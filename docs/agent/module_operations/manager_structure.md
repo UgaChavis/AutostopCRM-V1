@@ -66,11 +66,10 @@ hides when the map fits. During navigation on wide screens a cached
 preview can replace the SVG until the gesture ends.
 
 **Вид → Потоки** controls direction cues. In live mode a selected link
-gets a brief indication of direction. Continuous live link motion requires
-an active Qwen job reported by the monitor. Inspection repeats the
+gets a brief indication of direction. Inspection repeats the
 selected direction. Amber demo motion illustrates the topology only.
-The rotating points in A2 are decorative. They speed up during a
-confirmed Qwen job. The opening sequence runs once and stops on input.
+The rotating points in A2 are decorative.
+The opening sequence runs once and stops on input.
 During camera motion the hub and link pulses pause. The editor marks
 the endpoint of an accepted connection preview until the gesture ends.
 
@@ -81,17 +80,14 @@ preference takes priority over every mode, including demo.
 ## Desktop activity and monitoring
 
 On desktop, **Активность** shows up to 100 observations in the current
-tab. Filter by Qwen or automations, toggle **Только ошибки** or select
-a row to open its source. **Очистить** clears this tab's list. Reloading
-can restore recent Qwen history. Switching operator clears the list.
+tab. Toggle **Только ошибки** or select an event to open the automation
+module. **Очистить** clears this tab’s list. Reloading the page or
+switching operator clears the list.
 The newest successful poll time in the panoramic toolbar is local to
 the browser and displayed in Krasnoyarsk time. See **Мониторинг** for
 individual source timestamps, manual marks and modules without telemetry.
 
-The toolbar and cards reuse the existing polls. The Qwen branch is
-restricted to diagram editors. Its totals are for today. A confirmed job
-sends pulses towards Q2 and a new completion returns a short pulse to A2.
-A busy model alone does not indicate delegation. The automation controller
+The toolbar and cards reuse the existing polls. The automation controller
 reports state and totals. Detailed job and timer fields require management
 access. Only an explicit running job counts as running. Observed changes
 of last-run timestamps mark launches. Multiple launches between polls
@@ -157,8 +153,8 @@ The manual indicator is an editable display state (off, green, yellow or red).
 Automation indicators, including G1 by default, show the last controller
 response with the check time in Krasnoyarsk. Unknown data appears gray.
 The browser checks the graph every five seconds using `known_version`,
-automation every 15 seconds and the owner Qwen panel every two seconds.
-Hidden tabs pause all three polls. Status updates keep the SVG intact.
+and automation every 15 seconds.
+Hidden tabs pause both polls. Status updates keep the SVG intact.
 
 Use **Проверить и показать маршрут** in the link editor to request a server
 preview before saving. This does not advance the version or issue a receipt.
@@ -360,18 +356,6 @@ under ignored `output/manager-structure-demo`. The `--build-reference`
 option builds the current sample on an empty stand through one API operation
 per module and relation, then exports the template. It refuses an occupied
 diagram.
-
-## Qwen monitor
-
-In clean view the owner sees Q1 and Q2 above A2. Both open the live panel.
-They follow the Codex node and stay outside diagram edits, exports and history.
-The host unit `scripts/qwen-monitor.service` runs the reviewed `scripts/qwen_monitor.py`
-installed at `/usr/local/libexec/autostop/qwen_monitor.py`. It observes the local
-relay and slot without acquiring a lock. It publishes a group-readable file
-in the scheduler runtime directory. No task text, output or customer data is
-collected. Stopping the monitor leaves Qwen running. The panel drops stale data
-after ten seconds. Counts use the completion day in Krasnoyarsk and exclude
-declined runs from errors. GPU readings are machine-wide.
 
 ## Editing and local history
 

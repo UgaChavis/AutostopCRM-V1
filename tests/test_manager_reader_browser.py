@@ -30,10 +30,6 @@ class ManagerReaderTests(unittest.TestCase):
         self.assertEqual(result.status, 200)
         page = self.page
         page.route(
-            "**/api/manager_structure/qwen",
-            lambda route: route.fulfill(json={"ok": True, "data": {"state": "unknown"}}),
-        )
-        page.route(
             "**/api/automation_center/status",
             lambda route: route.fulfill(json={"ok": True, "data": {"overall_state": "error"}}),
         )
@@ -50,8 +46,8 @@ class ManagerReaderTests(unittest.TestCase):
         page.locator('.node[data-id="G1"].monitor-match').wait_for()
         self.assertEqual(page.locator("#monitorCount").inner_text(), "1")
         self.assertEqual(page.locator("#monitorManual button").count(), 2)
-        page.locator('#monitorTotals [data-group="unknown"]').click()
-        self.assertEqual(page.locator(".node.monitor-match").count(), 2)
+        self.assertTrue(page.locator('#monitorTotals [data-group="unknown"]').is_disabled())
+        self.assertEqual(page.locator("#monitorLive button").count(), 1)
         output = os.environ.get("AUTOSTOP_BROWSER_SMOKE_SCREENSHOT_DIR")
         if output:
             page.screenshot(path=str(Path(output) / "monitor.png"))

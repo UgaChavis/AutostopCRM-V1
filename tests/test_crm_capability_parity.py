@@ -40,7 +40,6 @@ REVIEWED_BASELINE_GAPS = {
 
 INTENTIONAL_HUMAN_SESSION_EXEMPTIONS = {
     "/api/manager_structure/network",
-    "/api/manager_structure/qwen",
     "/api/get_module_map_infrastructure",
     "/api/get_operator_profile",
     "/api/login_operator",

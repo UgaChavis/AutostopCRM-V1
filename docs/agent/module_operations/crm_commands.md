@@ -90,7 +90,6 @@ and exits with status 2; it does not read credentials or control services.
 | `scripts/doctor.ps1`, `scripts/toolchain_doctor.ps1 -Format json` | R: local toolchain and configuration checks; no live CRM record needed. |
 | `scripts/setup_dev.ps1`, `scripts/bootstrap_tools.ps1` | T/S: install local dependencies and optional tools. |
 | `scripts/run_dev.ps1`, `scripts/run_mcp_server.ps1` | T: start local disposable services; check ports and target data path. |
-| `scripts/qwen_monitor.py` | W. Owner-approved MNG1 systemd observer. Reads loopback status and worker state every two seconds. Writes only sanitized metrics to the scheduler runtime directory. |
 | `scripts/run_manager_structure_demo.py [--build-reference] [--port N]` | S: synthetic local CRM and manager diagram under ignored `output/manager-structure-demo`. `--build-reference` creates modules and links through API operations and exports a reviewed sample. |
 | `scripts/run_repair_order_v6_demo.py [--port N]` | S: localhost CRM with the synthetic v6 repair-order fixture in a temporary directory; prints its URL, operator `admin` / `admin`. Ctrl+C stops the server and removes the demo data. |
 | `scripts/run_invoice_v5_demo.py [--port N] [--output PATH] [--export-only]` | S: localhost CRM with a synthetic invoice v5 fixture and disposable data; `--export-only` generates its PDF without keeping the server running. |

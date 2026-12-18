@@ -1,5 +1,5 @@
 // Read-only projection. No presentation state is written to the graph or the editor.
-const groupNames={A:'Агент',B:'Telegram',C:'CRM',D:'Знания',E:'Автомобильные данные',F:'Магазин',G:'Автоматизации',H:'Соцсети',I:'Почта',J:'Исследования',K:'Сайт',M:'Управление',Q:'Qwen'};
+const groupNames={A:'Агент',B:'Telegram',C:'CRM',D:'Знания',E:'Автомобильные данные',F:'Магазин',G:'Автоматизации',H:'Соцсети',I:'Почта',J:'Исследования',K:'Сайт',M:'Управление'};
 const viewFields=['desktopLayout','flowMode','viewDetail','viewGroup','viewStatus','viewLinks','viewLabels','viewMini'];
 let foldChoices=new Map(),viewNodes=new Map(),viewEdges=new Map(),families=new Map(),byId=new Map();
 let viewStamp='',viewBounds,saveTimer,viewUser='',viewKey='',expandedTrail=false;
@@ -109,7 +109,6 @@ function rebuildView(){
   $('viewHub').disabled=!byId.has('A2');
   const select=$('viewGroup'),current=select.value;
   const groups=new Set(displayGraph().elements.map(familyKey));
-  if(qwenAnchor())groups.add('Q');
   select.replaceChildren(new Option('Все группы',''));
   for(const key of [...groups].sort())select.add(new Option(key+' · '+(groupNames[key]||key),key));
   select.value=groups.has(current)?current:'';
@@ -275,8 +274,6 @@ function syncView(force=false){
     }
     if(!hide)adaptTitle(g,n,detail);
   }
-  const qstate=({ready:'green',running:'green',offline:'red',unknown:'unknown',disabled:'off'})[qData.state]||'yellow';
-  $('qBranch')?.classList.toggle('is-hidden',Boolean((category&&category!=='Q')||(status&&qstate!==status)));
   const links=editing||$('viewLinks').checked;
   board.classList.toggle('no-links',!links);
   const bundles=new Map();
@@ -380,8 +377,7 @@ $('groupClose').onclick=()=>$('groupMap').close();
 function buildMiniMap(){
   const mini=$('miniMap');
   mini.replaceChildren();
-  const boxes=[...displayGraph().elements],anchor=qwenAnchor();
-  if(anchor)for(const dx of [0,qCard.width+qCard.gap])boxes.push({x:anchor.x+dx,y:anchor.y,width:qCard.width,height:qCard.height,color:'#72dfbf'});
+  const boxes=[...displayGraph().elements];
   if(networkBox)boxes.push({...networkBox,color:'#42cdbb'});
   if(!boxes.length){viewBounds=null;return}
   const x=Math.min(...boxes.map(n=>n.x))-55,y=Math.min(...boxes.map(n=>n.y))-55;

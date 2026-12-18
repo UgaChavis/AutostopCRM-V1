@@ -86,16 +86,6 @@ body.clean #mapMonitor{display:block}
 .status-light[data-mode=manual]{clip-path:inset(12% round 2px)}
 #diagram .node.monitor-match>rect:first-of-type{stroke:#97ffdf;stroke-width:4;fill:#185155}
 @media(max-width:1023px){#mapMonitor{right:16px;top:64px}}
-#qwenPanel{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:var(--r);width:min(490px,92vw);padding:22px;max-height:86vh}
-#qwenPanel::backdrop{background:#081320aa}
-#qwenPanel h2{margin:0 0 14px}
-#qwenPanel summary{cursor:pointer;color:var(--accent);padding:12px 0}
-#qwenPanel p{color:var(--muted);line-height:1.55}
-#qwenPanel .metric{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
-#qwenPanel meter{display:block;width:100%;height:14px}
-#qwenPanel .log{font-size:13px;white-space:pre-line;line-height:1.9}
-@keyframes qflow{to{stroke-dashoffset:-28}}
-@media(prefers-reduced-motion:no-preference){#qBranch.running .q-flow{stroke-dasharray:8 6;animation:qflow 1s linear infinite}}
 #editor .form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 #editor h3{font-size:13px;color:#93d7e6;margin:10px 0 0;border-top:1px solid #40596c;padding-top:12px}
 #editor h3:first-child{border:0;padding:0;margin-top:0}
@@ -259,8 +249,6 @@ body:not(.clean) #mapNavigation{display:none}
 #diagram .node .mini-title,#diagram .node .fold-info{display:none}
 #viewSettings.filtered{color:var(--accent);box-shadow:inset 0 -2px var(--accent)}
 #diagram.compact-overview .node :is(.fold-info,.fold,.inner-view),
-#diagram.compact-overview #qBranch .node text:not(:first-of-type){display:none}
-#diagram.compact-overview #qBranch .node text:first-of-type{font-size:74px;transform:translate(95px,55px)}
 #diagram:not(.compact-overview) .folded .fold-info,#diagram .adaptive .mini-title{display:block}
 #diagram .adaptive :is(.title-main,.title-small,.sub),#diagram .adaptive:is(.short-card,.only-id) :is(.code-badge,.code-big,.code-small,.node-icon){display:none}
 #diagram .adaptive .code-big{letter-spacing:.4px}
@@ -284,14 +272,10 @@ body:not(.clean) #mapNavigation{display:none}
 #diagram[data-detail=full] .technical{display:block}
 #diagram .node[role=button]:focus-visible{outline:none}
 #diagram .node[role=button]:focus-visible>.body{stroke:#fff;stroke-width:3}
-body.clean .node[data-id=Q1] text,body.clean .node[data-id=Q2] text{font-family:system-ui,sans-serif}
 #diagram .edge rect.edge-label,#diagram .edge rect{fill:#15293a}
 #diagram .edge .wire{pointer-events:none}
 #diagram .flow-point{visibility:hidden}
 #diagram .edge:is(.inspected,.related,:focus-visible):not(.force-label) .flow-point{visibility:visible}
-#diagram[data-detail=overview] #qBranch [id$=Info]{display:none}
-#diagram[data-detail=overview] #qBranch .node text:nth-of-type(2){font-size:26px}
-#diagram[data-detail=overview]:not(.compact-overview) #qBranch .node text:first-of-type{font-size:22px}
 #diagram[data-detail=overview] .edge .wire{stroke-width:1.35}
 @media(max-width:650px){#mapExplorer #mapMatches{max-height:40vh}}
 
@@ -315,7 +299,6 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
 #diagram .node[data-id=A2] .code-badge{fill:none}
 #diagram .node .code-big,#diagram .node .code-small{font-family:ui-monospace,monospace}
 #diagram .node .code-small{font-size:13.6px}
-#diagram .node[data-id=Q1]>rect:first-of-type,#diagram .node[data-id=Q2]>rect:first-of-type{fill:#143332}
 #diagram .edge.control .wire{stroke-dasharray:10 4 2 4}
 #diagram .edge.info .wire{stroke-dasharray:2 5}
 #diagram .edge.inspected.no-arrow .wire{stroke-dasharray:none}
@@ -407,8 +390,7 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
  body.clean #flowDemo:not([hidden]){display:block;position:absolute;bottom:20px;left:50%;transform:translateX(-50%);color:#ffdf99;background:#3c2b15;border:1px solid #b38846;font-weight:600;z-index:3}
  body.clean #flowLayer{display:block;position:absolute;inset:0;pointer-events:none;overflow:hidden;contain:strict}
  #flowLayer canvas{position:absolute;top:0;left:0;will-change:transform}
- #qBranch.running .q-flow,#diagram .edge.inspected .wire{animation:none}
- #qBranch.running .q-flow{stroke-dasharray:none}
+ #diagram .edge.inspected .wire{animation:none}
  body.clean #diagram .flow-neighbor{opacity:1}
  body.clean #diagram .node.flow-neighbor>.body{stroke:#94fbe7;stroke-width:3}
  body.clean #diagram .edge.flow-neighbor .wire{stroke:#94fbe7;stroke-width:3;opacity:1}
@@ -478,7 +460,6 @@ body.clean #diagram:not(.compact-overview) .node>.inner-view{display:block;curso
   #monitorTotals button:hover:not(:disabled),#monitorTotals button[aria-pressed=true]{background:#203e48;border-color:var(--accent)}
   #monitorTotals b{font-size:16px}
   #monitorLive button,#monitorManual button{padding:12px 9px;border-radius:10px}
-  #mapMonitor .monitor-panel [data-running="true"]::before{background:var(--accent);border-radius:2px;transform:rotate(45deg)}
   #mapMonitor .monitor-panel [data-state="off"]::before{background:#94a6b8}
   #mapMonitor .monitor-panel [data-state="unknown"]::before{background:transparent;border:2px solid #7893a9;box-sizing:border-box}
   #mapMonitor .monitor-panel small{font-size:13px;line-height:1.4}
@@ -594,17 +575,10 @@ body.clean #diagram .edge:not(.force-label,.inspected,:hover,:focus-within) :is(
 body.clean #diagram .edge .wire{stroke-linejoin:round;stroke-linecap:round}
 body.clean #diagram .edge:not(:hover,.related,.inspected,.nearby) .wire{opacity:.77}
 body.clean #diagram .node>.body{rx:14px}
-body.clean #diagram .node[data-id=Q2][data-busy]>rect:first-of-type{stroke:#7edaff}
-body.clean:not(.map-still) #diagram .node[data-id=Q2][data-busy]>circle{animation:jobPulse 1.5s ease-in-out infinite}
 body.clean #diagram .node:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#cardShade) #112437}
 body.clean #diagram .node[data-id=A2]:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible)>.body{fill:url(#hubShade) #104943}
 body.clean #diagram .node.in-shell>.body{rx:7px}
-body.clean #diagram #qBranch.running .q-flow{stroke:#5ee8da;filter:drop-shadow(0 0 4px #37ffd898)}
-body.clean #diagram #qBranch .q-flow{stroke-width:2.5;stroke-linecap:round}
-body.clean #diagram.no-links :is(.q-flow,.q-port,.conduit){display:none}
-body.clean #stage.spotlight #qBranch:not(:has(.nearby)) :is(.q-flow,.q-port,.conduit){opacity:.36}
-body.clean #diagram .q-port{stroke:#11514f;stroke-width:2.3;fill:#91f7d5}
-body.clean #diagram .signal-echo{transform-box:fill-box;transform-origin:center}
+body.clean #diagram.no-links .conduit{display:none}
 body.clean #diagram .node[data-signal=active] .module-mark{filter:drop-shadow(0 0 7px #47ffcd48)}
 @media(prefers-reduced-motion:no-preference){
   body.clean:not(.map-still) #diagram .node[data-id=G1][data-signal=active] .glyph{
@@ -634,8 +608,8 @@ body.clean #diagram .node[data-id=G1][data-signal=active]>.body{fill:url(#modelS
 }
 #diagram,.map-brand{--ink:#edf5ff;--muted:#a9bdd0;--accent:#45e8cd}
 body,button,input,select,textarea,#diagram .node text,#diagram .node :is(.title-main,.title-small),
-body.clean #diagram #qBranch text,.panoramic .zone-title{font-family:var(--map-face)}
-#diagram .node :is(.code-big,.code-small),body.clean #diagram #qBranch .q-code,#mapScale,.edge text{
+.panoramic .zone-title{font-family:var(--map-face)}
+#diagram .node :is(.code-big,.code-small),#mapScale,.edge text{
   font-family:var(--digits);font-variant-numeric:tabular-nums
 }
 
@@ -652,12 +626,6 @@ body.panoramic #diagram .node .code-badge{stroke:var(--tone);stroke-opacity:.26;
 body.clean #diagram .node.in-shell:not(.related,.inspected,.selected,.monitor-match,:hover,:focus-visible,.nearby)>.body{
   fill:url(#rowShade);stroke:#caeeff15;stroke-width:1
 }
-body.clean #diagram #qBranch .node>rect:first-of-type{fill:url(#modelShade);rx:16px;stroke-opacity:.86}
-body.clean #diagram #qBranch .node:is(.nearby,:hover,:focus-visible)>rect:first-of-type{
-  stroke:#affff0;stroke-width:2.6;stroke-opacity:1
-}
-body.clean #diagram #qBranch .node>circle{stroke:#dfffff9c;stroke-width:1.5}
-body.clean #diagram #qBranch .node[data-signal=active]>circle{filter:drop-shadow(0 0 5px #31f9bf)}
 body.clean #diagram .hub-orbit .core{filter:drop-shadow(0 0 5px #58ffe6)}
 body.clean #diagram .node[data-signal=active] .hub-orbit .core{filter:drop-shadow(0 0 9px #a1fff0)}
 body.clean #diagram .node:is(.nearby,.related,.inspected,:focus-visible)>.bevel{stroke:#b2fff3;opacity:.6}
@@ -691,18 +659,12 @@ body.clean :is(#mapQuery,#legendToggle,#mapMonitor summary,#motionSetting):is(:f
 }
 #diagram .edge:is(:hover,.inspected,.flow-neighbor) .conduit{stroke:#157481;stroke-width:7;opacity:.56}
 #diagram[data-detail=overview] :is(.conduit,.link-port){display:none}
-body.clean #diagram .q-port{stroke:#65d6be;fill:#072731;stroke-width:2}
-body.clean #diagram #qBranch.running .q-port{stroke:#99fff2;fill:#e9ffff}
-body.clean #diagram #qBranch.running .q-flow{stroke:#6fffe5;stroke-width:2.5;filter:none}
-#diagram #qBranch.running .conduit{stroke:#1d9289;stroke-width:8;opacity:.44}
-#diagram .edge .wire,#qBranch .q-flow{vector-effect:non-scaling-stroke;stroke-linejoin:round}
+#diagram .edge .wire{vector-effect:non-scaling-stroke;stroke-linejoin:round}
 #diagram .item-mark{pointer-events:none}
 #diagram .node.in-shell:is(:hover,:focus-visible,.nearby,.inspected)>.body{fill:#25465d;stroke:var(--tone);stroke-width:1.5}
 #diagram .node .signals .agent-task{font-size:15px}
 #diagram .signals :is(.memory,.util){font-family:var(--digits);font-weight:550}
 #diagram.compact-overview :is(.zone-title,.regions path,.module-mark,.signals,.item-mark){display:none}
-#diagram[data-detail=overview] #qBranch .node text:nth-of-type(2){font-size:21px}
-#diagram[data-detail=overview] #qBranch .node>text:nth-of-type(2){transform:translate(-50px,42px)}
 .panoramic #diagram[data-detail=full] .node .technical{display:block}
 .panoramic #diagram[data-detail=structure] .node .sub{display:none}
 body.clean #diagram .edge .wire{stroke-width:1.8}
@@ -767,9 +729,6 @@ body.clean #diagram .node:is(:hover,:focus-visible,.inspected,[data-signal=activ
 .panoramic #diagram .node:not([data-signal=active]) .signals .agent-task{
   font-size:14.5px;font-weight:450;letter-spacing:-.25px
 }
-body.clean #diagram #qBranch .node .q-code{fill:#9af5de;font-weight:650}
-body.clean #diagram #qBranch .node>circle{stroke-width:2;stroke:#effffcba}
-body.clean #diagram #qBranch .node[data-signal=active]>circle{filter:none}
 body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=active] .hub-orbit .core{filter:none}
 </style>
 <style id="manager_panels">
@@ -782,25 +741,14 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   }
   body.clean #mapExplorer #mapInspector{max-height:calc(100dvh - 166px)}
   body.clean #mapExplorer #mapInspector[data-side=left],
-  #toolDialog:not(.expanded)[data-side=left],#qwenPanel[data-side=left]{left:16px;right:auto}
+  #toolDialog:not(.expanded)[data-side=left]{left:16px;right:auto}
   body.clean #mapExplorer #mapInspector[data-side=right]{right:16px;left:auto}
   #toolDialog:not(.expanded)[data-side=left] .sheet-grip,#mapInspector[data-side=left] .sheet-grip{
     left:auto;right:0
   }
-  #qwenPanel{margin:0;inset:76px 16px auto auto;max-height:calc(100dvh - 108px)}
-  #qwenPanel::backdrop,#toolDialog::backdrop{background:#020b141a}
-  #qwenPanel form button{width:34px;height:34px;padding:0;font-size:20px}
-  #qwenPanel meter{
-    display:block;appearance:none;height:7px;margin:7px 0;border:none;border-radius:6px;
-    background:#32495c;overflow:hidden;--gauge:linear-gradient(90deg,#309d9d,#80f1dc)
-  }
-  #qwenPanel meter:last-of-type{--gauge:linear-gradient(90deg,#2e7db1,#9bd7ff)}
-  #qwenPanel meter::-webkit-meter-bar{border:none;background:#32495c}
-  #qwenPanel meter::-webkit-meter-optimum-value{background:var(--gauge)}
-  #qwenPanel meter::-moz-meter-bar{background:var(--gauge)}
-  #qwenPanel .metric strong{color:#abffed}
+  #toolDialog::backdrop{background:#020b141a}
   body.clean #mapExplorer #mapInspector,body.clean #mapExplorer :is(#mapMatches,#mapLegend),
-  #mapMonitor .monitor-panel,#toolDialog:not(.expanded),#qwenPanel,#viewOptions,#groupMap,#editMenu{
+  #mapMonitor .monitor-panel,#toolDialog:not(.expanded),#viewOptions,#groupMap,#editMenu{
     background:var(--sheet-face);border-color:var(--line);border-radius:var(--r);box-shadow:var(--sheet-shadow);
     scrollbar-color:var(--line) var(--field);scrollbar-width:thin
   }
@@ -837,7 +785,7 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   #monitorTotals button:enabled:hover,body:not(.clean) .toolbar button:enabled:hover{
     background:#394532;border-color:var(--accent);color:var(--ink)
   }
-  #mapInspector .sheet-kicker,#monitorTotals b,#qwenPanel :is(.metric strong,.log),#readerLinks button{
+  #mapInspector .sheet-kicker,#monitorTotals b,#readerLinks button{
     font-variant-numeric:tabular-nums
   }
   #mapMonitor summary{height:42px}
@@ -877,8 +825,6 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   body.clean #stage.spotlight .edge.nearby[data-way=in] .wire{stroke:#88c6ff}
   body.clean #stage.spotlight .edge.nearby[data-way=out] .wire{stroke:#7ff3c7}
   body.clean #stage.spotlight .edge.nearby[data-way=both] .wire{stroke:#acebf3}
-  body.clean #stage:has(#qBranch.running) .node:is([data-id=A2],[data-id=Q1],[data-id=Q2]),
-  body.clean #stage.spotlight #qBranch.running:not(:has(.nearby)) :is(.q-flow,.q-port){opacity:1}
 }
 @media(min-width:1850px){
   body.clean .explorer-bar:has(#mapQuery:placeholder-shown:not(:focus))::after{
@@ -887,11 +833,9 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
   }
 }
 @media(min-width:1280px) and (prefers-reduced-motion:no-preference){
-  body.clean:not(.map-still) :is(#mapInspector,#toolDialog:not(.expanded),#qwenPanel)[data-side=left]{
+  body.clean:not(.map-still) :is(#mapInspector,#toolDialog:not(.expanded))[data-side=left]{
     animation-name:sheet-left
   }
-  body.clean:not(.map-still) #qwenPanel[open]{animation:sheet-arrive .18s ease-out}
-  body.clean:not(.map-still) #qwenPanel[open][data-side=left]{animation-name:sheet-left}
   body.clean:not(.map-still) #nodeHint{animation:hint-in .14s ease-out}
 }
 @keyframes sheet-left{from{opacity:0;transform:translateX(-12px)}to{opacity:1;transform:none}}
@@ -922,9 +866,6 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
     <div id="monitorTabs" hidden></div>
     <div id="monitorStatus">
   <div id="sourceStrip" role="group" aria-label="Сводка подключённых источников">
-    <button id="sourceQwen">Qwen <b>—</b></button>
-    <button id="sourceGPU">GPU <b>—</b></button>
-    <button id="sourceErrors" title="Ошибки Qwen за сегодня">Ошибки Qwen сегодня <b>—</b></button>
     <button id="sourceJobs">Автоматизации <b>—</b></button>
     <button id="sourceStamp" title="Последнее успешное получение данных любого источника по Красноярску">Обновлено <b>—</b></button>
   </div>
@@ -1030,14 +971,6 @@ body.clean #diagram .hub-orbit .core,body.clean #diagram .node[data-signal=activ
 <h3 class="wide">Подпись на схеме</h3>
 <label>X подписи<input name="label_x" type="number" min="0" max="10000" step="any"></label><label>Y подписи<input name="label_y" type="number" min="0" max="10000" step="any"></label><label>Ширина подписи<input name="label_max_width" type="number" min="40" max="800" step="any"></label><label><span>Показать подпись <input name="show_label" type="checkbox" style="width:auto"></span></label><label hidden><span>Только ID связи <input name="compact_label" type="checkbox"></span></label><p class="wide tool-technical">На схеме показан ID связи. Название и описание видны при выборе связи.</p>
 </div></form></div><div class="form-actions" id="actions" hidden><button id="remove" class="danger" type="button">Удалить</button><button id="cancel" type="button">Отмена</button><button id="save" class="primary" type="submit" form="editor">Сохранить</button></div></aside></div>
-<dialog id="qwenPanel" aria-labelledby="qTitle">
-<form method="dialog" style="float:right"><button aria-label="Закрыть">×</button></form>
-<h2 id="qTitle">Qwen · MNG1</h2>
-<p>Codex передаёт одно задание через qwen-worker и проверяет полученный результат.</p>
-<div id="qMetrics"></div>
-<details><summary>История запусков</summary><div class="log" id="qLog"></div></details>
-<p id="qStamp"></p>
-</dialog>
 <dialog id="toolDialog" class="tool-dialog" aria-labelledby="toolDialogTitle">
   <div class="tool-dialog-head">
     <div><h2 id="toolDialogTitle">Модуль</h2><p id="toolDialogMeta"></p></div>
@@ -1182,7 +1115,7 @@ for(const node of nodes){
   // below the child cards. Internal routes are exposed by the group inspector.
   if(wideGraph&&node.id==='E1')stage.append(...stage.querySelectorAll('.edge[data-id=L22],.edge[data-id=L24]'));
 }
-$('empty').hidden=Boolean(model.elements.length);$('count').textContent=`${model.elements.length} модулей · ${model.relations.length} связей · v${diagram.version}`;decorateConnection(stage);drawQwen();rebuildView();if(fitView===true)fit();else transform();refreshInspector();svg.dispatchEvent(new Event("maprender"));
+$('empty').hidden=Boolean(model.elements.length);$('count').textContent=`${model.elements.length} модулей · ${model.relations.length} связей · v${diagram.version}`;decorateConnection(stage);rebuildView();if(fitView===true)fit();else transform();refreshInspector();svg.dispatchEvent(new Event("maprender"));
 // Redraws replace SVG nodes; keep only the item that actually held keyboard focus.
 if(focusKey)[...svg.querySelectorAll('.node[data-type][data-id],.edge[data-type][data-id]')].find(item=>item.dataset.type===focusKey.type&&item.dataset.id===focusKey.id)?.focus({preventScroll:true})}
 function decorateNode(g,node){
@@ -1249,7 +1182,7 @@ $('instructionFile').addEventListener('change',async event=>{const file=event.ta
 $('routeAuto').addEventListener('click',()=>{clearRoutePreview();E.route_mode.value='auto';anchorTouched=true;dirty=true;syncEditorControls();notice('CRM построит маршрут с заданными точками крепления при сохранении связи.')});
 $('reloadSchema').addEventListener('click',reloadEditorSchema);
 $('jump').addEventListener('change',event=>{const [type,id]=event.target.value.split(':'),obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(!obj){close();return}if(select(type,id,obj))focusItem(type,obj)});
-const toggle=$('modeToggle');toggle.addEventListener('click',()=>{const clean=document.body.classList.toggle('clean');toggle.textContent=clean?'Редактировать':'Чистая схема';toggle.setAttribute('aria-label',clean?'Включить редактор':'Показать чистую схему');drawQwen();requestAnimationFrame(fit)});
+const toggle=$('modeToggle');toggle.addEventListener('click',()=>{const clean=document.body.classList.toggle('clean');toggle.textContent=clean?'Редактировать':'Чистая схема';toggle.setAttribute('aria-label',clean?'Включить редактор':'Показать чистую схему');requestAnimationFrame(fit)});
 $('editor').addEventListener('input',event=>{if(event.target.id==='instructionFile')return;dirty=true;if(event.target.name==='path')E.route_mode.value='manual';if(event.target.name==='label_x'||event.target.name==='label_y')E.label_mode.value='manual';if(['from_side','from_offset','to_side','to_offset'].includes(event.target.name))anchorTouched=true;syncEditorControls()});$('editor').addEventListener('change',event=>{if(event.target.id==='instructionFile')return;dirty=true;if(['from_side','from_offset','to_side','to_offset'].includes(event.target.name))anchorTouched=true;syncEditorControls()});
 function canvasPoint(event){const rect=$('diagram').getBoundingClientRect();return{x:(event.clientX-rect.left-offsetX)/scale,y:(event.clientY-rect.top-offsetY)/scale}}
 function schedulePreview(){if(!gesture||gesture.kind!=='move'&&gesture.kind!=='resize')return;clearTimeout(gesture.timer);const id=gesture.id,seq=++previewSeq,node=diagram.elements.find(item=>item.id===id),element={id,x:node.x,y:node.y,width:node.width,height:node.height};gesture.timer=setTimeout(async()=>{try{const result=await api('/api/manager_structure/apply',{operation:'layout_element',element,expected_version:gesture.original.version,idempotency_key:crypto.randomUUID(),preview:true});if(gesture?.id!==id||seq!==previewSeq)return;const candidate={...result.diagram,can_edit:gesture.original.can_edit};validateEditorDiagram(candidate);diagram=candidate;render();if(desktopMedia.matches)alignmentGuides(diagram.elements.find(n=>n.id===id),undefined,true)}catch(_error){/* The draft stays visible; commit reports the routing error. */}},170)}
@@ -1421,7 +1354,6 @@ setInterval(pollDiagram,5000);setInterval(refreshAutomation,15000);refreshAutoma
 $('diagram').addEventListener('click',event=>{if(ignoreNextClick){ignoreNextClick=false;return}if(pan?.moved){pan=null;return}const target=event.target.closest('[data-id]');if(!target){if(document.body.classList.contains('clean'))clearInspector();else close();return}const type=target.dataset.type,id=target.dataset.id,obj=(type==='element'?diagram.elements:diagram.relations).find(item=>item.id===id);if(obj){if(document.body.classList.contains('clean')){inspectItem(type,id);if(type==='element')openToolDialog(obj);else $('relationTooltip').hidden=true}else select(type,id,obj)}});$('diagram').addEventListener('keydown',event=>{if(!['Enter',' '].includes(event.key))return;const target=event.target.closest('[data-id]');if(target){event.preventDefault();target.dispatchEvent(new MouseEvent('click',{bubbles:true}))}});
     // @include manager_graphics.js
     // @include manager_desktop.js
-    // @include manager_qwen.js
     // @include manager_monitor.js
     // @include manager_editor_tools.js
     // @include manager_explorer.js

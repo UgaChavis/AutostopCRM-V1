@@ -37,7 +37,7 @@ class ManagerActivityTests(unittest.TestCase):
           const repeat = window.setInterval;
           window.polls = {};
           window.setInterval = (callback, delay, ...args) => {
-            if (['refreshQwen','refreshAutomation','pollDiagram'].includes(callback.name)) {
+            if (['refreshAutomation','pollDiagram'].includes(callback.name)) {
               polls[callback.name] = callback;
               return 0;
             }
@@ -45,8 +45,6 @@ class ManagerActivityTests(unittest.TestCase):
           };
         }""")
         now = int(time.time())
-        history = [{"id": "ab12345678", "time": now - 30, "seconds": 2, "status": "completed"}]
-        qwen = {"state": "ready", "at": now, "history": history, "completed": 1, "errors": 0}
         job = {
             "id": "private-job",
             "name": "private-label",
@@ -60,15 +58,11 @@ class ManagerActivityTests(unittest.TestCase):
             "system_timers": [{"id": "timer", "enabled": True, "active": True}],
         }
         page.route(
-            "**/api/manager_structure/qwen",
-            lambda route: route.fulfill(json={"ok": True, "data": qwen}),
-        )
-        page.route(
             "**/api/automation_center/status",
             lambda route: route.fulfill(json={"ok": True, "data": automation}),
         )
         page.reload()
-        page.locator("#Q2Info", has_text="Свободна").wait_for()
+        page.locator("#mapFit:enabled").wait_for()
         toggle = page.locator("#activityToggle")
         drawer = page.locator("#activityDrawer")
         rows = drawer.locator("#activityList button[data-source]")
@@ -78,15 +72,9 @@ class ManagerActivityTests(unittest.TestCase):
         self.assertTrue(page.locator("#sourceStrip").is_visible())
         self.assertEqual(page.locator("#panoramaBar #sourceStrip,.agent-totals").count(), 0)
         self.assertEqual(page.locator("#monitorCount").text_content(), "")
-        qwen.update(state="busy", current=None)
-        page.evaluate("polls.refreshQwen()")
-        self.assertTrue(page.locator(".node[data-id=Q2][data-busy]").is_visible())
-        self.assertEqual(page.locator("#flowLayer canvas:not([hidden])").count(), 0)
         toggle.click()
         drawer.wait_for()
-        self.assertEqual(rows.count(), 1)
-        self.assertEqual(rows.first.get_attribute("data-kind"), "success")
-        self.assertNotIn(history[0]["id"], drawer.inner_text())
+        self.assertEqual(rows.count(), 0)
         page.evaluate("polls.refreshAutomation()")
         self.assertEqual(page.locator("#sourceJobs b").inner_text(), "Включены")
         self.assertIn("Таймеров 1", page.locator("#monitorDetail").text_content())
@@ -103,10 +91,8 @@ class ManagerActivityTests(unittest.TestCase):
         self.assertEqual(page.locator("#monitorDetail").text_content(), "")
         automation["controller"]["stale"] = False
         page.evaluate("polls.refreshAutomation()")
-        self.assertEqual(rows.count(), 2)
+        self.assertEqual(rows.count(), 1)
 
-        qwen.update(state="running", current={"id": "cd12345678", "seconds": 2})
-        page.evaluate("polls.refreshQwen()")
         # Polling one job only touches live readings, never the diagram, its
         # camera, or a bitmap snapshot of the whole SVG.
         page.evaluate("""() => {
@@ -119,70 +105,27 @@ class ManagerActivityTests(unittest.TestCase):
             return serialize.call(this,root);
           };
         }""")
-        qwen["current"]["seconds"] = 3
-        qwen["gpu"] = {"util_pct": 88, "used_mib": 32000, "total_mib": 36864}
-        page.evaluate("polls.refreshQwen()")
-        self.assertEqual(page.locator("#qBranch .util").text_content(), "88%")
-        self.assertIn("0:03", page.locator("#Q1Info").text_content())
         self.assertTrue(
             page.evaluate("""async () => {
-              const observer=new MutationObserver(() => { changed=true });
-              let changed=false;
-              observer.observe(stageBefore,{subtree:true,attributes:true,childList:true});
-              await polls.refreshQwen();
+              await polls.refreshAutomation();
               await new Promise(resolve=>setTimeout(resolve,200));
-              observer.disconnect();
-              return !changed&&!copies&&stageBefore===document.querySelector('#stage')
+              return !copies&&stageBefore===document.querySelector('#stage')
                 &&stageBefore.getAttribute('transform')===poseBefore;
             }""")
         )
-        self.assertEqual(drawer.locator("button[data-source=Q1][data-kind=start]").count(), 1)
-        history.insert(0, {"id": "cd12345678", "time": now - 3, "seconds": 3, "status": "failed"})
-        qwen.update(state="ready", current=None, errors=1)
-        page.evaluate("polls.refreshQwen()")
-        page.evaluate("polls.refreshQwen()")
-        self.assertEqual(page.locator("#sourceErrors b").inner_text(), "1")
-        self.assertEqual(rows.count(), 4)
-        source = drawer.locator("#activitySource")
         errors = drawer.locator("#activityErrors")
-        source.select_option("G1")
         self.assertEqual(rows.count(), 1)
         errors.check()
         self.assertEqual(rows.count(), 0)
-        source.select_option("all")
+        automation["controller"].update(overall_state="error", error_count=1)
+        page.evaluate("polls.refreshAutomation()")
         self.assertEqual(rows.count(), 1)
         self.assertEqual(rows.first.get_attribute("data-kind"), "error")
         errors.uncheck()
         drawer.locator("#activityClear").click()
-        qwen.update(state="unknown", fresh_for_ms=0)
-        page.evaluate("polls.refreshQwen()")
-        qwen.update(state="ready", fresh_for_ms=10000)
-        page.evaluate("polls.refreshQwen()")
         page.evaluate("polls.refreshAutomation()")
         self.assertEqual(rows.count(), 0)
 
-        history.insert(
-            0, {"id": "ef12345678", "time": now - 1, "seconds": 1, "status": "completed"}
-        )
-        page.evaluate("polls.refreshQwen()")
-        self.assertEqual(rows.count(), 1)
-        # The whole job fell between snapshots. Observe both directions on A2–Q1.
-        motion = page.evaluate("""async () => {
-          const samples=[];
-          const start=performance.now();
-          while(performance.now()-start<2400){
-            await new Promise(requestAnimationFrame);
-            const pulse=document.querySelector('#flowLayer canvas:not([hidden])');
-            if(pulse)samples.push(pulse.getBoundingClientRect().y);
-            else if(samples.length)break;
-          }
-          return samples;
-        }""")
-        self.assertGreater(len(motion), 3)
-        self.assertGreater(motion[0] - min(motion), 35)
-        self.assertGreater(motion[-1] - min(motion), 35)
-        page.evaluate("polls.refreshQwen()")
-        page.wait_for_timeout(100)
         self.assertEqual(page.locator("#flowLayer canvas:not([hidden])").count(), 0)
         page.locator("#errorsToggle").click()
         self.assertEqual(rows.count(), 0)
@@ -205,12 +148,9 @@ class ManagerActivityTests(unittest.TestCase):
           localStorage.setItem(key,token);
           window.dispatchEvent(new StorageEvent('storage',{key,newValue:token}));
           await polls.pollDiagram();
-          await polls.refreshQwen();
         }""",
             viewer,
         )
-        self.assertEqual(page.locator("#qBranch").count(), 0)
         self.assertEqual(rows.count(), 0)
-        self.assertTrue(page.locator("#sourceGPU").is_hidden())
         self.assertEqual(before, self.read())
         self.assertEqual(self.errors, [])

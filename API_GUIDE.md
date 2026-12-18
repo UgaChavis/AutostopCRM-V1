@@ -195,8 +195,6 @@ for route modes, anchors and label controls.
 and device hit areas (x, y, width, height, name, label, date). An absent file returns
 an empty data object. This private layer is outside graph edits, exports and MCP.
 
-The owner browser reads `GET /api/manager_structure/qwen` every two seconds in clean view. The snapshot contains state, current run ID and seconds, GPU load and memory, daily completion and error counts, and up to 20 outcomes. Fresh snapshots carry `fresh_for_ms`, the remaining validity within the ten-second window at response time. The UI deducts request time before scheduling expiry. Missing or stale snapshots return state `unknown`. This route is private to the owner session and outside MCP.
-
 The authenticated `GET|POST /api/manager_structure/tool_catalog` reads the
 self-contained `autostop.automotive-tools.bundle.v1` artifact shipped inside the
 CRM image. Its source revision is the exact published Manager SHA, separately

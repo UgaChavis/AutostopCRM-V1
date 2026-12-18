@@ -45,9 +45,7 @@ const mapMotion=(()=>{
             {duration:4000,iterations:Infinity,easing:'ease-in-out'})];
       }
     }
-    const rate=qData.state==='running'&&qData.current?.id?1.5:1;
     for(const loop of loops){
-      if(loop.playbackRate!==rate)loop.updatePlaybackRate(rate);
       const pause=moving||!inView||constrained&&loop!==loops[0];
       if(pause&&loop.playState==='running')loop.pause();
       if(!pause&&loop.playState==='paused')loop.play();
