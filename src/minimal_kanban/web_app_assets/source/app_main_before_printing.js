@@ -1060,6 +1060,7 @@
       tagInput: document.getElementById('tagInput'),
       tagAddButton: document.getElementById('tagAddButton'),
       saveCardButton: document.getElementById('saveCardButton'),
+      cardSaveConflict: document.getElementById('cardSaveConflict'),
       archiveAction: document.getElementById('archiveAction'),
       restoreAction: document.getElementById('restoreAction'),
       cardAgentButton: document.getElementById('cardAgentButton'),
@@ -13256,6 +13257,7 @@
       state.pendingCardClientVehicleId = currentCard?.client_vehicle_id || '';
       state.pendingCreateClientVehicleFromCard = false;
       renderCardLinkWarning(currentCard);
+      els.cardSaveConflict?.classList.add('hidden');
       state.draftTags = normalizeDraftTags(currentCard?.tag_items || currentCard?.tags || []);
       state.draftTagColor = 'green';
       const modalHeading = currentCard?.id ? cardModalHeading(currentCard) : 'Новая карточка';

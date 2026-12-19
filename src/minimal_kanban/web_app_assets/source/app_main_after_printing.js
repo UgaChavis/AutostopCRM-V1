@@ -882,6 +882,7 @@
       clearCardOpenSideEffectTimer();
       const deferredSeenCardId = cancelDeferredCardSeen(state.editingId) ? state.editingId : '';
       state.cardSaveInFlight = true;
+      els.cardSaveConflict?.classList.add('hidden');
       if (els.saveCardButton) els.saveCardButton.disabled = true;
       setCardSaveInteractionLocked(true);
       syncCardFilesMutationState();

@@ -335,6 +335,7 @@ class CardSaveBrowserTests(UiBrowserTestCase):
 
     def test_native_version_conflict_preserves_draft_and_restores_controls(self) -> None:
         card_id = self.create_card("Conflict before")
+        next_id = self.create_card("Unrelated card")
         self.load_board()
         self.open_card(card_id)
         self.page.locator("#cardTitle").fill("Retained conflicting draft")
@@ -350,6 +351,13 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.page.locator("#cardTitle").is_editable())
         self.assertFalse(self.page.locator("#saveCardButton").is_disabled())
         self.assertEqual(self.stored_card(card_id)["title"], "Other user's title")
+        self.assertEqual(self.writes.count("update_card"), 1)
+        alert = self.page.locator('#cardModal .dialog__foot--card [role="alert"]')
+        self.assertTrue(alert.is_visible())
+        self.assertIn("Правки не сохранены", alert.inner_text())
+        self.page.evaluate("resetCardModalState(); popModal('card')")
+        self.open_card(next_id)
+        self.assertFalse(alert.is_visible())
 
     def test_same_card_repair_workspace_refresh_does_not_cancel_confirmed_save(self) -> None:
         card_id = self.create_card("Workspace save before")

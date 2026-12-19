@@ -284,6 +284,9 @@
           if (!isCurrent()) return null;
           if (cardPersistErrorIsDefinite(error)) {
             state.cardPersistCheckpoint = null;
+            if (cardId && error.status === 409 && error.code === 'card_update_conflict') {
+              els.cardSaveConflict?.classList.remove('hidden');
+            }
             throw error;
           }
           checkpoint.uncertain = 'card';
