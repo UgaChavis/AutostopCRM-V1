@@ -9479,19 +9479,12 @@ class CardService(
             for card in ranked_cards[:REPAIR_ORDER_FILE_RETENTION_LIMIT]
         }
         for candidate in self._repair_orders_dir.glob("*.txt"):
-            if not candidate.is_file():
-                continue
-            if not keep_short_ids:
-                try:
-                    candidate.unlink()
-                except OSError:
+            # Retained names need no per-file stat while the writer holds the lock.
+            if keep_short_ids:
+                _, separator, suffix = candidate.name.rpartition("__")
+                if not separator or suffix.removesuffix(".txt") in keep_short_ids:
                     continue
-                continue
-            name = candidate.name
-            if "__" not in name:
-                continue
-            short_id = name.rsplit("__", 1)[-1].removesuffix(".txt")
-            if short_id in keep_short_ids:
+            if not candidate.is_file():
                 continue
             try:
                 candidate.unlink()

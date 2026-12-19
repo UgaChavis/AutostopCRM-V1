@@ -109,6 +109,23 @@ function flush() { const id = state.clientSuggestTimer; const fn = timers.get(id
   hideClientSuggestions();
   assert.equal(state.clientSuggestTimer, null);
   assert.equal(timers.size, 0);
+
+  for (const outcome of ['saved', 'closed', 'failed']) {
+    const before = pending.length;
+    type(outcome);
+    let finish;
+    state.cardSavePromise = new Promise(resolve => { finish = resolve; });
+    const delayed = flush();
+    assert.equal(pending.length, before, 'no new suggestions during a write');
+    if (outcome === 'closed') hideClientSuggestions();
+    finish(outcome === 'saved');
+    state.cardSavePromise = null;
+    await Promise.resolve();
+    const requests = pending.slice(before);
+    assert.deepEqual(requests.map(item => item.query), outcome === 'failed' ? ['failed', 'Shared'] : []);
+    for (const item of requests) item.resolve({clients: []});
+    await delayed;
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         )

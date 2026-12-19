@@ -15,6 +15,44 @@ from minimal_kanban.services.errors import ServiceError
 
 
 class RepairOrderTextLimitTests(CardServiceCase):
+    def test_cleanup_checks_file_type_only_for_possible_removals(self) -> None:
+        service = self._build_service()
+        created = service.create_card(
+            {"vehicle": "CAR", "title": "Order", "deadline": {"hours": 2}}
+        )
+        card_id = created["card"]["id"]
+        service.update_card(
+            {
+                "card_id": card_id,
+                "expected_updated_at": created["card"]["updated_at"],
+                "repair_order": {"client": "A", "works": [{"name": "Work", "price": "1"}]},
+            }
+        )
+        kept, _ = service.get_repair_order_text_download(card_id)
+        original = kept.read_bytes()
+        unrelated = kept.parent / "notes.txt"
+        unrelated.touch()
+        expired = kept.parent / "old__C-EXPIRED.txt"
+        expired.touch()
+        directory = kept.parent / "folder__C-EXPIRED.txt"
+        directory.mkdir()
+        cards = self.store.read_cards()
+        is_file = Path.is_file
+        with patch.object(Path, "is_file", autospec=True, side_effect=is_file) as checked:
+            service._cleanup_repair_orders_directory(cards)
+        self.assertCountEqual(
+            [expired, directory], [call.args[0] for call in checked.call_args_list]
+        )
+        self.assertEqual(original, kept.read_bytes())
+        self.assertTrue(unrelated.exists())
+        self.assertFalse(expired.exists())
+        self.assertTrue(directory.is_dir())
+
+        service._cleanup_repair_orders_directory([])
+        self.assertFalse(kept.exists())
+        self.assertFalse(unrelated.exists())
+        self.assertTrue(directory.is_dir())
+
     def test_restricted_json_and_context_reject_oversized_render(self) -> None:
         created = self.service.create_card(
             {"vehicle": "BMW X5", "title": "Заказ-наряд", "deadline": {"hours": 2}}

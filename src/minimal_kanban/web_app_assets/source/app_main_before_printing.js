@@ -5086,6 +5086,11 @@
       const isCurrent = () => state.clientSuggestionGeneration === generation
         && state.viewerStateGeneration === viewerStateGeneration && state.cardHydrationSeq === hydrationSeq
         && state.cardEditingGeneration === editingGeneration;
+      // The debounce can expire after Save. Only a failed save in this draft still needs suggestions.
+      if (state.cardSavePromise) {
+        const saved = await state.cardSavePromise;
+        if (saved || !isCurrent()) return;
+      }
       const profile = readVehicleProfileForm();
       const queryCandidates = clientSuggestionQueryCandidates(profile);
       if (!queryCandidates.length) {

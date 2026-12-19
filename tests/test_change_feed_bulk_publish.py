@@ -247,6 +247,51 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
         self.assertEqual(list(identities), [row["event_id"] for row in rows])
         self.assertEqual(list(range(8, 318)), [row["sequence"] for row in rows])
 
+    def test_prepare_queries_only_the_current_audit_window_and_rechecks_evicted_ids(self) -> None:
+        events = [{"id": f"active-{i}"} for i in range(1200)]
+        with self.feed._transaction(immediate=True) as connection:
+            connection.executemany(
+                "INSERT INTO seen_sources(source_event_id, sequence) VALUES (?, NULL)",
+                ((f"unrelated-{i}",) for i in range(8000)),
+            )
+            connection.executemany(
+                "INSERT INTO seen_sources(source_event_id, sequence) VALUES (?, NULL)",
+                ((event["id"],) for event in events),
+            )
+            statements = []
+            connection.set_trace_callback(statements.append)
+            unseen = self.feed._compact_unseen_events(
+                connection, [{"id": " first "}, *events, {"id": "first"}, {"id": "last"}]
+            )
+        self.assertEqual(["first", "last"], [event["source_event_id"] for event in unseen])
+        lookups = [statement for statement in statements if "FROM seen_sources" in statement]
+        self.assertTrue(lookups)
+        self.assertLessEqual(len(lookups), 6)
+        with self.feed._connection() as connection:
+            returned = [row[0] for statement in lookups for row in connection.execute(statement)]
+        self.assertCountEqual(["first", "last"], returned)
+        self.assertEqual({event["id"] for event in events}, self.feed._seen_baseline_cache[1])
+
+        self.assertEqual(1, self.feed.prepare_state_write("one", [{"id": "first"}]))
+        self.assertEqual(1, self.feed.commit_state_write("one"))
+        self.assertEqual({"first"}, self.feed._seen_baseline_cache[1])
+        self.assertEqual(0, self.feed.prepare_state_write("two", [events[-1], {"id": "first"}]))
+        self.assertEqual(0, self.feed.commit_state_write("two"))
+        self.assertEqual(["first"], [row["event_id"] for row in self.feed.raw_events_for_test()])
+
+    def test_prepare_after_abort_and_external_change_does_not_skip_unpublished_events(self) -> None:
+        events = [None, {}, {"id": "new"}, {"id": " new\t"}, {"id": "other"}]
+        self.assertEqual(2, self.feed.prepare_state_write("aborted", events))
+        self.feed.abort_state_write("aborted")
+        with self.feed._transaction(immediate=True) as connection:
+            self.feed._publish_event(connection, self.event("other"))
+        self.assertEqual(1, self.feed.prepare_state_write("retry", events))
+        self.assertEqual(1, self.feed.commit_state_write("retry"))
+        self.assertEqual(
+            [(1, "other"), (2, "new")],
+            [(row["sequence"], row["event_id"]) for row in self.feed.raw_events_for_test()],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

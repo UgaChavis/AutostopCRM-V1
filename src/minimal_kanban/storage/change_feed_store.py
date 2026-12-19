@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager, suppress
 from copy import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -577,30 +578,44 @@ class ChangeFeedStore:
             self._metadata(connection, "high_water"),
         )
         cached = self._seen_baseline_cache
-        if cached is not None and cached[0] == token:
-            known = cached[1]
-        else:
-            known = {
-                str(row["source_event_id"])
-                for row in connection.execute("SELECT source_event_id FROM seen_sources").fetchall()
-            }
-            self._seen_baseline_cache = (token, known)
-        compacted: list[dict[str, Any]] = []
-        pending_ids: set[str] = set()
+        previous = cached[1] if cached is not None and cached[0] == token else set()
+        known: set[str] = set()
+        candidates: dict[str, Mapping] = {}
         for raw_event in events:
             if not isinstance(raw_event, Mapping):
                 continue
             raw_id = raw_event.get("id")
-            if isinstance(raw_id, str) and raw_id in known:
+            if isinstance(raw_id, str) and raw_id in previous:
+                known.add(raw_id)
                 continue
             source_event_id = _bounded_text(raw_id, limit=CHANGE_FEED_EVENT_ID_MAX_LENGTH)
-            if not source_event_id or source_event_id in known or source_event_id in pending_ids:
+            if source_event_id:
+                candidates.setdefault(source_event_id, raw_event)
+
+        # Cache positive hits for this window only. Ask SQLite for the few missing
+        # IDs so concurrent reads don't contend with a Python fetch for every hit.
+        for batch in batched(candidates, 500):
+            values = ",".join("(?)" for _ in batch)
+            missing = connection.execute(
+                f"""
+                WITH requested(id) AS (VALUES {values})
+                SELECT id FROM requested WHERE NOT EXISTS (
+                    SELECT 1 FROM seen_sources WHERE source_event_id = requested.id
+                )
+                """,
+                batch,
+            )
+            known.update(batch)
+            known.difference_update(row["id"] for row in missing)
+        self._seen_baseline_cache = (token, known)
+
+        compacted: list[dict[str, Any]] = []
+        for source_event_id, raw_event in candidates.items():
+            if source_event_id in known:
                 continue
             event = compact_change_event(raw_event)
-            if event is None:
-                continue
-            pending_ids.add(source_event_id)
-            compacted.append(event)
+            if event is not None:
+                compacted.append(event)
         return compacted
 
     @staticmethod
