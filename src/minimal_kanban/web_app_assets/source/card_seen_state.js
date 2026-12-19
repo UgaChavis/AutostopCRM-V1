@@ -31,7 +31,8 @@
       const viewerStateGeneration = state.viewerStateGeneration;
       const operatorSessionToken = state.operatorSessionToken;
       const isCurrent = () => viewerStateGeneration === state.viewerStateGeneration && operatorSessionToken === state.operatorSessionToken;
-      if (state.cardSaveInFlight) {
+      // Opening an order can create or sync it and advance this card's revision.
+      if (state.cardSaveInFlight || (state.repairOrderOpenRequest && state.activeCard?.id === normalizedCardId)) {
         deferCardSeen(normalizedCardId, { force });
         return;
       }

@@ -119,6 +119,56 @@ class CardBadgesBrowserTests(UiBrowserTestCase):
         self.load_board()
         self.assertEqual(card.locator(".card__unread-badge").count(), 0)
 
+    def hold_order_open(self, card_id):
+        self.load_board()
+        self.open_card(card_id)
+        pending = []
+        self.page.route("**/api/get_repair_order", lambda route: pending.append(route))
+        self.page.locator("#repairOrderButton").click()
+        deadline = time.monotonic() + 5
+        while not pending and time.monotonic() < deadline:
+            self.page.wait_for_timeout(20)
+        self.assertEqual(len(pending), 1)
+        return pending[0]
+
+    def test_opening_an_order_waits_for_its_card_revision_before_marking_seen(self) -> None:
+        card_id = self.create_card("Synthetic order and badge", source="mcp")
+        route = self.hold_order_open(card_id)
+        old_revision = self.page.evaluate("state.activeCard.updated_at")
+        order = route.fetch(timeout=5000)
+        self.assertEqual(order.status, 200)
+        revision = order.json()["data"]["card"]["updated_at"]
+        self.assertNotEqual(revision, old_revision)
+        # Simulate the card-open timer expiring before this response reaches the editor.
+        with self.page.expect_response("**/api/mark_card_seen", timeout=5000) as seen:
+            self.page.evaluate("id => markCardSeen(id, {force:true})", card_id)
+            route.fulfill(response=order)
+        self.assertEqual(seen.value.status, 200)
+        self.assertEqual(seen.value.request.post_data_json["expected_updated_at"], revision)
+        self.page.wait_for_function(
+            "id => !state.unreadSeenInFlight.has(id) && !state.unreadSeenDeferredTimers.has(id)",
+            arg=card_id,
+        )
+        self.assertEqual(self.writes.count("mark_card_seen"), 1)
+        self.assertFalse(self.stored_card(card_id)["is_unread"])
+
+    def test_slow_order_delays_only_its_badge_and_failed_open_releases_it(self) -> None:
+        card_id = self.create_card("Synthetic blocked order", source="mcp")
+        other = self.create_card("Synthetic unrelated card", source="mcp")
+        route = self.hold_order_open(card_id)
+        self.page.evaluate("id => markCardSeen(id, {force:true})", card_id)
+        self.assertTrue(self.page.evaluate("id => state.unreadSeenDeferredTimers.has(id)", card_id))
+        self.page.evaluate("id => markCardSeen(id)", other)
+        self.assertEqual(self.writes.count("mark_card_seen"), 1)
+        self.assertFalse(self.stored_card(other)["is_unread"])
+        self.assertTrue(self.stored_card(card_id)["is_unread"])
+        with self.page.expect_response("**/api/mark_card_seen", timeout=5000) as seen:
+            route.fulfill(status=503, json={"ok": False, "error": {"message": "SYNTHETIC"}})
+        self.assertEqual(seen.value.status, 200)
+        self.assertEqual(seen.value.request.post_data_json["card_id"], card_id)
+        self.assertEqual(self.writes.count("mark_card_seen"), 2)
+        self.assertFalse(self.stored_card(card_id)["is_unread"])
+
     def test_opening_mobile_card_acknowledges_seen_once(self) -> None:
         card_id = self.create_card("Unread mobile opening must be durable", source="mcp")
         self.page.set_viewport_size({"width": 390, "height": 844})
