@@ -15,7 +15,7 @@ from contextlib import closing, contextmanager, suppress
 from copy import copy
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import batched
+from itertools import islice
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -594,7 +594,8 @@ class ChangeFeedStore:
 
         # Cache positive hits for this window only. Ask SQLite for the few missing
         # IDs so concurrent reads don't contend with a Python fetch for every hit.
-        for batch in batched(candidates, 500):
+        source_ids = iter(candidates)
+        while batch := tuple(islice(source_ids, 500)):
             values = ",".join("(?)" for _ in batch)
             missing = connection.execute(
                 f"""
