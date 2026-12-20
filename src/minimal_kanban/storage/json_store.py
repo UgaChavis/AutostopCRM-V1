@@ -67,7 +67,7 @@ from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
 from .limited_io import read_bytes_limited, sync_directory, write_synced_temp_file
 from .state_shape import validate_state_shape
-from .write_cache import same_record, trusted_versions
+from .write_cache import trusted_versions, unversioned_rows
 
 if TYPE_CHECKING:
     from .readonly_context_snapshot import CommittedCardSource, _SearchClientProfiles
@@ -1455,6 +1455,9 @@ class JsonStore:
         converter,
     ) -> list[dict[str, Any]]:
         previous = self._storage_dict_cache.get(name, {})
+        if name in {"events", "cash_transactions"}:
+            self._storage_dict_cache[name], rows = unversioned_rows(values, previous, converter)
+            return rows
         current: dict[int, tuple[Any, Any, dict[str, Any]]] = {}
         payloads: list[dict[str, Any]] = []
         for item in values:
@@ -1462,16 +1465,6 @@ class JsonStore:
                 version = self._card_storage_version(item)
             else:
                 version = getattr(item, "updated_at", None)
-            if isinstance(item, (CashTransaction, AuditEvent)):
-                payload = converter(item)
-                cached = previous.get(id(item))
-                if cached is not None and cached[0] is item and same_record(cached[2], payload):
-                    payload = cached[2]
-                else:
-                    cached = (item, None, payload)
-                current[id(item)] = cached
-                payloads.append(payload)
-                continue
             if version is None:
                 payloads.append(converter(item))
                 continue

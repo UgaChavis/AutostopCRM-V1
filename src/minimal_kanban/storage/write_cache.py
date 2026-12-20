@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import fields
+from operator import attrgetter, is_, itemgetter
 from typing import Any
+
+from ..models import AuditEvent, CashTransaction
 
 _Versions = dict[str, tuple[int, str]]
 
@@ -19,22 +23,49 @@ def trusted_versions(items: Iterable[Any], previous: _Versions) -> _Versions:
     return result
 
 
-def same_record(previous: dict[str, Any], current: dict[str, Any]) -> bool:
-    """Compare unversioned storage fields including key order and exact types.
+def _project(model, special):
+    # All other storage fields are the dataclass attributes themselves.
+    names = tuple(field.name for field in fields(model) if field.name != special)
+    attributes = attrgetter(*names)
+    stored = itemgetter(*names)
 
-    AuditEvent.to_dict copies the outer details dict. Its nested objects keep
-    their identity and will be fully serialized on every write.
-    """
-    if len(previous) != len(current):
+    def matches(item, row):
+        return all(map(is_, attributes(item), stored(row)))
+
+    return matches
+
+
+_event_fields_match = _project(AuditEvent, "details")
+_cash_fields_match = _project(CashTransaction, "registration_seq")
+
+
+def same_record(item, row):
+    """Check the same fields as the canonical serializer without building a second row."""
+    if type(item) is CashTransaction:
+        return row.get("registration_seq", 0) is item.registration_seq and _cash_fields_match(
+            item, row
+        )
+    if type(item) is not AuditEvent or type(item.details) is not dict:
         return False
-    for (key, old), (field, value) in zip(previous.items(), current.items(), strict=True):
-        if key != field:
-            return False
-        if old is value:
-            continue
-        if key != "details" or len(old) != len(value):
-            return False
-        for a, b in zip(old, value, strict=True):
-            if a is not b or old[a] is not value[b]:
-                return False
-    return True
+    # Only the outer details dict is copied. Nested objects are shared and
+    # always fully serialized, so key order and reference identity both matter.
+    details = row["details"]
+    return (
+        len(details) == len(item.details)
+        and all(map(is_, details, item.details))
+        and all(map(is_, details.values(), item.details.values()))
+        and _event_fields_match(item, row)
+    )
+
+
+def unversioned_rows(values, previous, converter):
+    current = {}
+    payloads = []
+    for item in values:
+        key = id(item)
+        cached = previous.get(key)
+        if cached is None or cached[0] is not item or not same_record(item, cached[2]):
+            cached = (item, None, converter(item))
+        current[key] = cached
+        payloads.append(cached[2])
+    return current, payloads

@@ -227,6 +227,72 @@ class StorageWriteOptimizationTests(unittest.TestCase):
         self.assertFalse(self.store._storage_dict_cache["events"])
         self.assertFalse(json.loads(self.state_file.read_bytes())["events"])
 
+    def test_unversioned_rows_verify_every_field_and_only_convert_changes(self):
+        from dataclasses import fields
+
+        event = AuditEvent.from_dict({"id": "event", "details": {"number": 1, "label": "value"}})
+        transaction = CashTransaction.from_dict(
+            {"id": "txn", "cashbox_id": "box", "amount_minor": 1}
+        )
+        for domain, record, serializer in (
+            ("events", event, AuditEvent.to_dict),
+            ("cash_transactions", transaction, CashTransaction.to_storage_dict),
+        ):
+            calls = []
+
+            def convert(item):
+                calls.append(id(item))
+                return serializer(item)
+
+            def serialize():
+                actual = self.store._storage_payloads(domain, [record], convert)[0]
+                self.assertEqual(json.dumps(actual), json.dumps(serializer(record)))
+                return actual
+
+            first = serialize()
+            self.assertIs(serialize(), first)
+            self.assertEqual(len(calls), 1)
+            for field in fields(record):
+                with self.subTest(domain=domain, field=field.name):
+                    old = getattr(record, field.name)
+                    if field.name == "details":
+                        value = {"number": True, "label": "value"}
+                    elif type(old) is int:
+                        value = old + 10
+                    else:
+                        value = f"new-{field.name}"
+                    previous = serialize()
+                    count = len(calls)
+                    setattr(record, field.name, value)
+                    self.assertIsNot(serialize(), previous)
+                    serialize()
+                    self.assertEqual(len(calls), count + 1)
+                    setattr(record, field.name, old)
+                    serialize()
+            self.assertEqual(self.store._storage_payloads(domain, [], convert), [])
+            self.assertFalse(self.store._storage_dict_cache[domain])
+
+    def test_unversioned_rows_recheck_custom_details_and_subclasses(self):
+        class DynamicEvent(AuditEvent):
+            def to_dict(self):
+                return {**super().to_dict(), "extra": self.extra}
+
+        class CustomDetails(dict):
+            pass
+
+        event = DynamicEvent.from_dict({"id": "original"})
+        event.extra = "first"
+        first = self.store._storage_payloads("events", [event], DynamicEvent.to_dict)[0]
+        event.extra = "second"
+        second = self.store._storage_payloads("events", [event], DynamicEvent.to_dict)[0]
+        self.assertEqual((first["extra"], second["extra"]), ("first", "second"))
+        original = AuditEvent.from_dict({"id": "plain"})
+        original.details = CustomDetails(value=1)
+        self.store._storage_payloads("events", [original], AuditEvent.to_dict)
+        original.details["value"] = True
+        row = self.store._storage_payloads("events", [original], AuditEvent.to_dict)[0]
+        self.assertIs(row["details"]["value"], True)
+
     def test_transaction_cache_checks_field_presence_and_type(self):
         item = CashTransaction.from_dict({"id": "txn", "cashbox_id": "box", "amount_minor": 1})
 
