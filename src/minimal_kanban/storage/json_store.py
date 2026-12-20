@@ -730,12 +730,14 @@ class JsonStore:
         # Called under the store lock. A missing signature keeps the file-lock path.
         if signature is None:
             return None
+        committed = self._committed_card_source
+        if committed is not None and committed[0] != signature:
+            # An external replacement bypasses the normal commit path. Readers
+            # already using the previous generation keep their local reference.
+            self._committed_card_source = committed = None
         if signature == self._context_snapshot_signature:
             return self._context_snapshot_state
-        committed = self._committed_card_source
-        if committed is not None and signature == committed[0]:
-            return committed[2].context_state
-        return None
+        return committed[2].context_state if committed is not None else None
 
     def _read_search_client_profiles(self, rows: list[dict]) -> list[ClientProfile]:
         from .readonly_context_snapshot import _reuse_search_client_profiles

@@ -163,6 +163,36 @@ class ColdCardTests(CardServiceCase):
                 self.service.get_card({"card_id": card_id})["card"]["title"], "COLD_02"
             )
 
+    def test_external_replacement_releases_the_superseded_source_for_each_projection(self):
+        from unittest.mock import patch
+
+        from minimal_kanban.storage import json_store
+
+        self.enterContext(patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False))
+        self.service.create_card({"title": "EXTERNAL_0"})
+        store = self.service._store
+        for index, orders in enumerate((False, True)):
+            with self.subTest(orders=orders):
+                store._invalidate_read_cache()
+                store.read_bundle()
+                previous = store._read_context_bundle_snapshot(domains=("events",))
+                self.assertIsNotNone(store._committed_card_source)
+                original = f"EXTERNAL_{index}"
+                new = f"EXTERNAL_{index + 1}"
+                temp = store._state_file.with_suffix(".replacement")
+                temp.write_bytes(
+                    store._state_file.read_bytes().replace(original.encode(), new.encode())
+                )
+                temp.replace(store._state_file)
+                if orders:
+                    store.read_repair_order_cards_snapshot()
+                else:
+                    store._read_context_bundle_snapshot(domains=("events",))
+                self.assertIsNone(store._committed_card_source)
+                current = store._read_context_bundle_snapshot(domains=("events",))
+                self.assertEqual(previous["cards"][0].title, original)
+                self.assertEqual(current["cards"][0].title, new)
+
     def test_full_write_rechecks_generation_during_cold_read(self):
         from unittest.mock import patch
 
