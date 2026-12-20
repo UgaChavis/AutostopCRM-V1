@@ -74,6 +74,118 @@ class DesktopRepairOrderDiscardBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function("!state.repairOrderMutationRequest")
         self.assert_draft()
 
+    def test_saved_editor_does_not_wait_for_list_or_regress_on_an_older_reply(self):
+        card, _ = self.open_order_list()
+        self.set_draft()
+        held = []
+        path = "**/api/list_repair_orders?**"
+        self.page.route(path, lambda route: held.append(route), times=1)
+        self.page.evaluate("""() => {
+            const original = loadRepairOrders;
+            window.finishedLists = 0;
+            loadRepairOrders = (...args) => original(...args).finally(() => window.finishedLists++);
+        }""")
+        button = self.page.locator("#repairOrderSaveButton")
+        with self.page.expect_request(path):
+            button.click()
+        self.page.wait_for_function(
+            "!state.repairOrderMutationRequest && state.repairOrdersSearchLoading"
+        )
+        self.assertTrue(button.is_enabled())
+        self.assertFalse(self.page.evaluate("repairOrderModalHasUnsavedChanges()"))
+        self.assertEqual(
+            self.page.locator("#repairOrdersList [data-open-repair-order-card]").count(), 0
+        )
+        first = held.pop()
+        first_reply = first.fetch()
+        self.assertEqual(first_reply.status, 200)
+        previous_version = self.stored_card(card)["updated_at"]
+        self.page.locator("#repairOrderClient").fill("SYNTHETIC SECOND EDIT")
+        with (
+            self.page.expect_request(path),
+            self.page.expect_request("**/api/update_repair_order") as second,
+        ):
+            button.click()
+        self.assertEqual(second.value.post_data_json["expected_updated_at"], previous_version)
+        self.page.wait_for_function(
+            "finishedLists === 1 && !state.repairOrderMutationRequest && !state.repairOrdersSearchLoading"
+        )
+        with self.page.expect_response(path):
+            first.fulfill(response=first_reply)
+        self.page.wait_for_function("finishedLists === 2")
+        self.assertTrue(
+            self.page.evaluate(
+                "state.repairOrdersItems.some(item => item.client === 'SYNTHETIC SECOND EDIT')"
+            )
+        )
+        self.assertEqual(self.stored_card(card)["repair_order"]["client"], "SYNTHETIC SECOND EDIT")
+        self.assertEqual(
+            self.page.locator("#repairOrderClient").input_value(), "SYNTHETIC SECOND EDIT"
+        )
+        self.assertEqual(self.writes.count("update_repair_order"), 2)
+
+    def test_list_failure_does_not_turn_a_confirmed_save_into_a_failed_write(self):
+        card, _ = self.open_order_list()
+        self.set_draft()
+        self.page.route(
+            "**/api/list_repair_orders?**",
+            lambda route: route.fulfill(
+                status=403, json={"ok": False, "error": {"message": "SYNTHETIC"}}
+            ),
+        )
+        self.page.locator("#repairOrderSaveButton").click()
+        self.page.wait_for_function(
+            "!state.repairOrderMutationRequest && state.repairOrdersLoadError"
+        )
+        self.assertEqual(self.page.locator("#statusLine").inner_text(), "Заказ-наряд сохранён.")
+        self.assertEqual(
+            self.stored_card(card)["repair_order"]["client"], "SYNTHETIC UNSAVED CLIENT"
+        )
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
+    def test_version_conflict_is_visible_in_order_and_never_overwrites_another_edit(self):
+        card, other = self.open_order_list()
+        self.set_draft()
+        self.runtime.service.update_card(
+            {"card_id": card, "title": "OTHER EDIT", "actor_name": "other"}
+        )
+        with self.page.expect_response("**/api/update_repair_order") as reply:
+            self.page.locator("#repairOrderSaveButton").click()
+        self.assertEqual(reply.value.status, 409)
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assert_draft()
+        warning = self.page.locator("#repairOrderSaveWarning")
+        self.assertTrue(warning.is_visible())
+        self.assertIn("Правки не сохранены", warning.inner_text())
+        self.assertEqual(self.stored_card(card)["title"], "OTHER EDIT")
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+        self.assertTrue(self.page.locator("#repairOrderClient").is_editable())
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').click()
+        self.open_order(other)
+        self.assertFalse(warning.is_visible())
+
+    def test_missing_receipt_does_not_confirm_or_repeat_an_order_save(self):
+        card, _ = self.open_order_list()
+        self.set_draft()
+
+        def strip_receipt(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(status=200, json={"ok": True, "data": {"meta": {"changed": True}}})
+
+        self.page.route("**/api/update_repair_order", strip_receipt)
+        self.page.locator("#repairOrderSaveButton").click()
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assert_draft()
+        self.assertEqual(self.page.evaluate("state.repairOrderWriteVerificationPending"), card)
+        self.assertIn("не подтверждено", self.page.locator("#repairOrderSaveWarning").inner_text())
+        self.assertTrue(self.page.locator("#repairOrderSaveButton").is_disabled())
+        self.assertFalse(self.page.evaluate("saveRepairOrder()"))
+        self.assertEqual(
+            self.stored_card(card)["repair_order"]["client"], "SYNTHETIC UNSAVED CLIENT"
+        )
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
     def test_parent_close_and_direct_switch_respect_decline(self):
         first, second = self.open_order_list()
         self.set_draft()

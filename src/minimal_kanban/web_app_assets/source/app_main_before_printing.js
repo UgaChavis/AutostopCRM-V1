@@ -1052,6 +1052,7 @@
       repairOrderInventoryStatus: document.getElementById('repairOrderInventoryStatus'),
       repairOrderCloseButton: document.getElementById('repairOrderCloseButton'),
       repairOrderSaveButton: document.getElementById('repairOrderSaveButton'),
+      repairOrderSaveWarning: document.getElementById('repairOrderSaveWarning'),
       repairOrderPrintButton: document.getElementById('repairOrderPrintButton'),
       tagList: document.getElementById('tagList'),
       tagMeta: document.getElementById('tagMeta'),
@@ -12743,6 +12744,7 @@
     }
 
     function applyRepairOrderToForm(order) {
+      els.repairOrderSaveWarning?.classList.add('hidden');
       const normalized = repairOrderCardDraft(state.activeCard, order);
       els.repairOrderNumber.textContent = normalized.number || '-';
       els.repairOrderNumber.dataset.value = normalized.number;
@@ -12969,7 +12971,31 @@
       invalidateRepairOrdersListCache();
     }
 
-    async function persistRepairOrderRecord({ statusMessage = '', silent = false, request = null } = {}) {
+    async function writeRepairOrderDraft(context, body) {
+      try {
+        // Use the core timed write directly. The lazy module proxy can handle
+        // a rejected request itself before the editor sees the HTTP conflict.
+        const data = await mobileCardWrite('/api/update_repair_order', body);
+        if (!context.isCurrent()) return null;
+        if (!mobileCardHasRequiredFields(data?.card) || data.card.id !== context.cardId
+            || typeof data.meta?.changed !== 'boolean'
+            || (data.meta.changed && data.card.updated_at === context.expectedUpdatedAt)) {
+          throw new Error('Заказ-наряд не подтверждён.');
+        }
+        return data;
+      } catch (error) {
+        if (!context.isCurrent()) return null;
+        const rejected = error?.status >= 400 && error.status < 500
+          && ![408, 429].includes(error.status) && error.code !== 'invalid_json';
+        if (!rejected) {
+          markRepairOrderWriteVerificationPending(context.cardId);
+          throw new Error('Сохранение не подтверждено. Скопируйте правки и откройте наряд заново для проверки.');
+        }
+        throw error;
+      }
+    }
+
+    async function persistRepairOrderRecord({ statusMessage = '', silent = false, request = null, editorSave = false } = {}) {
       const workspace = captureRepairOrderMutationContext(request);
       const cardId = await requireRepairOrderCardId();
       if (!cardId || !workspace.isCurrent()) return null;
@@ -12983,20 +13009,26 @@
       repairOrderPatch.payments = repairOrderPaymentsForSave(
         repairOrderPatch.payments, state.activeCard?.repair_order
       );
-      const data = await api('/api/update_repair_order', {
-        method: 'POST',
-        body: {
-          card_id: cardId,
-          actor_name: context.actorName,
-          source: 'ui',
-          expected_updated_at: context.expectedUpdatedAt,
-          repair_order: repairOrderPatch,
-        },
-      });
+      const body = {
+        card_id: cardId,
+        actor_name: context.actorName,
+        source: 'ui',
+        expected_updated_at: context.expectedUpdatedAt,
+        repair_order: repairOrderPatch,
+      };
+      const data = editorSave
+        ? await writeRepairOrderDraft(context, body)
+        : await api('/api/update_repair_order', { method: 'POST', body });
       if (!context.isCurrent()) return null;
       const updatedCard = repairOrderResponseCard(data, repairOrder);
       const nextOrder = applyRepairOrderCardUpdate(updatedCard, data?.repair_order || repairOrder);
-      await refreshRepairOrdersListAfterMutation();
+      if (editorSave && repairOrdersModalIsOpen()) {
+        // The editor has the committed revision. The list replaces stale rows with
+        // a loading state immediately and only applies its latest viewer request.
+        void loadRepairOrders(false, { silentError: true });
+      } else {
+        await refreshRepairOrdersListAfterMutation();
+      }
       if (!context.isCurrent()) return null;
       await refreshCashboxesAfterMoneyMutation({ deferDetail: true });
       if (!context.isCurrent()) return null;
@@ -13012,12 +13044,22 @@
       syncRepairOrderSaveDirtyState();
       const savePromise = perfMeasureAsync('saveRepairOrder', async () => {
         try {
-          const persisted = await persistRepairOrderRecord({ statusMessage: 'Заказ-наряд сохранён.', request });
+          const persisted = await persistRepairOrderRecord({ statusMessage: 'Заказ-наряд сохранён.', request, editorSave: true });
           if (!persisted) return false;
           if (printAfter) setStatus('Печать будет добавлена позже. Заказ-наряд сохранён.', false);
           return true;
         } catch (error) {
-          if (workspace.isCurrent()) setStatus(error.message, true);
+          if (workspace.isCurrent()) {
+            const conflict = error.status === 409 && error.code === 'card_update_conflict';
+            const message = conflict
+              ? 'Карточка изменилась. Правки не сохранены. Скопируйте их и откройте наряд заново.'
+              : error.message;
+            if (els.repairOrderSaveWarning && (conflict || repairOrderWriteNeedsVerification())) {
+              els.repairOrderSaveWarning.textContent = message;
+              els.repairOrderSaveWarning.classList.remove('hidden');
+            }
+            setStatus(message, true);
+          }
           return false;
         } finally {
           finishRepairOrderMutation(mutation);
