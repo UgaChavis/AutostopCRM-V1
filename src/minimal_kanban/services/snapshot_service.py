@@ -408,7 +408,9 @@ class SnapshotService:
                 }
             )
             if compact_cards:
-                entry["snapshot"] = deepcopy(result)
+                # The compact projection owns its containers (including detached settings).
+                # HTTP returns encoded bytes only. Direct dict callers need a separate copy.
+                entry["snapshot"] = result if prepared else deepcopy(result)
                 entry["prepared_snapshot"] = build_prepared_snapshot_data(
                     result,
                     json_dumps=_json_dumps,

@@ -636,6 +636,41 @@ class SnapshotCacheTests(unittest.TestCase):
         card = next(item for item in public["cards"] if item["id"] == card_id)
         self.assertEqual(card["title"], "Snapshot cache card")
 
+    def test_http_build_keeps_one_private_copy_and_direct_reads_are_independent(self):
+        self._create_card()
+        view = self._compact_view()
+        stored = self.store.read_bundle()
+        with (
+            patch.object(snapshot_service_module.time, "monotonic", return_value=100.0),
+            patch.object(
+                snapshot_service_module, "deepcopy", wraps=snapshot_service_module.deepcopy
+            ) as clone,
+        ):
+            prepared = self.service.get_board_snapshot_for_http(view)
+            self.assertFalse(
+                any(
+                    isinstance(call.args[0], dict)
+                    and "cards" in call.args[0]
+                    and "columns" in call.args[0]
+                    for call in clone.call_args_list
+                )
+            )
+            self.assertIsInstance(prepared, PreparedSnapshotData)
+            # A later change to a mutable setting must not leak through an old cache entry.
+            with patch.dict(stored["settings"]["ai_board_control"], enabled=True):
+                direct = self.service.get_board_snapshot(view)
+                self.assertFalse(direct["settings"]["ai_board_control"]["enabled"])
+            direct["cards"][0]["vehicle_profile_compact"]["warnings"].append("tampered")
+            direct["cards"][0]["tags"].append("tampered")
+            direct["columns"].clear()
+            direct["settings"]["ai_board_control"]["enabled"] = True
+            again = self.service.get_board_snapshot(view)
+            self.assertIs(prepared, self.service.get_board_snapshot_for_http(view))
+            self.assertEqual(
+                again, json.loads(prepared.render(generated_at=again["meta"]["generated_at"]))
+            )
+            self.assertFalse(stored["settings"]["ai_board_control"]["enabled"])
+
     def test_prepared_data_is_filtered_once_per_permission_scope_before_caching(self):
         self._create_card()
         view = self._compact_view()
