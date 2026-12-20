@@ -29,6 +29,7 @@ from minimal_kanban.web_app_assets.assembler import (
 from minimal_kanban.web_app_assets.module_assets import (  # noqa: E402
     _CASH_JOURNAL_CORE,
     _LAZY_GROUPS,
+    _compact_element_bindings,
     _module_script,
     _public_function_names,
     read_board_source,
@@ -284,18 +285,65 @@ assert.equal(suppressions.length, 1);
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_startup_javascript_stays_within_payload_budget(self) -> None:
-        # Verify that shortening the fixed DOM bindings preserves every ID.
-        pattern = r"^      ([\w$]+): %s\('([\w-]+)'\),$"
         source = (
             ROOT / "src/minimal_kanban/web_app_assets/source/app_main_before_printing.js"
         ).read_text(encoding="utf-8")
-        bindings = source.split("    const els = {\n", 1)[1].split("\n    };", 1)[0]
-        expected = re.findall(pattern % r"document\.getElementById", bindings, re.MULTILINE)
-        self.assertTrue(expected)
-        self.assertEqual(
-            re.findall(pattern % "byBoardId", BOARD_WEB_APP_JS, re.MULTILINE), expected
+
+        def bindings(script):
+            return script.split("    const els = {\n", 1)[1].split("\n    };", 1)[0]
+
+        def expand(match):
+            return "\n".join(
+                f"      {name}: document.getElementById('{name}')," for name in match[1].split()
+            )
+
+        # Recover the full map, including the two selector lookups and their order.
+        expanded, count = re.subn(
+            r"^      \.\.\.Object\.fromEntries\('([\w$ ]+)'\.split\(' '\)\.map\("
+            r"id => \[id, document\.getElementById\(id\)\]\)\),$",
+            expand,
+            bindings(BOARD_WEB_APP_JS),
+            flags=re.MULTILINE,
         )
+        self.assertGreater(count, 0)
+        self.assertEqual(expanded, bindings(source))
         self.assertLess(len(BOARD_WEB_APP_JS.encode("utf-8")), 1_002_000)
+
+    def test_element_groups_preserve_aliases_order_and_missing_nodes(self) -> None:
+        bindings = """      one: document.getElementById('one'),
+      different: document.getElementById('other'),
+      pane: document.querySelector('.pane'),
+      missing: document.getElementById('missing'),
+      two: document.getElementById('two'),"""
+        packed = _compact_element_bindings(bindings)
+        self.assertIn("different: document.getElementById('other')", packed)
+        self.assertIn("pane: document.querySelector('.pane')", packed)
+        self.assertIn("'missing two'.split", packed)
+        if shutil.which("node"):
+            script = (
+                """
+const assert = require('node:assert/strict');
+const calls = [];
+const document = {
+  getElementById(id) { calls.push(id); return id === 'missing' ? null : id; },
+  querySelector(selector) { calls.push(selector); return selector; },
+};
+const expected = {"""
+                + bindings
+                + """};
+const order = calls.splice(0);
+const actual = {"""
+                + packed
+                + """};
+assert.deepEqual(actual,expected);
+assert.deepEqual(calls,order);
+assert.deepEqual(Object.keys(actual),Object.keys(expected));
+"""
+            )
+            result = subprocess.run(
+                ["node", "-e", script], capture_output=True, text=True, timeout=10
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_auxiliary_workspaces_are_lazy_while_popup_entrypoints_stay_eager(self) -> None:
         module = BOARD_WEB_APP_MODULES[BOARD_WEB_APP_MODULE_MANIFEST["auxiliary"]]

@@ -319,6 +319,30 @@ def _public_function_names(contract_text: str) -> dict[str, set[str]]:
     return public
 
 
+def _compact_element_bindings(bindings: str) -> str:
+    """Emit each literal ID once and leave all other expressions unchanged."""
+    output = []
+    ids = []
+
+    def flush():
+        if ids:
+            output.append(
+                f"      ...Object.fromEntries('{' '.join(ids)}'.split(' ').map("
+                "id => [id, document.getElementById(id)])),"
+            )
+            ids.clear()
+
+    for line in bindings.split("\n"):
+        match = re.fullmatch(r"      ([A-Za-z_$][\w$]*): document\.getElementById\('\1'\),", line)
+        if match and match[1] != "__proto__":
+            ids.append(match[1])
+        else:
+            flush()
+            output.append(line)
+    flush()
+    return "\n".join(output)
+
+
 def build_board_module_assets(
     contract_text: str, printing_script: str, fingerprint: Callable[[str, str], str]
 ) -> tuple[str, dict[str, str], dict[str, str]]:
@@ -372,17 +396,11 @@ def build_board_module_assets(
         )
     )
 
-    # Hundreds of fixed ID lookups share the same receiver. Keep the source
-    # readable and shorten just the literal bindings in the shipped element map.
+    # Most fixed DOM IDs are also their keys. Group only consecutive exact
+    # matches so selectors and aliased IDs keep their original lookup order.
     before, marker, rest = runtime_document.partition("    const els = {\n")
     bindings, end, tail = rest.partition("\n    };")
     if marker and end:
-        bindings = re.sub(
-            r"^(      [\w$]+: )document\.getElementById(?=\('[\w-]+'\),$)",
-            r"\1byBoardId",
-            bindings,
-            flags=re.MULTILINE,
-        )
-        lookup = "    const byBoardId = id => document.getElementById(id);\n"
-        runtime_document = before + lookup + marker + bindings + end + tail
+        bindings = _compact_element_bindings(bindings)
+        runtime_document = before + marker + bindings + end + tail
     return runtime_document, modules, manifest
