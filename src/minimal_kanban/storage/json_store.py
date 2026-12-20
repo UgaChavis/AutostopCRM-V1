@@ -67,9 +67,10 @@ from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
 from .limited_io import read_bytes_limited, sync_directory, write_synced_temp_file
 from .state_shape import validate_state_shape
+from .write_cache import same_record, trusted_versions
 
 if TYPE_CHECKING:
-    from .readonly_context_snapshot import _SearchClientProfiles
+    from .readonly_context_snapshot import CommittedCardSource, _SearchClientProfiles
 
 SLOW_STORAGE_OPERATION_MS = 250.0
 JSON_STORE_STATE_MAX_BYTES = 100 * 1024 * 1024
@@ -104,6 +105,7 @@ def _serialized_state(
     fast_serializer: bool = False,
     trusted_safe: bool = False,
     serializer_provenance: list[bool] | None = None,
+    committed_source: tuple[StateFileSignature, bytes, CommittedCardSource] | None = None,
 ) -> tuple[dict[str, Any], bytes, str]:
     safe_state = state if already_safe else _json_safe_state(state)
     used_orjson = False
@@ -119,8 +121,15 @@ def _serialized_state(
         raise ValueError("state file is too large")
     if serializer_provenance is not None:
         serializer_provenance.append(used_orjson)
-    fingerprint = hashlib.sha256(payload).hexdigest()
-    return safe_state, payload, fingerprint
+    # A committed source owns the original bytes and their verified digest.
+    # Compare the entire serialization, even on a nominally unchanged bundle.
+    if (
+        committed_source is not None
+        and committed_source[2].content_digest is not None
+        and committed_source[1] == payload
+    ):
+        return safe_state, payload, committed_source[2].content_digest
+    return safe_state, payload, hashlib.sha256(payload).hexdigest()
 
 
 def _stdlib_state_payload(state: dict[str, Any]) -> bytes:
@@ -1453,20 +1462,14 @@ class JsonStore:
                 version = self._card_storage_version(item)
             else:
                 version = getattr(item, "updated_at", None)
-            if isinstance(item, CashTransaction):
-                # Transactions have no updated_at. Reuse their private storage
-                # dictionaries only when every field still has the same value and
-                # type, including in-place changes to a previously read model.
+            if isinstance(item, (CashTransaction, AuditEvent)):
                 payload = converter(item)
                 cached = previous.get(id(item))
-                if (
-                    cached is not None
-                    and cached[0] is item
-                    and cached[2] == payload
-                    and all(cached[2][key] is value for key, value in payload.items())
-                ):
+                if cached is not None and cached[0] is item and same_record(cached[2], payload):
                     payload = cached[2]
-                current[id(item)] = (item, None, payload)
+                else:
+                    cached = (item, None, payload)
+                current[id(item)] = cached
                 payloads.append(payload)
                 continue
             if version is None:
@@ -1636,6 +1639,7 @@ class JsonStore:
             fast_serializer=fast_serializer,
             trusted_safe=trusted_safe,
             serializer_provenance=serializer_provenance,
+            committed_source=self._committed_card_source if trusted_safe else None,
         )
         if not self._change_feed_initialized:
             if self._state_file.exists():
@@ -1850,24 +1854,22 @@ class JsonStore:
         except Exception:
             # This optional cache must never turn a committed business write into a failure.
             self._cashbox_receipt_source = None
-        self._trusted_card_versions = {
-            card.id: (id(card), card.updated_at) for card in bundle["cards"]
-        }
-        self._trusted_client_versions = {
-            client.id: (id(client), client.updated_at) for client in bundle["clients"]
-        }
-        self._trusted_sticky_versions = {
-            sticky.id: (id(sticky), sticky.updated_at) for sticky in bundle["stickies"]
-        }
-        self._trusted_cashbox_versions = {
-            cashbox.id: (id(cashbox), cashbox.updated_at) for cashbox in bundle["cashboxes"]
-        }
+        self._trusted_card_versions = trusted_versions(bundle["cards"], self._trusted_card_versions)
+        self._trusted_client_versions = trusted_versions(
+            bundle["clients"], self._trusted_client_versions
+        )
+        self._trusted_sticky_versions = trusted_versions(
+            bundle["stickies"], self._trusted_sticky_versions
+        )
+        self._trusted_cashbox_versions = trusted_versions(
+            bundle["cashboxes"], self._trusted_cashbox_versions
+        )
         self._trusted_cash_transaction_objects = {
             id(transaction) for transaction in bundle["cash_transactions"]
         }
-        self._trusted_inventory_item_versions = {
-            item.id: (id(item), item.updated_at) for item in bundle["inventory_items"]
-        }
+        self._trusted_inventory_item_versions = trusted_versions(
+            bundle["inventory_items"], self._trusted_inventory_item_versions
+        )
         self._trusted_inventory_movement_objects = {
             id(movement) for movement in bundle["inventory_movements"]
         }
@@ -2422,6 +2424,8 @@ class JsonStore:
     def _apply_event_retention(self, events: list[AuditEvent]) -> tuple[list[AuditEvent], bool]:
         window_start = utc_now() - timedelta(days=AUDIT_EVENT_RETENTION_DAYS)
         retained_events: list[AuditEvent] = []
+        previous = None
+        ordered = True
         timestamps = {}
         changed = False
         for event in events:
@@ -2432,13 +2436,13 @@ class JsonStore:
             if timestamp is None or timestamp < window_start:
                 changed = True
                 continue
+            if ordered:
+                current = (timestamp, event.id)
+                ordered = previous is None or previous <= current
+                previous = current
             retained_events.append(event)
-        retained_events.sort(
-            key=lambda item: (
-                timestamps[str(item.timestamp or "")],
-                item.id,
-            )
-        )
+        if not ordered:
+            retained_events.sort(key=lambda item: (timestamps[str(item.timestamp or "")], item.id))
         if len(retained_events) > AUDIT_EVENT_RETENTION_LIMIT:
             retained_events = retained_events[-AUDIT_EVENT_RETENTION_LIMIT:]
             changed = True

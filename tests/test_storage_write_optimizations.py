@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import sys
@@ -13,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from minimal_kanban.logging_setup import close_logger
-from minimal_kanban.models import AuditEvent, Card, CardTag, parse_datetime
+from minimal_kanban.models import AuditEvent, Card, CardTag, CashTransaction, parse_datetime
 from minimal_kanban.storage import json_store
 from minimal_kanban.storage.change_feed_projection import (
     cached_crm_source_signatures,
@@ -161,6 +162,87 @@ class StorageWriteOptimizationTests(unittest.TestCase):
             JsonStore(self.state_file).read_bundle()["settings"]["isolation_marker"], "new"
         )
         self.assertFalse(self.store.change_feed_store.has_pending_state_write())
+
+    def test_digest_reuse_requires_all_committed_bytes_and_a_known_digest(self):
+        bundle = self.seed_cards()
+        state = self.store._state_from_bundle(bundle)
+        committed = self.store._committed_card_source
+        original = self.state_file.read_bytes()
+        self.assertEqual(committed[1], original)
+        digest = hashlib.sha256(original).hexdigest()
+        self.assertEqual(committed[2].content_digest, digest)
+
+        def serialize():
+            return _serialized_state(
+                state,
+                already_safe=True,
+                fast_serializer=True,
+                trusted_safe=True,
+                committed_source=committed,
+            )[1:]
+
+        with patch.object(hashlib, "sha256", side_effect=AssertionError("duplicate hash")):
+            self.assertEqual(serialize(), (original, digest))
+        with patch.object(committed[2], "content_digest", None):
+            self.assertEqual(serialize(), (original, digest))
+        state["cards"][0]["title"] = "Card X"
+        changed, actual = serialize()
+        self.assertEqual(len(changed), len(original))
+        self.assertNotEqual(actual, digest)
+        self.assertEqual(actual, hashlib.sha256(changed).hexdigest())
+
+    def test_reused_audit_rows_preserve_in_place_edits_and_drop_expired_entries(self):
+        bundle = self.store.read_bundle()
+        event = AuditEvent.from_dict(
+            {
+                "id": "audit-1",
+                "action": "test",
+                "source": "api",
+                "message": "initial",
+                "details": {"a": 1, "b": {"nested": [True]}},
+            }
+        )
+        self.store.write_cached_bundle(bundle, **{**bundle, "events": [event]})
+        current = bundle["events"][0]
+        old = self.store._storage_dict_cache["events"][id(current)]
+        self.store.write_cached_bundle(bundle, **bundle)
+        self.assertIs(old, self.store._storage_dict_cache["events"][id(current)])
+        current.details["a"] = True
+        self.store.write_cached_bundle(bundle, **bundle)
+        stored = json.loads(self.state_file.read_bytes())["events"][0]
+        self.assertIs(stored["details"]["a"], True)
+        current.details["b"]["nested"].append("additional")
+        self.store.write_cached_bundle(bundle, **bundle)
+        self.assertEqual(json.loads(self.state_file.read_bytes())["events"][0], current.to_dict())
+        current.details["a"] = current.details.pop("a")
+        self.store.write_cached_bundle(bundle, **bundle)
+        self.assertEqual(
+            list(json.loads(self.state_file.read_bytes())["events"][0]["details"]), ["b", "a"]
+        )
+        current.message = "updated"
+        self.store.write_cached_bundle(bundle, **bundle)
+        self.assertEqual(json.loads(self.state_file.read_bytes())["events"][0], current.to_dict())
+        current.timestamp = "2000-01-01T00:00:00+00:00"
+        self.store.write_cached_bundle(bundle, **bundle)
+        self.assertFalse(self.store._storage_dict_cache["events"])
+        self.assertFalse(json.loads(self.state_file.read_bytes())["events"])
+
+    def test_transaction_cache_checks_field_presence_and_type(self):
+        item = CashTransaction.from_dict({"id": "txn", "cashbox_id": "box", "amount_minor": 1})
+
+        def payload():
+            return self.store._storage_payloads(
+                "cash_transactions", [item], CashTransaction.to_storage_dict
+            )[0]
+
+        previous = payload()
+        self.assertIs(payload(), previous)
+        item.amount_minor = True
+        self.assertIs(payload()["amount_minor"], True)
+        item.registration_seq = 5
+        self.assertEqual(payload()["registration_seq"], 5)
+        item.registration_seq = 0
+        self.assertNotIn("registration_seq", payload())
 
     def test_changed_unprojected_state_still_replaces_file_with_zero_feed_events(self) -> None:
         state = self.store._read_state()
