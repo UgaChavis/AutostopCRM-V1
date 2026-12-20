@@ -1,9 +1,19 @@
 """A background list failure must not overwrite a completed order save."""
 
+import time
+
 from tests.browser_ui_support import UiBrowserTestCase
 
 
 class MobileOrdersBackgroundStatusBrowserTests(UiBrowserTestCase):
+    def assert_held_request(self, routes, count, request):
+        # Playwright can notify expect_request before the route callback runs.
+        deadline = time.monotonic() + 3
+        while len(routes) < count and time.monotonic() < deadline:
+            self.page.wait_for_timeout(10)
+        self.assertEqual(len(routes), count)
+        self.assertIs(routes[-1].request, request)
+
     def exercise_background_failure(self, *, leave_view, replace_session=False):
         card = self.create_card("SYNTHETIC BACKGROUND STATUS")
         self.runtime.service.get_repair_order({"card_id": card, "create_if_missing": True})
@@ -22,13 +32,14 @@ class MobileOrdersBackgroundStatusBrowserTests(UiBrowserTestCase):
         held_update, held_list = [], []
         self.page.route("**/api/update_repair_order", lambda route: held_update.append(route))
         self.page.route("**/api/list_repair_orders?**", lambda route: held_list.append(route))
-        with self.page.expect_request("**/api/update_repair_order"):
+        with self.page.expect_request("**/api/update_repair_order") as update:
             self.page.locator("#repairOrderSaveButton").click()
-        self.assertEqual(len(held_update), 1)
+        self.assert_held_request(held_update, 1, update.value)
         self.page.set_viewport_size({"width": 390, "height": 844})
         self.page.wait_for_function("state.mobileLite")
-        with self.page.expect_request("**/api/list_repair_orders?**"):
+        with self.page.expect_request("**/api/list_repair_orders?**") as background:
             held_update.pop().continue_()
+        self.assert_held_request(held_list, 1, background.value)
         self.page.wait_for_function("!state.repairOrderMutationRequest")
         self.assertEqual(self.page.locator("#statusLine").inner_text(), "Заказ-наряд сохранён.")
         self.assertEqual(self.stored_card(card)["repair_order"]["client"], "SYNTHETIC SAVED CLIENT")
@@ -40,9 +51,9 @@ class MobileOrdersBackgroundStatusBrowserTests(UiBrowserTestCase):
                 data={"username": "admin", "password": "admin"},
             ).json()["data"]["session"]["token"]
             self.page.evaluate("token => setOperatorSessionToken(token, {persist:false})", token)
-            with self.page.expect_request("**/api/list_repair_orders?**"):
+            with self.page.expect_request("**/api/list_repair_orders?**") as refresh:
                 self.page.locator("#mobileRepairOrdersRefreshButton").click()
-            self.assertEqual(len(held_list), 2)
+            self.assert_held_request(held_list, 2, refresh.value)
             held_list.pop().continue_()
             self.page.wait_for_function(
                 "!!state.repairOrdersMetaState && !state.repairOrdersSearchLoading"
