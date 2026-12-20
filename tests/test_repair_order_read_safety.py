@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
 from minimal_kanban.repair_order import RepairOrder
+from minimal_kanban.services.bundle_draft import BundleDraft
 from minimal_kanban.services.errors import ServiceError
 from minimal_kanban.storage.json_store import StateFileCorruptedError
 
@@ -76,9 +77,78 @@ class RepairOrderReadSafetyTests(CardServiceCase):
         for source in cash:
             self.assertTrue(any(call.args[0] is source for call in clone.call_args_list))
 
+    def test_reopening_unchanged_order_skips_draft_and_detaches_the_response(self):
+        payload = {"card_id": self.card_id}
+        opened = self.service.get_repair_order(payload)
+        self.assertTrue(opened["repair_order"]["number"])
+        before = self.state_file.read_bytes()
+        with (
+            patch("minimal_kanban.services.card_service.BundleDraft", wraps=BundleDraft) as draft,
+            patch.object(self.service, "_save_bundle") as save,
+        ):
+            reopened = self.service.get_repair_order(payload)
+            self.assertEqual(draft.call_count, 0)
+            save.assert_not_called()
+        self.assertEqual(reopened["repair_order"], opened["repair_order"])
+        self.assertEqual(reopened["meta"], {"has_any_data": True, "created": False})
+        reopened["repair_order"]["works"][0]["name"] = "Changed in response only"
+        reopened["card"]["repair_order"]["works"].clear()
+        self.assertEqual(
+            self.service.get_repair_order(payload)["repair_order"], opened["repair_order"]
+        )
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_opening_numbered_order_still_numbers_other_legacy_orders(self):
+        other = self.service.create_card({"title": "Neighbour"})["card"]["id"]
+        first = self.service.get_repair_order({"card_id": self.card_id})["repair_order"]
+        self.service.get_repair_order({"card_id": other})
+        bundle = self.store.read_bundle()
+        cards = deepcopy(bundle["cards"])
+        next(card for card in cards if card.id == other).repair_order.number = ""
+        self.store.write_bundle(**{**bundle, "cards": cards})
+        cached = self.store.read_bundle()
+        old = next(card for card in cached["cards"] if card.id == other)
+        self.assertEqual(old.repair_order.number, "")
+        result = self.service.get_repair_order({"card_id": self.card_id})
+        self.assertEqual(result["repair_order"]["number"], first["number"])
+        saved = self.store.read_bundle()
+        assigned = next(card for card in saved["cards"] if card.id == other).repair_order.number
+        self.assertTrue(assigned)
+        self.assertNotEqual(assigned, first["number"])
+        self.assertEqual(old.repair_order.number, "")
+
+    def test_opening_numbered_order_syncs_vehicle_and_failed_writes_stay_isolated(self):
+        payload = {"card_id": self.card_id}
+        self.service.get_repair_order(payload)
+        bundle = self.store.read_bundle()
+        cards = deepcopy(bundle["cards"])
+        next(card for card in cards if card.id == self.card_id).repair_order.vehicle = ""
+        self.store.write_bundle(**{**bundle, "cards": cards})
+        cached = self.store.read_bundle()
+        old = next(card for card in cached["cards"] if card.id == self.card_id)
+        self.assertEqual(old.repair_order.vehicle, "")
+        before = self.state_file.read_bytes()
+        with patch.object(self.service, "_save_bundle", side_effect=OSError("write failed")):
+            with self.assertRaises(OSError):
+                self.service.get_repair_order(payload)
+        self.assertEqual(old.repair_order.vehicle, "")
+        self.assertEqual(self.state_file.read_bytes(), before)
+        result = self.service.get_repair_order(payload)
+        self.assertEqual(result["repair_order"]["vehicle"], old.vehicle_display())
+        saved = self.store.read_bundle()
+        self.assertEqual(
+            sum(
+                e.action == "repair_order_vehicle_fields_synced" and e.card_id == self.card_id
+                for e in saved["events"]
+            ),
+            1,
+        )
+        self.assertEqual(old.repair_order.vehicle, "")
+
     def test_open_existing_order_cleans_comment_without_copying_cash_or_inventory(self):
         bundle = self.store.read_bundle()
         card = next(item for item in bundle["cards"] if item.id == self.card_id)
+        card.repair_order.number = "1001"
         card.repair_order.comment = card.description
         self.store.write_bundle(**bundle)
         original, _ = self.store.read_bundle_with_signature()

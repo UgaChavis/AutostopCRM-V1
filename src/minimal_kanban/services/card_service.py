@@ -9,6 +9,7 @@ import time
 import uuid
 from collections import Counter
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, DecimalException
 from logging import Logger
@@ -2511,17 +2512,29 @@ class CardService(
             stored, signature = self._store.read_bundle_with_signature()
             current = self._find_card(stored["cards"], payload.get("card_id"))
             self._ensure_repair_order_state_supported(current)
+            actor_name, source = self._audit_identity(payload, default_source="ui")
+            has_order = self._card_has_repair_order(current)
+            if has_order and not any(self._needs_order_number(item) for item in stored["cards"]):
+                # Probe on a detached card. Nothing else, including the potentially large
+                # payroll history, needs a writable copy when the order is already current.
+                selected = deepcopy(current)
+                if not (
+                    self._fill_missing_repair_order_fields_from_card(selected)
+                    or self._clear_legacy_repair_order_comment(selected)
+                ):
+                    return read_context.repair_order_response(
+                        self, selected, stored["columns"], stored["events"], actor_name
+                    )
             # Only order creation runs payment synchronization. Opening an existing
             # order may update its fields and numbering, but never stock or payments.
             domains = ("columns",)
-            if not self._card_has_repair_order(current) and not current.archived:
+            if not has_order and not current.archived:
                 domains += ("cashboxes", "cash_transactions")
             bundle = BundleDraft(stored, domains=domains, card_id=current.id, signature=signature)
             cards = bundle["cards"]
             events = bundle["events"]
             columns = bundle["columns"]
             card = self._find_card(cards, current.id)
-            actor_name, source = self._audit_identity(payload, default_source="ui")
             created = self._ensure_repair_order_exists(
                 card,
                 cards,
@@ -9254,18 +9267,17 @@ class CardService(
             "minimum_seconds": minimum_seconds,
         }
 
+    def _needs_order_number(self, card: Card) -> bool:
+        return self._card_has_repair_order(card) and not normalize_text(
+            card.repair_order.number, limit=40
+        )
+
     def _synchronize_repair_order_numbers(
         self, cards: list[Card], *, exclude_card_ids: set[str] | None = None
     ) -> bool:
         excluded = exclude_card_ids or set()
         ordered_cards = sorted(
-            (
-                card
-                for card in cards
-                if card.id not in excluded
-                and self._card_has_repair_order(card)
-                and not normalize_text(card.repair_order.number, limit=40)
-            ),
+            (card for card in cards if card.id not in excluded and self._needs_order_number(card)),
             key=lambda item: (str(item.created_at or ""), str(item.id or "")),
         )
         changed = False
