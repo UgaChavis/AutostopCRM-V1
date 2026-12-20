@@ -13343,6 +13343,9 @@
     }
 
     function resetCardModalState() {
+      // A live caret inside a hidden editor slows focus and hit testing across the board.
+      const selection = window.getSelection?.();
+      if (selection?.rangeCount === 1 && descriptionSelectionRange()) selection.removeAllRanges();
       const shell = state.cardOpeningShell;
       if (shell && state.cardFetchInFlight.get(shell.cardId) === shell.request) state.cardFetchInFlight.delete(shell.cardId);
       state.cardOpeningShell = null;

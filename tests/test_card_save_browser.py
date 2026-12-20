@@ -6,6 +6,45 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class CardSaveBrowserTests(UiBrowserTestCase):
+    def test_saved_card_releases_the_hidden_description_caret(self):
+        card_id = self.create_card("Editable")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.fill("#cardDescriptionEditor", "Saved once")
+        self.assertTrue(self.page.evaluate("!!descriptionSelectionRange()"))
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertFalse(self.page.evaluate("!!descriptionSelectionRange()"))
+        self.assertEqual(self.stored_card(card_id)["description"], "Saved once")
+        self.assertEqual(self.writes.count("update_card"), 1)
+
+    def test_close_clears_only_the_editor_selection_and_keeps_drafts_on_failure(self):
+        card_id = self.create_card("Editable")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.fill("#cardDescriptionEditor", "Draft")
+        self.runtime.service.update_card(
+            {"card_id": card_id, "title": "Updated elsewhere", "actor_name": "other"}
+        )
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_open()
+        self.assertEqual(self.page.locator("#cardDescriptionEditor").inner_text(), "Draft")
+        self.assertTrue(self.page.evaluate("!!descriptionSelectionRange()"))
+        self.page.click("#cardModalCloseButtonTop")
+        self.assert_card_closed()
+        self.assertFalse(self.page.evaluate("!!descriptionSelectionRange()"))
+        self.open_card(card_id)
+        result = self.page.evaluate("""() => {
+          const other = document.body.appendChild(document.createElement('p'));
+          other.textContent = 'Other text';
+          getSelection().selectAllChildren(other);
+          const before = getSelection().toString();
+          return [before, closeCardModal(), getSelection().toString()];
+        }""")
+        self.assertEqual(result, ["Other text", True, "Other text"])
+
     def test_wrong_update_id_keeps_draft_until_exact_card_is_read_back(self) -> None:
         card_id = self.create_card("Original")
         other_id = self.create_card("Other card")
