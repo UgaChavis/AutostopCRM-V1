@@ -81,6 +81,66 @@ class ColdCardTests(CardServiceCase):
         self.assertEqual(list(second._clients), ["A"])
         self.assertEqual(list(second._events_by_card), ["B"])
 
+    def test_only_unchanged_batches_reuse_detached_orders_and_card_views(self):
+        from unittest.mock import patch
+
+        from minimal_kanban.models import Card
+        from minimal_kanban.storage import readonly_context_snapshot as snapshots
+
+        self.enterContext(patch.object(snapshots.sys, "platform", "linux"))
+        self.enterContext(
+            patch.object(snapshots, "_safe_to_detach_shallow_json", return_value=True)
+        )
+        self.service.create_card({"title": "SYNTHETIC"})
+        initial = orjson.loads(self.state_file.read_bytes())
+        template = initial["cards"][0]
+        initial["cards"] = [
+            dict(
+                template,
+                id=f"card-{i}",
+                position=i,
+                repair_order={"number": str(i), "reason": "before"},
+            )
+            for i in range(129)
+        ]
+
+        def view(source, domain):
+            with patch.object(self.store, "_committed_card_source", (None, None, source)):
+                state = source.context_state
+                if domain == "orders":
+                    return self.store._build_repair_order_cards_snapshot(
+                        state, detach_order_history=True
+                    )
+                return snapshots.build_context_snapshot(self.store, state, (domain,))["cards"]
+
+        first = snapshots.CommittedCardSource(self.store, orjson.loads(orjson.dumps(initial)))
+        domains = ("orders", "client_profile", "events")
+        prior = [view(first, domain) for domain in domains]
+        # No ID or timestamp changes. Do not reuse the affected batch.
+        initial["cards"][68]["repair_order"]["reason"] = "after"
+        saved = orjson.dumps(initial)
+        committed = detached_context(saved, initial, first.context_state)
+        second = snapshots.CommittedCardSource(self.store, committed, previous=first)
+        for index, domain in enumerate(domains):
+            with (
+                self.subTest(domain=domain),
+                patch.object(Card, "from_dict", wraps=Card.from_dict) as parse,
+            ):
+                current = view(second, domain)
+                self.assertEqual(parse.call_count, 64)
+                self.assertIsNot(current[0], prior[index][0])
+                self.assertEqual(current[68].repair_order.reason, "after")
+                self.assertEqual(prior[index][68].repair_order.reason, "before")
+                self.assertEqual([card.id for card in current], [card.id for card in prior[index]])
+        self.assertIsNot(prior[0][0].repair_order, prior[1][0].repair_order)
+        self.assertIsNot(prior[1][0].repair_order, prior[2][0].repair_order)
+        initial["columns"][0]["label"] = "NEW LABEL"
+        changed = detached_context(orjson.dumps(initial), initial, second.context_state)
+        third = snapshots.CommittedCardSource(self.store, changed, previous=second)
+        with patch.object(Card, "from_dict", wraps=Card.from_dict) as parse:
+            view(third, "orders")
+            self.assertEqual(parse.call_count, 129)
+
     def test_validated_generation_is_detached_and_replaced_on_external_change(self):
         from unittest.mock import patch
 

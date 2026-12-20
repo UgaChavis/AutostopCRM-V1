@@ -50,7 +50,17 @@ class FakeStore:
     def _normalize_columns(self, state):
         return [], False
 
-    def _normalize_cards(self, state, columns, *, detach_order_history=False, compare_storage=True):
+    def _normalize_cards(
+        self,
+        state,
+        columns,
+        *,
+        detach_order_history=False,
+        compare_storage=True,
+        _unchanged_cards=None,
+    ):
+        if _unchanged_cards is not None:
+            raise AssertionError("An unverified input cannot reuse a previous card.")
         self.calls.append((state["cards"], detach_order_history, compare_storage))
         return [], False
 

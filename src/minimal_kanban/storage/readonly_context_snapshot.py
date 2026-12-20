@@ -5,6 +5,7 @@ import json
 import sys
 from collections import defaultdict
 from copy import copy, deepcopy
+from decimal import InvalidOperation
 
 import orjson
 
@@ -18,7 +19,12 @@ from ..models import (
     short_entity_id,
 )
 from ..performance import MeasuredRLock, measure_timing
-from ..repair_order import RepairOrderPayment, RepairOrderRow, normalize_repair_order_payments
+from ..repair_order import (
+    RepairOrder,
+    RepairOrderPayment,
+    RepairOrderRow,
+    normalize_repair_order_payments,
+)
 from .json_store import (
     StateFileCorruptedError,
     _validate_cash_transaction_ids,
@@ -521,6 +527,35 @@ class CommittedCardSource:
                     if card_id:
                         self._events_by_card[card_id].append(event)
         self._columns, _ = store._normalize_columns(state)
+        # detached_context reuses a raw row object only after a byte-for-byte
+        # comparison of its entire batch. Both generations are alive here.
+        self.card_views = {}
+        if previous is not None and previous._columns == self._columns and previous.card_views:
+            current = {id(row) for row in cards}
+            for domains, known in previous.card_views.items():
+                self.card_views[domains] = {
+                    key: card for key, card in known.items() if key in current
+                }
+
+    def remember_cards(self, domains, cards):
+        # Keep domains independent. A fallback or repaired position must
+        # be computed again from the original input on the next normalization.
+        models = {}
+        for card in cards:
+            rows = self._cards.get(card.id)
+            if not rows or len(rows) != 1:
+                continue
+            row = rows[0]
+            if (
+                type(row.get("position")) is int
+                and row["position"] == card.position
+                and row.get("id") == card.id
+                and parse_datetime(row.get("created_at"))
+                and parse_datetime(row.get("updated_at"))
+            ):
+                models[id(row)] = card
+        # The writer can be iterating a prior mapping while building its source.
+        self.card_views = {**self.card_views, domains: models}
 
     def for_context(self, store, domains):
         """Reuse context projections while the caller retains this verified generation."""
@@ -587,20 +622,101 @@ def read_posix_committed_card_snapshot(store, card_id):
     return None
 
 
-def _input_digest(value):
-    # Include key order and scalar types, even for external replacements with
-    # unchanged versions. The fast JSON encoder maps non-finite values to null.
-    return hashlib.sha256(
-        json.dumps(value, separators=(",", ":"), allow_nan=False).encode("ascii")
-    ).digest()
+def _input_digest(value, *, native=False):
+    # Native commits are decoded from the exact bytes of orjson, so they
+    # cannot contain non-finite floats. External files can, e.g. 1e999.
+    try:
+        encoded = orjson.dumps(value)
+    except TypeError:
+        encoded = json.dumps(value, separators=(",", ":"), allow_nan=False).encode("ascii")
+    else:
+        if not native and b"null" in encoded:
+            # Validate ambiguous legacy input without changing the digest of
+            # a valid record rewritten with different JSON formatting.
+            json.dumps(value, allow_nan=False)
+    return hashlib.sha256(encoded).digest()
 
 
-def _card_inputs(state):
+def committed_source_for(store, state):
+    """Only an exact detached native generation is eligible for row reuse."""
+    committed = getattr(store, "_committed_card_source", None)
+    if committed is not None and committed[2].context_state is state and sys.platform != "win32":
+        return committed[2]
+    return None
+
+
+def build_repair_order_cards(store, state, *, detach_order_history):
+    """Validate all raw orders before retention, including reused card views."""
+    raw_cards = state.get("cards")
+    if not isinstance(raw_cards, list) or any(not isinstance(card, dict) for card in raw_cards):
+        raise StateFileCorruptedError("Список карточек отсутствует или поврежден.")
+    if any(
+        card.get("repair_order") is not None and not isinstance(card.get("repair_order"), dict)
+        for card in raw_cards
+    ):
+        raise StateFileCorruptedError("Данные заказ-наряда повреждены.")
+    source = committed_source_for(store, state) if detach_order_history else None
+    known = source.card_views.get(("repair_orders",), {}) if source is not None else {}
+    identities: dict[str, bool] = {}
+    repair_orders = []
+    for card in raw_cards:
+        raw_order = card.get("repair_order") or {}
+        _validate_snapshot_financial_fields(raw_order)
+        previous = known.get(id(card))
+        try:
+            order = (
+                previous.repair_order if previous is not None else RepairOrder.from_dict(raw_order)
+            )
+            has_order = not order.is_empty()
+        except (InvalidOperation, OverflowError, ValueError):
+            raise StateFileCorruptedError("Данные заказ-наряда повреждены.") from None
+        card_id = card.get("id")
+        normalized_id = str(card_id or "").strip()[:128]
+        if has_order and (
+            not isinstance(card_id, str)
+            or card_id != normalized_id
+            or not normalized_id
+            or not parse_datetime(card.get("created_at"))
+            or not parse_datetime(card.get("updated_at"))
+        ):
+            raise StateFileCorruptedError(
+                "Невозможно безопасно прочитать карточки без идентификатора или дат."
+            )
+        if (
+            normalized_id
+            and normalized_id in identities
+            and (has_order or identities[normalized_id])
+        ):
+            raise StateFileCorruptedError("Идентификаторы карточек заказ-нарядов неоднозначны.")
+        if normalized_id:
+            identities[normalized_id] = identities.get(normalized_id, False) or has_order
+        repair_orders.append(order)
+    columns, _ = store._normalize_columns(state)
+    # Detach shared history, but skip serializing every card for a repair
+    # comparison: this read-only projection never consumes the repair flag.
+    cards, _ = store._normalize_cards(
+        state,
+        columns,
+        _repair_orders=repair_orders,
+        _unchanged_cards=known,
+        detach_order_history=detach_order_history,
+        compare_storage=False,
+    )
+    cards = [card for card in cards if not card.repair_order.is_empty()]
+    if source is not None:
+        source.remember_cards(("repair_orders",), cards)
+    return cards
+
+
+def _card_inputs(store, state):
     rows = state.get("cards")
     if not isinstance(rows, list):
         return None
+    native = committed_source_for(store, state) is not None
     try:
-        return _input_digest(state.get("columns")), tuple(_input_digest(row) for row in rows)
+        return _input_digest(state.get("columns")), tuple(
+            _input_digest(row, native=native) for row in rows
+        )
     except (TypeError, ValueError, RecursionError):
         return None
 
@@ -708,7 +824,7 @@ def read_locked_search_snapshot(store, domains):
 
 @measure_timing("client_search_snapshot")
 def build_search_snapshot(store, state):
-    card_inputs = _card_inputs(state)
+    card_inputs = _card_inputs(store, state)
     try:
         digest = (_input_digest(state.get("clients")), card_inputs) if card_inputs else None
     except (TypeError, ValueError, RecursionError):
@@ -820,7 +936,7 @@ def build_context_snapshot(
         cards_index = _index(raw_cards)
     if needs_cards:
         columns, _ = store._normalize_columns(state)
-        profile_key = _card_inputs(state) if domains == ("client_profile",) else None
+        profile_key = _card_inputs(store, state) if domains == ("client_profile",) else None
         profile_cache = getattr(store, "_profile_cards", None)
         if cards_index is not None and any(len(rows) > 1 for rows in cards_index.values()):
             # Check candidate relations against the complete source before retention
@@ -838,13 +954,19 @@ def build_context_snapshot(
                 else None
             )
             if cards is None:
-                # Detach nested order history without serializing cards for a repair check.
+                # Client suggestions already have their own digest-based refresh.
+                source = (
+                    committed_source_for(store, state) if "client_search" not in domains else None
+                )
                 cards, _ = store._normalize_cards(
                     {"cards": raw_cards},
                     columns,
                     detach_order_history=True,
                     compare_storage=False,
+                    _unchanged_cards=source.card_views.get(domains) if source is not None else None,
                 )
+                if source is not None:
+                    source.remember_cards(domains, cards)
             if profile_key and _stable_card_rows(raw_cards):
                 store._profile_cards = profile_key, cards
         else:

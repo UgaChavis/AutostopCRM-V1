@@ -35,6 +35,17 @@ class ClientSnapshotRefreshTests(CardServiceCase):
         replacement.write_text(json.dumps(state), encoding="utf-8")
         replacement.replace(self.state_file)
 
+    def test_native_fingerprints_match_external_input_without_merging_legacy_scalars(self):
+        digest = readonly_context_snapshot._input_digest
+        row = {"value": None, "vehicle": "АВТО", "nested": [1, 2.0, True]}
+        self.assertEqual(digest(row), digest(row, native=True))
+        self.assertNotEqual(digest(row), digest(dict(reversed(row.items()))))
+        values = [None, 1, 1.0, True, 2**90, "\ud800", "null", "1"]
+        self.assertEqual(len({digest({"v": value}) for value in values}), len(values))
+        for value in (float("inf"), float("-inf"), float("nan")):
+            with self.assertRaises(ValueError):
+                digest({"nested": [{"v": value}]})
+
     def test_changed_card_reuses_other_models_and_rebuilds_vehicle_matches(self):
         search = self.service.search_clients
         self.assertEqual(search({"query": "ALPHA"})["clients"][0]["id"], self.client["id"])

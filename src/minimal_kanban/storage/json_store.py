@@ -686,6 +686,9 @@ class JsonStore:
         if cached is not None and cached[0] == self._repair_order_file_signature():
             return cached[1]
         with self._snapshot_lock:
+            # A validated cold generation can serve both this projection and
+            # subsequent single-card reads from one byte-verified decode.
+            self._warm_context_source()
             with self._lock:
                 signature = self._repair_order_file_signature()
                 if signature is not None and signature == self._context_snapshot_signature:
@@ -716,6 +719,12 @@ class JsonStore:
                     self._context_snapshot_state = state
                     self._context_snapshots[domain_key] = (signature, snapshot)
             return snapshot
+
+    def _warm_context_source(self):
+        if not _SNAPSHOT_REQUIRES_FILE_LOCK and self._cold_card_signature is not None:
+            from .committed_context import warm_posix_card_source
+
+            warm_posix_card_source(self)
 
     def _decoded_context_for_signature(self, signature):
         # Called under the store lock. A missing signature keeps the file-lock path.
@@ -748,10 +757,8 @@ class JsonStore:
         elif not _SNAPSHOT_REQUIRES_FILE_LOCK:
             from .readonly_context_snapshot import read_posix_committed_card_snapshot
 
-            if self._cold_card_signature is not None and not committed_only:
-                from .committed_context import warm_posix_card_source
-
-                warm_posix_card_source(self)
+            if not committed_only:
+                self._warm_context_source()
             result = read_posix_committed_card_snapshot(self, card_id)
             if result is not None:
                 return result
@@ -786,6 +793,7 @@ class JsonStore:
             else nullcontext()
         )
         with self._snapshot_lock:
+            self._warm_context_source()
             with self._lock:
                 signature = (
                     None if _SNAPSHOT_REQUIRES_FILE_LOCK else self._repair_order_file_signature()
@@ -813,54 +821,11 @@ class JsonStore:
     def _build_repair_order_cards_snapshot(
         self, state: dict | None = None, *, detach_order_history: bool = False
     ) -> list[Card]:
+        from .readonly_context_snapshot import build_repair_order_cards
+
         if state is None:
             state = self._read_state(preserve_corrupted=False)
-        raw_cards = state.get("cards")
-        if not isinstance(raw_cards, list) or any(not isinstance(card, dict) for card in raw_cards):
-            raise StateFileCorruptedError("Список карточек отсутствует или поврежден.")
-        if any(
-            card.get("repair_order") is not None and not isinstance(card.get("repair_order"), dict)
-            for card in raw_cards
-        ):
-            raise StateFileCorruptedError("Данные заказ-наряда повреждены.")
-        identities: dict[str, bool] = {}
-        repair_orders = []
-        for card in raw_cards:
-            raw_order = card.get("repair_order") or {}
-            _validate_snapshot_financial_fields(raw_order)
-            try:
-                order = RepairOrder.from_dict(raw_order)
-                has_order = not order.is_empty()
-            except (InvalidOperation, OverflowError, ValueError):
-                raise StateFileCorruptedError("Данные заказ-наряда повреждены.") from None
-            card_id = card.get("id")
-            normalized_id = str(card_id or "").strip()[:128]
-            if has_order and (
-                not isinstance(card_id, str)
-                or card_id != normalized_id
-                or not normalized_id
-                or not parse_datetime(card.get("created_at"))
-                or not parse_datetime(card.get("updated_at"))
-            ):
-                raise StateFileCorruptedError(
-                    "Невозможно безопасно прочитать карточки без идентификатора или дат."
-                )
-            if (
-                normalized_id
-                and normalized_id in identities
-                and (has_order or identities[normalized_id])
-            ):
-                raise StateFileCorruptedError("Идентификаторы карточек заказ-нарядов неоднозначны.")
-            if normalized_id:
-                identities[normalized_id] = identities.get(normalized_id, False) or has_order
-            repair_orders.append(order)
-        columns, _ = self._normalize_columns(state)
-        # A repair order can retain nested references to its source history.
-        cards, _ = self._normalize_cards(
-            state, columns, _repair_orders=repair_orders, detach_order_history=detach_order_history
-        )
-        cards = [card for card in cards if not card.repair_order.is_empty()]
-        return cards
+        return build_repair_order_cards(self, state, detach_order_history=detach_order_history)
 
     def read_bundle_with_signature(
         self,
@@ -2023,6 +1988,7 @@ class JsonStore:
         columns: list[Column],
         *,
         _repair_orders: list[RepairOrder] | None = None,
+        _unchanged_cards: dict[int, Card] | None = None,
         detach_order_history: bool = False,
         compare_storage: bool = True,
     ) -> tuple[list[Card], bool]:
@@ -2044,6 +2010,11 @@ class JsonStore:
                 self._log_warning(
                     "Пропущена поврежденная карточка с индексом %s в state.json.", index
                 )
+                continue
+            if _unchanged_cards and id(item) in _unchanged_cards:
+                # Only read-only projections pass detached models. Positions
+                # can change during reordering, so copy the outer card.
+                cards.append(copy(_unchanged_cards[id(item)]))
                 continue
             order_arg = (
                 {"_repair_order": _repair_orders[index]} if _repair_orders is not None else {}

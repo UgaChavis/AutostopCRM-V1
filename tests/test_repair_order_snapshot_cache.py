@@ -49,6 +49,37 @@ class RepairOrderSnapshotCacheTests(CardServiceCase):
         self.assertGreaterEqual(data.count(b"CACHE_TITLE_ONE"), 1)
         return data.replace(b"CACHE_TITLE_ONE", b"CACHE_TITLE_TWO")
 
+    def test_read_only_orders_never_serialize_every_card_for_a_repair_check(self):
+        from minimal_kanban.models import Card
+
+        with patch.object(Card, "to_storage_dict", side_effect=AssertionError):
+            cards = self.store._build_repair_order_cards_snapshot()
+        self.assertEqual(self.title(cards), "CACHE_TITLE_ONE")
+
+    def test_cold_orders_and_client_search_share_verified_read_with_card(self):
+        for first in ("orders", "search"):
+            with (
+                self.subTest(first=first),
+                patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False),
+            ):
+                self.store._invalidate_read_cache()
+                bundle = self.store.read_bundle()
+                self.assertIsNotNone(self.store._cold_card_signature)
+                next(c for c in bundle["cards"] if c.id == self.card_id).title = "UNSAVED"
+                with patch.object(
+                    json_store, "read_bytes_limited", wraps=json_store.read_bytes_limited
+                ) as read:
+                    if first == "orders":
+                        self.assertEqual(
+                            self.title(self.store.read_repair_order_cards_snapshot()),
+                            "CACHE_TITLE_ONE",
+                        )
+                    else:
+                        self.service.search_clients({"query": "SYNTHETIC"})
+                    card = self.service.get_card({"card_id": self.card_id})["card"]
+                    self.assertEqual(card["title"], "CACHE_TITLE_ONE")
+                    self.assertEqual(read.call_count, 1)
+
     def test_snapshot_cache_repeat_and_object_isolation(self):
         before = self.files()
         with (
