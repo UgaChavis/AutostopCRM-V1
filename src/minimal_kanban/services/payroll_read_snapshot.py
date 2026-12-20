@@ -14,7 +14,7 @@ from functools import lru_cache
 from typing import Any
 
 from ..models import Card, CashBox, CashTransaction
-from ..repair_order import RepairOrder, RepairOrderPayment, RepairOrderRow, RepairOrderTag
+from ..repair_order import REPAIR_ORDER_STATUS_CLOSED, RepairOrder, RepairOrderRow
 
 PAYROLL_READ_SETTING_KEYS = (
     "employees",
@@ -25,10 +25,21 @@ PAYROLL_READ_SETTING_KEYS = (
 
 
 @dataclass(frozen=True, slots=True)
+class PayrollReadOrder:
+    number: str
+    status: str
+    closed_at: str
+    vehicle: str
+    payroll_postings: list[dict[str, Any]]
+    works: list[RepairOrderRow]
+    materials: list[RepairOrderRow]
+
+
+@dataclass(frozen=True, slots=True)
 class PayrollReadCard:
     id: str
     vehicle: str
-    repair_order: RepairOrder
+    repair_order: PayrollReadOrder
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,12 +84,7 @@ class SalaryBalanceReadTransaction:
 
 
 _READ_MODELS = (
-    PayrollReadCard,
-    SalaryBalanceReadTransaction,
-    RepairOrder,
     RepairOrderRow,
-    RepairOrderPayment,
-    RepairOrderTag,
     CashBox,
     CashTransaction,
 )
@@ -125,28 +131,56 @@ def _detach(value: Any, memo: dict[int, Any]) -> Any:
     return deepcopy(value, memo)
 
 
+def _employee_list_order(order: RepairOrder, memo: dict[int, Any]) -> PayrollReadOrder:
+    # Both calculators use the posted journal when present. Only closed legacy
+    # orders contribute line accruals. Leave malformed and non-model rows to
+    # the existing calculators, which own all normalization and payment rules.
+    legacy = not order.payroll_postings and order.status == REPAIR_ORDER_STATUS_CLOSED
+    return PayrollReadOrder(
+        number=order.number,
+        status=order.status,
+        closed_at=order.closed_at,
+        vehicle=order.vehicle,
+        payroll_postings=_detach(order.payroll_postings, memo),
+        works=[
+            _detach(row, memo)
+            for row in order.works
+            if type(row) is not RepairOrderRow or row.salary_accrued_at != ""
+        ]
+        if legacy
+        else [],
+        materials=[
+            _detach(row, memo)
+            for row in order.materials
+            if type(row) is not RepairOrderRow or row.material_salary_accrued_at != ""
+        ]
+        if legacy
+        else [],
+    )
+
+
 def detach_employee_list_inputs(bundle: dict[str, Any]) -> dict[str, Any]:
     """Copy one consistent payroll projection; the caller must hold its store lock."""
-    return _detach(
-        {
-            "settings": {key: bundle["settings"].get(key) for key in PAYROLL_READ_SETTING_KEYS},
-            "cards": [
-                PayrollReadCard(card.id, card.vehicle, card.repair_order)
-                for card in bundle["cards"]
-            ],
-            # The balance-only calculator omits cashbox labels and receipt revisions.
-            # Keep every transaction and every amount; only unused presentation fields
-            # are excluded. Do not use this projection for the detailed salary ledger.
-            "cashboxes": [],
-            "cash_transactions": [
-                SalaryBalanceReadTransaction(
-                    item.employee_id, item.transaction_kind, item.amount_minor, item.created_at
-                )
-                for item in bundle["cash_transactions"]
-            ],
+    memo: dict[int, Any] = {}
+    return {
+        "settings": {
+            key: _detach(bundle["settings"].get(key), memo) for key in PAYROLL_READ_SETTING_KEYS
         },
-        {},
-    )
+        "cards": [
+            PayrollReadCard(card.id, card.vehicle, _employee_list_order(card.repair_order, memo))
+            for card in bundle["cards"]
+        ],
+        # The balance-only calculator omits cashbox labels and receipt revisions.
+        # Keep every transaction and every amount; only unused presentation fields
+        # are excluded. Do not use this projection for the detailed salary ledger.
+        "cashboxes": [],
+        "cash_transactions": [
+            SalaryBalanceReadTransaction(
+                item.employee_id, item.transaction_kind, item.amount_minor, item.created_at
+            )
+            for item in bundle["cash_transactions"]
+        ],
+    }
 
 
 def detach_salary_ledger_inputs(

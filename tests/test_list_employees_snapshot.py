@@ -21,10 +21,12 @@ from minimal_kanban.models import (  # noqa: E402
     _parse_aware_iso_datetime_cached,
     clear_business_timezone_cache,
 )
+from minimal_kanban.repair_order import RepairOrderRow  # noqa: E402
 from minimal_kanban.services.card_service import CardService  # noqa: E402
 from minimal_kanban.services.payroll_read_snapshot import (  # noqa: E402
     PAYROLL_READ_SETTING_KEYS,
     PayrollReadCard,
+    PayrollReadOrder,
     SalaryBalanceReadTransaction,
     detach_employee_list_inputs,
 )
@@ -99,7 +101,19 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         projected = {
             "settings": {key: bundle["settings"].get(key) for key in PAYROLL_READ_SETTING_KEYS},
             "cards": [
-                PayrollReadCard(card.id, card.vehicle, card.repair_order)
+                PayrollReadCard(
+                    card.id,
+                    card.vehicle,
+                    PayrollReadOrder(
+                        number=card.repair_order.number,
+                        status=card.repair_order.status,
+                        closed_at=card.repair_order.closed_at,
+                        vehicle=card.repair_order.vehicle,
+                        payroll_postings=card.repair_order.payroll_postings,
+                        works=[],
+                        materials=[],
+                    ),
+                )
                 for card in bundle["cards"]
             ],
             "cashboxes": [],
@@ -137,6 +151,8 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         bundle = self.store.read_bundle()
         bundle["cards"][0].ai_autofill_log.append(UnrelatedPayload())
         bundle["settings"]["unrelated_large_payload"] = UnrelatedPayload()
+        bundle["cards"][0].repair_order.cycles.append({"details": UnrelatedPayload()})
+        bundle["cards"][0].repair_order.active_correction["metadata"] = UnrelatedPayload()
         self.assertEqual(self.service.list_employees({"month": "2026-10"}), expected)
 
     def test_payroll_projection_detaches_mutable_order_and_salary_inputs(self) -> None:
@@ -149,12 +165,80 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         self.service.create_card({"title": "Исходный заказ", "vehicle": "Синтетический автомобиль"})
         bundle = self.store.read_bundle()
         detached = detach_employee_list_inputs(bundle)
-        before = detached["cards"][0].repair_order.to_storage_dict()
+        before = deepcopy(detached["cards"][0].repair_order)
         bundle["cards"][0].repair_order.number = "CHANGED-AFTER-READ"
         bundle["settings"]["employee_shift_accruals"][0]["amount_minor"] = 9999
-        self.assertEqual(detached["cards"][0].repair_order.to_storage_dict(), before)
+        self.assertEqual(detached["cards"][0].repair_order, before)
         self.assertEqual(detached["settings"]["employee_shift_accruals"][0]["amount_minor"], 1735)
         self.assertEqual(detached["cards"][0].vehicle, "Синтетический автомобиль")
+
+    def test_employee_list_reads_only_postings_or_accrued_legacy_rows(self) -> None:
+        employee = self.service.save_employee({"name": "Test employee", "salary_mode": "none"})[
+            "employee"
+        ]
+        self.service.create_card({"title": "Legacy work"})
+        bundle = self.store.read_bundle()
+        order = bundle["cards"][0].repair_order
+        order.number = "TEST-01"
+        order.vehicle = "Test vehicle"
+        order.status = "closed"
+        order.closed_at = "12.10.2026 12:00"
+        instant = "2026-10-12T05:00:00+00:00"
+        other = RepairOrderRow(
+            name="Unaccrued", executor_id=employee["id"], quantity="1", price="999"
+        )
+        work = RepairOrderRow(
+            name="Work",
+            quantity="1",
+            price="500",
+            executor_id="former",
+            work_executor_id_snapshot=employee["id"],
+            salary_amount="73.25",
+            salary_accrued_at=instant,
+        )
+        material = RepairOrderRow(
+            name="Material",
+            quantity="2",
+            price="50",
+            cost_price="35",
+            material_executor_id_snapshot=employee["id"],
+            material_profit="30",
+            material_salary_amount="4.50",
+            material_salary_accrued_at=instant,
+        )
+        order.works = [other, work]
+        order.materials = [material, other]
+        expected = self._old_full_result("2026-10")
+        self.assertEqual(self.service.list_employees({"month": "2026-10"}), expected)
+        self.assertEqual(expected["employees"][0]["balance_total"], "77.75")
+        self.assertTrue(expected["detail_rows"])
+        projection = detach_employee_list_inputs(bundle)["cards"][0].repair_order
+        self.assertEqual(projection.works, [work])
+        self.assertEqual(projection.materials, [material])
+        self.assertIsNot(projection.works[0], work)
+        self.assertIsNot(projection.materials[0], material)
+        posting = {
+            "id": "one",
+            "posting_type": "work",
+            "employee_id": employee["id"],
+            "created_at": instant,
+            "amount_minor": 5800,
+        }
+        reversal = {**posting, "id": "two", "related_posting_id": "one", "amount_minor": -5800}
+        for status, postings in (
+            ("open", []),
+            ("closed", [posting]),
+            ("open", [posting, reversal]),
+        ):
+            with self.subTest(status=status, entries=len(postings)):
+                order.status, order.payroll_postings = status, postings
+                projection = detach_employee_list_inputs(bundle)["cards"][0].repair_order
+                self.assertEqual(projection.payroll_postings, postings)
+                self.assertEqual((projection.works, projection.materials), ([], []))
+                self.assertEqual(
+                    self.service.list_employees({"month": "2026-10"}),
+                    self._old_full_result("2026-10"),
+                )
 
     def setUp(self) -> None:
         self.temp_dir = tempfile.TemporaryDirectory()
