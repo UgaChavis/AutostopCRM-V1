@@ -61,6 +61,45 @@ class DetachedBatchTests(unittest.TestCase):
 
 
 class ColdCardTests(CardServiceCase):
+    def test_only_verified_generation_shares_card_inputs_across_readers(self):
+        from unittest.mock import patch
+
+        from minimal_kanban.storage import readonly_context_snapshot as snapshots
+
+        data = {"cards": [{"id": "a", "values": [1]}], "columns": [{"id": "one"}]}
+
+        def commit(previous=None):
+            payload = orjson.dumps(data)
+            source = snapshots.CommittedCardSource(
+                self.store, orjson.loads(payload), previous=previous
+            )
+            self.store._committed_card_source = (None, payload, source)
+            return source
+
+        inputs = snapshots._card_inputs
+        self.enterContext(patch.object(snapshots.sys, "platform", "linux"))
+        first = commit()
+        with patch.object(snapshots, "_input_digest", wraps=snapshots._input_digest) as digest:
+            original = inputs(self.store, first.context_state)
+            self.assertIs(inputs(self.store, first.context_state), original)
+            self.assertEqual(digest.call_count, 2)
+            self.assertEqual(inputs(self.store, data), original)
+            self.assertEqual(digest.call_count, 4)
+            data["cards"][0]["values"][0] = True
+            self.assertNotEqual(inputs(self.store, data), original)
+            second = commit(first)
+            changed = inputs(self.store, second.context_state)
+            self.assertIsNotNone(changed)
+            self.assertNotEqual(changed[1], original[1])
+            self.assertEqual(inputs(self.store, first.context_state), original)
+            data["columns"][0]["id"] = "two"
+            third = commit(second)
+            self.assertNotEqual(inputs(self.store, third.context_state)[0], original[0])
+            with patch.object(snapshots.sys, "platform", "win32"):
+                before = digest.call_count
+                inputs(self.store, third.context_state)
+                self.assertEqual(digest.call_count, before + 2)
+
     def test_private_indexes_follow_verified_rows_and_retire_changed_references(self):
         from minimal_kanban.storage.readonly_context_snapshot import CommittedCardSource
 

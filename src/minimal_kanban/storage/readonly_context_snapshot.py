@@ -62,7 +62,7 @@ def _require_raw_search_identities(rows, *, unique):
         seen.add(raw_id)
 
 
-def _safe_to_detach_shallow_json(value):
+def _safe_to_detach_shallow_json(value, *, source=None):
     """Use the fast path only when deepcopy has ample recursion headroom."""
     if (
         sys.implementation.name != "cpython"
@@ -78,7 +78,15 @@ def _safe_to_detach_shallow_json(value):
         pass
     else:
         return False
-    return _is_shallow_json(value)
+    # Runtime and recursion checks above apply to every call. Only the tree
+    # walk is shared, within one detached and verified read-only generation.
+    if source is not None and source.shallow_cards is value:
+        return True
+    if not _is_shallow_json(value):
+        return False
+    if source is not None:
+        source.shallow_cards = value
+    return True
 
 
 def _is_shallow_json(value):
@@ -506,6 +514,8 @@ class CommittedCardSource:
             if name in state
         }
         self._contexts = {}
+        self.shallow_cards = None
+        self.card_inputs = None
         # detached_context retains a list only after checking all of its bytes.
         # Reuse its private read indexes, never the prior projection cache.
         old = previous.context_state if previous is not None else {}
@@ -712,13 +722,19 @@ def _card_inputs(store, state):
     rows = state.get("cards")
     if not isinstance(rows, list):
         return None
-    native = committed_source_for(store, state) is not None
+    source = committed_source_for(store, state)
+    if source is not None and source.card_inputs is not None:
+        return source.card_inputs
     try:
-        return _input_digest(state.get("columns")), tuple(
-            _input_digest(row, native=native) for row in rows
+        inputs = (
+            _input_digest(state.get("columns")),
+            tuple(_input_digest(row, native=source is not None) for row in rows),
         )
     except (TypeError, ValueError, RecursionError):
         return None
+    if source is not None:
+        source.card_inputs = inputs
+    return inputs
 
 
 def _stable_card_rows(rows):
@@ -947,7 +963,7 @@ def build_context_snapshot(
             cards = previous_cards[0]["cards"]
         elif profile_key and profile_cache is not None and profile_key == profile_cache[0]:
             cards = profile_cache[1]
-        elif _safe_to_detach_shallow_json(raw_cards):
+        elif _safe_to_detach_shallow_json(raw_cards, source=committed_source_for(store, state)):
             cards = (
                 _refresh_search_cards(store, previous_cards, raw_cards, columns)
                 if previous_cards

@@ -92,6 +92,29 @@ class SnapshotShallowJsonGuardTests(unittest.TestCase):
         cursor["leaf"] = "value"
         self.assertTrue(snapshots._safe_to_detach_shallow_json(at_limit))
 
+    def test_verified_shape_never_skips_runtime_guards_or_checks_on_other_rows(self):
+        source = SimpleNamespace(shallow_cards=None)
+        rows = [{"v": [1]}]
+        check = snapshots._safe_to_detach_shallow_json
+        with patch.object(snapshots, "_is_shallow_json", wraps=snapshots._is_shallow_json) as walk:
+            self.assertTrue(check(rows, source=source))
+            self.assertTrue(check(rows, source=source))
+            self.assertEqual(walk.call_count, 1)
+            for key, value in (
+                ("getrecursionlimit", lambda: 600),
+                ("gettrace", lambda: True),
+                ("getprofile", lambda: True),
+                ("_getframe", lambda index: object()),
+            ):
+                with self.subTest(key=key), patch.object(self.runtime, key, value):
+                    self.assertFalse(check(rows, source=source))
+            self.assertTrue(check(rows))
+            self.assertEqual(walk.call_count, 2)
+            self.assertFalse(check(nested_containers(33), source=source))
+            self.assertEqual(walk.call_count, 3)
+            self.assertTrue(check(rows, source=SimpleNamespace(shallow_cards=None)))
+            self.assertEqual(walk.call_count, 4)
+
     def test_shared_containers_and_cycles_require_deepcopy(self):
         shared_list = []
         shared_dict = {"value": 1}
