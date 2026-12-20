@@ -38,6 +38,16 @@ from .payroll_read_snapshot import detach_salary_ledger_inputs
 EMPLOYEE_SALARY_BALANCE_RESETS_SETTING_KEY = "employee_salary_balance_resets"
 
 
+def _ledger_row(source, *, summary: bool) -> RepairOrderRow:
+    # The list takes its own detached, normalized models. Its balance-only
+    # calculation reads assignment, accrual time and salary, never row totals.
+    if isinstance(source, RepairOrderRow):
+        if summary and source.has_normalized_salary_fields():
+            return source
+        source = source.to_dict()
+    return RepairOrderRow.from_dict(source)
+
+
 class CardServiceSalaryLedgerMixin:
     def _legacy_salary_revision_shifts(
         self, settings: dict[str, Any], employee: dict[str, Any]
@@ -477,9 +487,7 @@ class CardServiceSalaryLedgerMixin:
                 continue
             is_recent = closed_at >= period_start
             for source_row in order.works:
-                row = RepairOrderRow.from_dict(
-                    source_row.to_dict() if isinstance(source_row, RepairOrderRow) else source_row
-                )
+                row = _ledger_row(source_row, summary=_balance_summary_only)
                 if self._work_salary_employee_id(row) != employee_id or not row.salary_accrued_at:
                     continue
                 amount = self._parse_payroll_decimal(row.salary_amount)
@@ -512,9 +520,7 @@ class CardServiceSalaryLedgerMixin:
                     }
                 )
             for source_row in order.materials:
-                row = RepairOrderRow.from_dict(
-                    source_row.to_dict() if isinstance(source_row, RepairOrderRow) else source_row
-                )
+                row = _ledger_row(source_row, summary=_balance_summary_only)
                 if (
                     self._material_salary_employee_id(row) != employee_id
                     or not row.material_salary_accrued_at

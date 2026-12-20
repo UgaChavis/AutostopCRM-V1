@@ -123,6 +123,41 @@ class EmployeeSalaryBalanceSummaryTests(CardServiceCase):
         )
         return card["id"]
 
+    def test_detached_ledger_includes_historical_assignments_and_legacy_rows(self) -> None:
+        from minimal_kanban.repair_order import RepairOrderRow
+        from minimal_kanban.services.payroll_read_snapshot import _salary_rows_snapshot
+
+        work = RepairOrderRow(executor_id="later", work_executor_id_snapshot="first")
+        material = RepairOrderRow(executor_id="other", material_executor_id_snapshot="first")
+        assigned = RepairOrderRow(executor_id="first")
+        edited = RepairOrderRow()
+        edited.executor_id = "  first  "
+        legacy = {"employee_id": "first", "name": "SYNTHETIC"}
+        unrelated = RepairOrderRow(executor_id="other")
+        rows = [work, material, assigned, edited, legacy, unrelated]
+        snapshot = _salary_rows_snapshot(rows, employee_id="first")
+        self.assertEqual(snapshot, [row.to_dict() for row in rows[:4]] + [legacy])
+        self.assertEqual(len(_salary_rows_snapshot(rows)), len(rows))
+        legacy["name"] = "CHANGED"
+        work.executor_id = "CHANGED"
+        self.assertEqual(snapshot[-1]["name"], "SYNTHETIC")
+        self.assertEqual(snapshot[0]["executor_id"], "later")
+
+    def test_balance_reuses_only_canonical_rows(self) -> None:
+        from minimal_kanban.repair_order import RepairOrderRow
+        from minimal_kanban.services.card_service_salary_ledger import _ledger_row
+
+        row = RepairOrderRow(executor_id="first", salary_amount="120", salary_accrued_at="date")
+        self.assertIs(_ledger_row(row, summary=True), row)
+        self.assertIsNot(_ledger_row(row, summary=False), row)
+        row.material_executor_id_snapshot = " first "
+        row.material_salary_amount = "  200 "
+        row.salary_accrued_at = "   "
+        expected = RepairOrderRow.from_dict(row.to_dict())
+        self.assertEqual(_ledger_row(row, summary=True), expected)
+        self.assertEqual(_ledger_row(row.to_dict(), summary=True), expected)
+        self.assertEqual(row.salary_accrued_at, "   ")
+
     def test_summary_matches_current_accrual_payout_advance_and_postings(self) -> None:
         employee = self._create_employee("Сводный текущий баланс")
         cashbox = self.service.create_cashbox({"name": "Зарплатная касса"})["cashbox"]

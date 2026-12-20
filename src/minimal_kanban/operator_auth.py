@@ -1091,11 +1091,11 @@ class OperatorAuthService:
         event_activity_index: dict[str, dict[str, Any]] | None = None,
     ) -> dict:
         username = user["username"]
+        actor = _normalized_username(username)
         if event_activity_index is None:
             event_activity_index = self._build_event_activity_index(
-                read_operator_audit_events(self._state_store)
+                read_operator_audit_events(self._state_store), only_actor=actor
             )
-        actor = _normalized_username(username)
         window_start = utc_now() - timedelta(days=STATS_WINDOW_DAYS)
         stats = {
             "cards_opened": 0,
@@ -1207,12 +1207,14 @@ class OperatorAuthService:
                 )
             return []
 
-    def _build_event_activity_index(self, events: list[Any]) -> dict[str, dict[str, Any]]:
+    def _build_event_activity_index(
+        self, events: list[Any], *, only_actor: str | None = None
+    ) -> dict[str, dict[str, Any]]:
         window_start = utc_now() - timedelta(days=STATS_WINDOW_DAYS)
         index: dict[str, dict[str, Any]] = {}
         for event in events:
             actor = _normalized_username(getattr(event, "actor_name", ""))
-            if not actor:
+            if not actor or (only_actor is not None and actor != only_actor):
                 continue
             timestamp = parse_datetime(getattr(event, "timestamp", None))
             if timestamp is None or timestamp < window_start:

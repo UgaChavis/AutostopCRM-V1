@@ -50,8 +50,9 @@ REPAIR_ORDER_ALLOWED_TAG_COLORS = {
 
 
 def _normalize_single_line(value, *, limit: int) -> str:
-    text = " ".join(str(value or "").strip().split())
-    return text[:limit]
+    if not value:
+        return ""
+    return " ".join(str(value).split())[:limit]
 
 
 def _normalize_multiline(value, *, limit: int) -> str:
@@ -168,7 +169,9 @@ def repair_order_payment_state(cash_due: Decimal | str) -> tuple[bool, str, str]
 
 
 def _parse_decimal(value) -> Decimal | None:
-    raw = "" if value is None else str(value).strip().replace(" ", "").replace(",", ".")
+    if value is None or (isinstance(value, str) and not value):
+        return None
+    raw = str(value).strip().replace(" ", "").replace(",", ".")
     if not raw:
         return None
     try:
@@ -422,6 +425,21 @@ class RepairOrderRow:
         self.inventory_item_id = _normalize_single_line(self.inventory_item_id, limit=128)
         self.inventory_movement_id = _normalize_single_line(self.inventory_movement_id, limit=128)
         self.inventory_unit = _normalize_single_line(self.inventory_unit, limit=8)
+
+    def has_normalized_salary_fields(self) -> bool:
+        """Check the fields read by balances, including rows edited after construction."""
+        return all(
+            value == _normalize_single_line(value, limit=limit)
+            for value, limit in (
+                (self.executor_id, 64),
+                (self.work_executor_id_snapshot, 64),
+                (self.material_executor_id_snapshot, 64),
+                (self.salary_amount, REPAIR_ORDER_ROW_VALUE_LIMIT),
+                (self.material_salary_amount, REPAIR_ORDER_ROW_VALUE_LIMIT),
+                (self.salary_accrued_at, REPAIR_ORDER_DATE_LIMIT),
+                (self.material_salary_accrued_at, REPAIR_ORDER_DATE_LIMIT),
+            )
+        )
 
     def is_empty(self) -> bool:
         return not any(

@@ -3183,6 +3183,27 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertFalse(worker_card["is_unread"])
         self.assertTrue(worker_card["has_unseen_update"])
 
+    def test_single_profile_matches_the_full_actor_index_without_other_users(self) -> None:
+        from types import SimpleNamespace
+
+        stamp = datetime.now(UTC).isoformat()
+        events = [
+            SimpleNamespace(actor_name=name, timestamp=stamp, message=name, action="card_created")
+            for name in ("one", "Two", " ONE ", "three")
+        ]
+        service = self.operator_service
+        user = {"username": "One"}
+        full = service._build_event_activity_index(events)
+        self.assertEqual(
+            service._build_event_activity_index(events, only_actor="ONE"), {"ONE": full["ONE"]}
+        )
+        with patch("minimal_kanban.operator_auth.read_operator_audit_events", return_value=events):
+            self.assertEqual(
+                service._build_user_stats(user),
+                service._build_user_stats(user, event_activity_index=full),
+            )
+        self.assertEqual(full["ONE"]["stats"]["board_actions_total"], 2)
+
     def test_operator_user_listing_indexes_audit_events_once(self) -> None:
         logged_in = self.operator_service.login({"username": "admin", "password": "admin"})
         session = logged_in["session"]

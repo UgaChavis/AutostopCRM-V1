@@ -1,8 +1,8 @@
 """Detach the inputs consumed by payroll reads, under the service lock.
 
-Card activity, attachments and unrelated settings are deliberately outside this
-read model. Repair orders and salary sources remain complete independent copies;
-the existing calculators continue to own every financial rule.
+Card activity, attachments and unrelated settings are outside this read model.
+Single-employee ledgers also omit rows known to belong to other employees.
+The existing calculators own every financial rule.
 """
 
 from __future__ import annotations
@@ -156,7 +156,7 @@ def detach_salary_ledger_inputs(
     revision_employee: dict[str, Any] | None = None,
     revision_shifts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Keep every order source used by the ledger and its revision."""
+    """Keep every order source used by this employee's ledger and its revision."""
     snapshot = _detach(
         {
             "cashboxes": bundle["cashboxes"],
@@ -168,11 +168,13 @@ def detach_salary_ledger_inputs(
         },
         {},
     )
-    snapshot["cards"] = detach_salary_ledger_cards(bundle["cards"])
+    snapshot["cards"] = detach_salary_ledger_cards(bundle["cards"], employee_id=employee_id)
     return snapshot
 
 
-def detach_salary_ledger_cards(cards: Iterable[Card]) -> list[SalaryLedgerCard]:
+def detach_salary_ledger_cards(
+    cards: Iterable[Card], *, employee_id: str | None = None
+) -> list[SalaryLedgerCard]:
     """Copy order rows, postings and vehicle labels for payroll calculations."""
     results = []
     for card in cards:
@@ -190,8 +192,12 @@ def detach_salary_ledger_cards(cards: Iterable[Card]) -> list[SalaryLedgerCard]:
                     closed_at=order.closed_at,
                     vehicle=order.vehicle,
                     license_plate=order.license_plate,
-                    works=[] if postings else _salary_rows_snapshot(order.works),
-                    materials=[] if postings else _salary_rows_snapshot(order.materials),
+                    works=[]
+                    if postings
+                    else _salary_rows_snapshot(order.works, employee_id=employee_id),
+                    materials=[]
+                    if postings
+                    else _salary_rows_snapshot(order.materials, employee_id=employee_id),
                     payroll_postings=postings,
                 ),
             )
@@ -219,5 +225,26 @@ def detach_salary_report_cards(cards: Iterable[Card]) -> list[SalaryReportCard]:
     return results
 
 
-def _salary_rows_snapshot(rows: Iterable[RepairOrderRow]) -> list[dict[str, Any]]:
-    return [row.to_dict() if isinstance(row, RepairOrderRow) else _detach(row, {}) for row in rows]
+def _salary_rows_snapshot(
+    rows: Iterable[RepairOrderRow], *, employee_id: str | None = None
+) -> list[dict[str, Any]]:
+    # Keep both the current and historical assignments as candidates. The
+    # ledger still resolves precedence. Legacy dictionaries go through intact.
+    result = []
+    for row in rows:
+        if not isinstance(row, RepairOrderRow):
+            result.append(_detach(row, {}))
+            continue
+        if (
+            employee_id is not None
+            and employee_id
+            not in (
+                row.executor_id,
+                row.work_executor_id_snapshot,
+                row.material_executor_id_snapshot,
+            )
+            and row.has_normalized_salary_fields()
+        ):
+            continue
+        result.append(row.to_dict())
+    return result
