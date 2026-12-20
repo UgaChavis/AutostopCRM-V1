@@ -281,8 +281,16 @@ class CardLogServiceTests(CardServiceCase):
     def test_card_log_hydrates_only_returned_archive_events(self) -> None:
         card_id = ""
         descriptions = [f"Synthetic description {index}. " * 80 for index in range(3)]
+        # The store imports its own clock for the 60-day event retention check.
+        start = datetime(2026, 10, 21, tzinfo=UTC)
+        self.enterContext(
+            patch(
+                "minimal_kanban.storage.json_store.utc_now",
+                return_value=start + timedelta(minutes=1),
+            )
+        )
         for index, description in enumerate(descriptions):
-            moment = datetime(2026, 10, 21, tzinfo=UTC) + timedelta(seconds=index)
+            moment = start + timedelta(seconds=index)
             with ExitStack() as stack:
                 for clock_patch in self._patch_time(moment):
                     stack.enter_context(clock_patch)
