@@ -10,6 +10,9 @@ from typing import Any
 from ..models import Card, ClientProfile, normalize_text
 from ..performance import measure_timing
 
+_NON_DIGITS = re.compile(r"\D+")
+_PHONE_FRAGMENT = re.compile(r"\d[\d\s()+-]{7,}\d")
+_COMPACT_VALUE = re.compile(r"[\W_]+")
 _PHONE_PATTERN = re.compile(
     r"(?:\+7|8)\s*(?:\(\s*\d{3}\s*\)|\d{3})\s*[\- ]?\s*\d{3}\s*[\- ]?\s*\d{2}\s*[\- ]?\s*\d{2}"
 )
@@ -20,6 +23,13 @@ def _prepared_search_variant(variant: str) -> tuple[tuple[str, ...] | None, str]
     parts = tuple(variant.split())
     # A single unchanged term is already covered by the substring match.
     return (None if parts == (variant,) else parts), re.sub(r"[\W_]+", "", variant)
+
+
+@lru_cache(maxsize=128)
+def _required_search_term(variant: str) -> str:
+    # Exact, substring, unordered word and compact matches all require each
+    # alphanumeric run. The longest is usually the most selective filter.
+    return max(_COMPACT_VALUE.split(variant), key=len)
 
 
 class CardServiceClientSearchMixin:
@@ -54,6 +64,8 @@ class CardServiceClientSearchMixin:
             )
         keys: set[str] = set()
         for value in values:
+            if not value:
+                continue
             normalized = self._normalize_search_text(value)
             if normalized:
                 keys.add(normalized)
@@ -95,7 +107,7 @@ class CardServiceClientSearchMixin:
                 ]
             )
         # Preserve field boundaries so a query cannot match digits from two fields.
-        return " ".join(re.sub(r"\D+", "", str(value or "")) for value in values)
+        return " ".join(_NON_DIGITS.sub("", str(value)) if value else "" for value in values)
 
     def _client_direct_digit_values(self, client: ClientProfile) -> set[str]:
         values = [
@@ -110,7 +122,9 @@ class CardServiceClientSearchMixin:
         ]
         digits_values: set[str] = set()
         for value in values:
-            digits = re.sub(r"\D+", "", str(value or ""))
+            if not value:
+                continue
+            digits = _NON_DIGITS.sub("", str(value))
             if len(digits) < 3:
                 continue
             digits_values.add(digits)
@@ -146,12 +160,15 @@ class CardServiceClientSearchMixin:
 
     def _phone_match_keys(self, value: Any) -> set[str]:
         text = str(value or "")
-        candidates = [text]
-        candidates.extend(match.group(0) for match in _PHONE_PATTERN.finditer(text))
-        candidates.extend(match.group(0) for match in re.finditer(r"\d[\d\s()+-]{7,}\d", text))
+        # A substring cannot contain more digits than the entire field.
+        digits = _NON_DIGITS.sub("", text)
+        if len(digits) < 7:
+            return set()
+        candidates = {digits}
+        for pattern in (_PHONE_PATTERN, _PHONE_FRAGMENT):
+            candidates.update(_NON_DIGITS.sub("", part) for part in pattern.findall(text))
         keys: set[str] = set()
-        for candidate in candidates:
-            digits = re.sub(r"\D+", "", candidate)
+        for digits in candidates:
             if len(digits) < 7:
                 continue
             keys.add(digits)
@@ -162,7 +179,7 @@ class CardServiceClientSearchMixin:
 
     def _phone_search_variants(self, value: Any) -> set[str]:
         text = str(value or "")
-        digits = re.sub(r"\D+", "", text)
+        digits = _NON_DIGITS.sub("", text)
         if len(digits) < 3:
             return set()
         variants = {digits}
@@ -268,7 +285,7 @@ class CardServiceClientSearchMixin:
                 self._normalize_search_text(value) for value in vehicle_fields if value
             ]
             compact_searchable = [
-                re.sub(r"[\W_]+", "", value)
+                _COMPACT_VALUE.sub("", value)
                 for value in [*searchable, *vehicle_searchable]
                 if value
             ]
@@ -285,6 +302,7 @@ class CardServiceClientSearchMixin:
                 "direct_digit_values": self._client_direct_digit_values(client),
                 "match_keys": self._client_match_keys(client),
                 "phone_variants": phone_variants,
+                "phone_digits": " ".join(_NON_DIGITS.sub("", phone) for phone in client.phones),
             }
 
         self._client_search_index_cache = (signature, index)
@@ -471,10 +489,8 @@ class CardServiceClientSearchMixin:
             searchable_counts=searchable_counts,
             vehicle_searchable_counts=vehicle_searchable_counts,
         )
-        if len(query_digits) >= 4:
-            phone_digits = " ".join(re.sub(r"\D+", "", phone) for phone in client.phones)
-            if query_digits in phone_digits:
-                score += 10
+        if len(query_digits) >= 4 and query_digits in indexed.get("phone_digits", ""):
+            score += 10
         if query_phone_variants:
             client_phone_variants = indexed.get("phone_variants", set())
             if client_phone_variants and any(
@@ -505,8 +521,7 @@ class CardServiceClientSearchMixin:
     ) -> int:
         score = 0
         for variant in query_variants:
-            # Removing separators preserves each alphanumeric substring in its original field.
-            if not variant or (variant.isalnum() and variant not in compact_searchable_text):
+            if not variant or _required_search_term(variant) not in compact_searchable_text:
                 continue
             score += self._score_client_text_variant(
                 variant,

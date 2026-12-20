@@ -298,6 +298,12 @@ _SEARCH_CYRILLIC_TO_LATIN = {
     "ь": "",
     "ъ": "",
 }
+# Left-to-right alternation preserves precedence, e.g. shch before sh.
+_SEARCH_LATIN_GROUPS = dict(_SEARCH_LATIN_TO_CYRILLIC_PATTERNS)
+_SEARCH_LATIN_LETTER = re.compile("[a-z]")
+_SEARCH_LATIN_PATTERN = re.compile("|".join(_SEARCH_LATIN_GROUPS))
+_SEARCH_LATIN_TABLE = str.maketrans(_SEARCH_LATIN_TO_CYRILLIC_SINGLE)
+_SEARCH_CYRILLIC_TABLE = str.maketrans(_SEARCH_CYRILLIC_TO_LATIN)
 _LICENSE_PLATE_PATTERN = re.compile(r"\b[А-ЯA-Z]\d{3}[А-ЯA-Z]{2}\d{2,3}\b", re.IGNORECASE)
 _VIN_PATTERN = re.compile(r"\b[A-HJ-NPR-Z0-9]{17}\b", re.IGNORECASE)
 _PHONE_PATTERN = re.compile(
@@ -5668,9 +5674,12 @@ class CardService(
             return []
 
         variants = [normalized]
-        latin_variant = self._transliterate_search_text(normalized, target="latin_to_cyrillic")
-        cyrillic_variant = self._transliterate_search_text(normalized, target="cyrillic_to_latin")
-        for variant in (latin_variant, cyrillic_variant):
+        if _SEARCH_LATIN_LETTER.search(normalized):
+            variant = self._transliterate_search_text(normalized, target="latin_to_cyrillic")
+            if variant and variant not in variants:
+                variants.append(variant)
+        if not normalized.isascii():
+            variant = self._transliterate_search_text(normalized, target="cyrillic_to_latin")
             if variant and variant not in variants:
                 variants.append(variant)
         return variants
@@ -5683,30 +5692,14 @@ class CardService(
         return value
 
     def _latin_to_cyrillic(self, value: str) -> str:
-        text = value.casefold()
-        result: list[str] = []
-        i = 0
-        while i < len(text):
-            matched = False
-            for source, replacement in _SEARCH_LATIN_TO_CYRILLIC_PATTERNS:
-                if text.startswith(source, i):
-                    result.append(replacement)
-                    i += len(source)
-                    matched = True
-                    break
-            if matched:
-                continue
-            char = text[i]
-            result.append(_SEARCH_LATIN_TO_CYRILLIC_SINGLE.get(char, char))
-            i += 1
-        return " ".join("".join(result).split())
+        # Replacements contain only Cyrillic, so the single-letter pass leaves them intact.
+        text = _SEARCH_LATIN_PATTERN.sub(
+            lambda match: _SEARCH_LATIN_GROUPS[match[0]], value.casefold()
+        )
+        return " ".join(text.translate(_SEARCH_LATIN_TABLE).split())
 
     def _cyrillic_to_latin(self, value: str) -> str:
-        text = value.casefold()
-        result: list[str] = []
-        for char in text:
-            result.append(_SEARCH_CYRILLIC_TO_LATIN.get(char, char))
-        return " ".join("".join(result).split())
+        return " ".join(value.casefold().translate(_SEARCH_CYRILLIC_TABLE).split())
 
     def _read_card_bundle_for_update(self, card_id) -> BundleDraft:
         return self._read_bundle_for_update(

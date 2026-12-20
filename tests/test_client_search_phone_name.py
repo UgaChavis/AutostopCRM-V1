@@ -55,6 +55,16 @@ class ClientSearchPhoneNameTests(unittest.TestCase):
         self.assertEqual(search["clients"][0]["id"], client["id"])
         self.assertIn(competitor["id"], {item["id"] for item in search["clients"]})
 
+    def test_multi_word_filter_keeps_compact_and_reordered_matches_and_phone_fragments(self):
+        client = self.service.create_client({"display_name": "TESTONE TWO"})["client"]
+        for query in ("ONE TEST", "test one", "TWO TESTONE", "test one two", "testone_two"):
+            with self.subTest(query=query):
+                matches = self.service.search_clients({"query": query})["clients"]
+                self.assertEqual([row["id"] for row in matches], [client["id"]])
+        keys = self.service._phone_match_keys("две строки +7 (900) 000-00-01 и 8 900 000 00 02")
+        self.assertTrue({"79000000001", "89000000002", "7900000000189000000002"} <= keys)
+        self.assertFalse(self.service._phone_match_keys("номер 123-456"))
+
     def test_text_with_non_ascii_letters_does_not_become_a_numeric_query(self) -> None:
         clients = {
             name: self.service.create_client({"display_name": name})["client"]["id"]
@@ -197,6 +207,15 @@ class ClientSearchPhoneNameTests(unittest.TestCase):
             "Corolla",
             "ToyotaCorolla",
             "Corolla Toyota",
+            "Иванова Анна",
+            "Анна+7 (950) 423-54-57",
+            "cor_olla",
+            "Тойота кора",
+            "toyota-coro lla",
+            "алеф я",
+            "anna 9504",
+            "А Н Н А",
+            "автомобиль 2026 ф123",
             "NoMatchingProfile123",
             "",
             "Иванова",

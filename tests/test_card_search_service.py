@@ -9,6 +9,14 @@ from minimal_kanban.services.card_service import ServiceError
 
 
 class CardServiceSearchTests(CardServiceCase):
+    def test_transliteration_preserves_group_precedence_mixed_scripts_and_spacing(self) -> None:
+        latin = self.service._latin_to_cyrillic
+        self.assertEqual(latin("  SHCH Sch shCHsch ShCHa  "), "щ щ щщ ща")
+        self.assertEqual(latin("YOyuYa Zh KH Ch SH Ts X"), "ёюя ж х ч ш ц кс")
+        self.assertEqual(latin("AE IE AI OI EI UI UY IU IA"), "ае ие ай ой ей уй уй ию ия")
+        self.assertEqual(latin("А7  YAE iai  Ж-Χ"), "а7 яе ияи ж-χ")
+        self.assertEqual(self.service._cyrillic_to_latin("  ЩёТКА  Ъ Ь  X-9 "), "shchyotka x-9")
+
     def test_search_cards_matches_repair_order_fields(self) -> None:
         created = self.service.create_card(
             {
