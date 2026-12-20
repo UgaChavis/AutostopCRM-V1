@@ -12754,8 +12754,12 @@
       const normalized = repairOrderCardDraft(state.activeCard, order);
       els.repairOrderNumber.textContent = normalized.number || '-';
       els.repairOrderNumber.dataset.value = normalized.number;
-      els.repairOrderDate.value = repairOrderInputDateDisplayValue(normalized.date || currentRepairOrderDateTime());
-      els.repairOrderOpenedAt.value = repairOrderInputDateDisplayValue(normalized.opened_at || normalized.date || currentRepairOrderDateTime());
+      // An order can still be loading when the user returns from printing.
+      // Displayed defaults belong to the clean form even before the reply.
+      const date = normalized.date || currentRepairOrderDateTime();
+      const openedAt = normalized.opened_at || date;
+      els.repairOrderDate.value = repairOrderInputDateDisplayValue(date);
+      els.repairOrderOpenedAt.value = repairOrderInputDateDisplayValue(openedAt);
       els.repairOrderClosedAt.value = repairOrderInputDateDisplayValue(normalized.closed_at);
       for (const input of [els.repairOrderDate, els.repairOrderOpenedAt]) {
         input.dataset.initialDate = input.value;
@@ -12787,7 +12791,7 @@
       els.repairOrderModalTitle.title = heading;
       syncRepairOrderStatusUi(normalized.status, normalized);
       syncRepairOrderTotals();
-      rememberRepairOrderModalCleanState(normalized);
+      rememberRepairOrderModalCleanState({ ...normalized, date, opened_at: openedAt });
     }
 
     function readRepairOrderFromForm(rows) {

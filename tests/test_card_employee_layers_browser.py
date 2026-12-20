@@ -65,6 +65,41 @@ class CardEmployeeLayersBrowserTests(UiBrowserTestCase):
             )
         )
 
+    def test_untouched_order_closes_after_print_before_initial_order_reply(self):
+        card_id = self.create_card("Synthetic slow order")
+        self.load_board()
+        self.open_card_from_employees(card_id)
+        pending = []
+        prompts = []
+
+        def dismiss(dialog):
+            prompts.append(dialog.type)
+            dialog.dismiss()
+
+        self.page.on("dialog", dismiss)
+        path = "**/api/get_repair_order"
+        self.page.route(path, lambda route: pending.append(route), times=1)
+        self.page.locator("#repairOrderButton").click()
+        self.page.locator("#repairOrderModal.is-open").wait_for()
+        self.page.locator("#repairOrderPrintButton").click()
+        self.page.locator("#repairOrderPrintModal.is-open").wait_for()
+        self.page.locator("#repairOrderPrintCloseX").click()
+        self.assertEqual(len(pending), 1)
+        self.assertTrue(self.page.evaluate("state.repairOrderLoading"))
+        self.assertTrue(self.page.locator("#repairOrderSaveButton").is_disabled())
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').click()
+        self.assertEqual(prompts, [])
+        self.assertFalse(self.page.locator("#repairOrderModal.is-open").count())
+        self.assertEqual(self.top_modal_at("#cardModalCloseButtonTop"), "cardModal")
+        with self.page.expect_response(path) as late:
+            pending.pop().continue_()
+        self.assertEqual(late.value.status, 200)
+        self.page.locator("#cardModalCloseButtonTop").click()
+        self.page.wait_for_function("state.modalStack.at(-1)?.key === 'employees'")
+        self.assertFalse(self.page.locator("#repairOrderModal.is-open").count())
+        self.assertNotIn("update_repair_order", self.writes)
+        self.assertNotIn("update_card", self.writes)
+
     def test_parent_close_and_logout_clear_layer_marker(self):
         card_id = self.create_card("Synthetic employee cleanup")
         self.load_board()
