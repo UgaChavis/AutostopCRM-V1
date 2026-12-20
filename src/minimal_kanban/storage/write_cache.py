@@ -69,3 +69,14 @@ def unversioned_rows(values, previous, converter):
         current[key] = cached
         payloads.append(cached[2])
     return current, payloads
+
+
+def sort_if_needed(items, *, key):
+    """Verify every key without keeping a second list of keys for ordered rows."""
+    previous = None
+    for item in items:
+        current = key(item)
+        if previous is not None and current < previous:
+            items.sort(key=key)
+            return
+        previous = current

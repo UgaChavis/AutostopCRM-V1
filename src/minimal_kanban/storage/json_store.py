@@ -67,7 +67,7 @@ from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
 from .limited_io import read_bytes_limited, sync_directory, write_synced_temp_file
 from .state_shape import validate_state_shape
-from .write_cache import trusted_versions, unversioned_rows
+from .write_cache import sort_if_needed, trusted_versions, unversioned_rows
 
 if TYPE_CHECKING:
     from .readonly_context_snapshot import CommittedCardSource, _SearchClientProfiles
@@ -1327,7 +1327,9 @@ class JsonStore:
             else ClientProfile.from_dict(client.to_storage_dict())
             for client in trusted_clients
         ]
-        trusted_clients.sort(key=lambda item: (item.name().casefold(), item.created_at, item.id))
+        sort_if_needed(
+            trusted_clients, key=lambda item: (item.name().casefold(), item.created_at, item.id)
+        )
 
         trusted_stickies = self._validated_domain_list(stickies, StickyNote, "stickies")
         self._require_unique(trusted_stickies, lambda item: item.id, "stickies")
@@ -1362,7 +1364,7 @@ class JsonStore:
             else CashTransaction.from_dict(transaction.to_storage_dict())
             for transaction in trusted_cash_transactions
         ]
-        trusted_cash_transactions.sort(key=lambda item: (item.created_at, item.id))
+        sort_if_needed(trusted_cash_transactions, key=lambda item: (item.created_at, item.id))
 
         trusted_inventory_items = self._validated_domain_list(
             inventory_items, InventoryItem, "inventory items"
@@ -1374,8 +1376,9 @@ class JsonStore:
             else InventoryItem.from_dict(item.to_storage_dict())
             for item in trusted_inventory_items
         ]
-        trusted_inventory_items.sort(
-            key=lambda item: (item.name.casefold(), item.catalog_number.casefold(), item.id)
+        sort_if_needed(
+            trusted_inventory_items,
+            key=lambda item: (item.name.casefold(), item.catalog_number.casefold(), item.id),
         )
 
         trusted_inventory_movements = self._validated_domain_list(
@@ -1393,7 +1396,7 @@ class JsonStore:
             else InventoryMovement.from_dict(movement.to_storage_dict())
             for movement in trusted_inventory_movements
         ]
-        trusted_inventory_movements.sort(key=lambda item: (item.created_at, item.id))
+        sort_if_needed(trusted_inventory_movements, key=lambda item: (item.created_at, item.id))
 
         trusted_events = self._validated_domain_list(events, AuditEvent, "events")
         self._require_unique(trusted_events, lambda item: item.id, "events")

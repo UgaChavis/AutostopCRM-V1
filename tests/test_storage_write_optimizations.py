@@ -489,6 +489,67 @@ class StorageWriteOptimizationTests(unittest.TestCase):
         )
         self.assertFalse(cache["cards"])
 
+    def test_ordered_writes_verify_every_key_and_fall_back_on_inversions(self):
+        from minimal_kanban.storage.write_cache import sort_if_needed
+
+        class OrderedRows(list):
+            def sort(self, **kwargs):
+                raise AssertionError("Already ordered keys must not be materialized again")
+
+        for keys in ([], ["a"], ["a", "a", "b", "c"]):
+            seen = []
+            rows = OrderedRows(enumerate(keys))
+
+            def key(item):
+                seen.append(item[0])
+                return item[1].casefold(), "same"
+
+            sort_if_needed(rows, key=key)
+            self.assertEqual(seen, list(range(len(keys))))
+            self.assertEqual(rows, list(enumerate(keys)))
+
+        for keys in (["b", "a", "A", "c"], ["a", "B", "c", "b"]):
+            rows = list(enumerate(keys))
+            sort_if_needed(rows, key=lambda row: (row[1].casefold(),))
+            self.assertEqual(rows, sorted(enumerate(keys), key=lambda row: row[1].casefold()))
+
+    def test_cached_bundle_orders_clients_cash_and_inventory_after_reordering(self):
+        from minimal_kanban.models import CashBox, ClientProfile, InventoryItem, InventoryMovement
+
+        bundle = self.store.read_bundle()
+        when = "2026-02-01T10:00:00+00:00"
+        bundle["cashboxes"] = [CashBox("box", "Box", 0, when, when)]
+        for id_, name, number in (("c", "Б", "1"), ("b", "А", "1"), ("a", "а", "2")):
+            bundle["clients"].append(
+                ClientProfile(id=id_, last_name=name, created_at=when, updated_at=when)
+            )
+            bundle["inventory_items"].append(
+                InventoryItem(id_, name, number, "шт", "1", "1", "1", when, when)
+            )
+            bundle["inventory_movements"].append(
+                InventoryMovement(
+                    id_, id_, "incoming", "1", "1", "шт", "1", "1", when, "admin", "ui"
+                )
+            )
+            bundle["cash_transactions"].append(
+                CashTransaction(id_, "box", "income", 1, "", when, "admin", "ui")
+            )
+        expected = {
+            "clients": ["a", "b", "c"],
+            "cash_transactions": ["a", "b", "c"],
+            "inventory_items": ["b", "a", "c"],
+            "inventory_movements": ["a", "b", "c"],
+        }
+        for iteration in range(3):
+            if iteration == 2:
+                for name in expected:
+                    bundle[name].reverse()
+            self.store.write_cached_bundle(bundle, **bundle)
+            saved = json.loads(self.state_file.read_bytes())
+            for name, ids in expected.items():
+                self.assertEqual([x.id for x in bundle[name]], ids)
+                self.assertEqual([x["id"] for x in saved[name]], ids)
+
     def test_retention_parses_once_per_call_and_sorts_by_instant_then_id(self) -> None:
         stamps = [
             ("b", "2026-09-01T10:00:00+03:00"),
