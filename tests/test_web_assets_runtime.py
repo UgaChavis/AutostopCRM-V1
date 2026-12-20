@@ -188,10 +188,10 @@ class WebAssetsRuntimeTests(unittest.TestCase):
         self._run_node(f"""
             const assert = require('node:assert/strict');
             global.document = {{ hidden: false }};
-            let scans = 0;
+            let scans = 0, paints = 0, remaining = 120, blink = false;
             const makeArticle = (id) => {{
               const lamp = {{ dataset: {{}}, setAttribute(name, value) {{ this[name] = value; }} }};
-              return {{ dataset: {{ cardId: id }}, style: {{ setProperty() {{}} }}, querySelector() {{ return lamp; }}, lamp }};
+              return {{ dataset: {{ cardId: id }}, style: {{ setProperty() {{ paints++; }} }}, querySelector() {{ return lamp; }}, lamp }};
             }};
             const articles = Array.from({{ length: 620 }}, (_, index) => makeArticle(String(index)));
             const virtual = makeArticle('0');
@@ -203,7 +203,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             }} }} }};
             const state = {{ snapshot: {{ cards: Array.from({{ length: 620 }}, (_, index) => ({{ id: String(index) }})) }} }};
             function cardTimerIsRunning() {{ return true; }}
-            function timerVisualState() {{ return {{ remaining: 120, remainingRatio: 0.5, progressRatio: 0.5, bucket: 10, step: 50, status: 'warning', indicator: 'yellow', blinking: false, border: 'border', ring: 'ring', glow: 'glow' }}; }}
+            function timerVisualState() {{ return {{ remaining, remainingRatio: 0.5, progressRatio: 0.5, bucket: 10, step: 50, status: 'warning', indicator: 'yellow', blinking: blink, border: 'border', ring: 'ring', glow: 'glow' }}; }}
             function timerRemainingText(value) {{ return String(value); }}
             {ticker}
             refreshBoardTimerVisuals();
@@ -212,9 +212,19 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             assert.equal(virtual.lamp.title, 'Таймер: 120');
             assert.equal(virtual.lamp['aria-label'], virtual.lamp.title);
             assert.ok(state.snapshot.cards.every(card => card.remaining_seconds === 120));
+            assert.equal(paints, articles.length * 3);
+            remaining--;
+            refreshBoardTimerVisuals();
+            assert.equal(paints, articles.length * 3, 'same bucket must not repaint the board');
+            assert.equal(virtual.lamp.title, 'Таймер: 119');
+            assert.equal(virtual.lamp['aria-label'], virtual.lamp.title);
+            assert.ok(state.snapshot.cards.every(card => card.remaining_seconds === 119));
+            blink = true;
+            refreshBoardTimerVisuals();
+            assert.ok(articles.every(article => article.dataset.blink === 'true'));
             document.hidden = true;
             refreshBoardTimerVisuals();
-            assert.equal(scans, 1, 'hidden documents must still skip timer work');
+            assert.equal(scans, 3, 'hidden documents must still skip timer work');
         """)
 
     def test_cashbox_detail_yields_a_frame_and_ignores_closed_or_changed_selection(self) -> None:

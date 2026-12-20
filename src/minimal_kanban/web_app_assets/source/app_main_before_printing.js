@@ -9276,21 +9276,27 @@
         card.deadline_heat_border_color = visual.border;
         card.deadline_heat_ring_color = visual.ring;
         card.deadline_heat_glow_color = visual.glow;
-        const articles = articlesById.get(String(card.id || '')) || [];
+        const articles = articlesById.get(String(card.id || ''));
+        if (!articles) return;
+        const timerTitle = 'Таймер: ' + timerRemainingText(visual.remaining);
+        const bucket = String(visual.bucket);
+        const blink = String(visual.blinking);
         articles.forEach((article) => {
-          article.dataset.timerState = 'running';
-          article.dataset.indicator = visual.indicator;
-          article.dataset.status = visual.status;
-          article.dataset.blink = visual.blinking ? 'true' : 'false';
-          article.dataset.deadlineBucket = String(visual.bucket);
-          article.dataset.deadlineStep = String(visual.step);
-          article.style.setProperty('--deadline-heat-border', visual.border);
-          article.style.setProperty('--deadline-heat-ring', visual.ring);
-          article.style.setProperty('--deadline-heat-glow', visual.glow);
           const lamp = article.querySelector('.lamp');
-          if (lamp) {
-            const timerTitle = 'Таймер: ' + timerRemainingText(visual.remaining);
-            lamp.dataset.indicator = visual.indicator;
+          if (article.dataset.deadlineBucket !== bucket || article.dataset.timerState !== 'running') {
+            article.dataset.timerState = 'running';
+            article.dataset.deadlineBucket = bucket;
+            article.dataset.deadlineStep = String(visual.step);
+            article.style.setProperty('--deadline-heat-border', visual.border);
+            article.style.setProperty('--deadline-heat-ring', visual.ring);
+            article.style.setProperty('--deadline-heat-glow', visual.glow);
+          }
+          if (article.dataset.status !== visual.status) article.dataset.status = visual.status;
+          if (article.dataset.blink !== blink) article.dataset.blink = blink;
+          if (article.dataset.indicator !== visual.indicator) article.dataset.indicator = visual.indicator;
+          if (!lamp) return;
+          if (lamp.dataset.indicator !== visual.indicator) lamp.dataset.indicator = visual.indicator;
+          if (lamp.title !== timerTitle) {
             lamp.title = timerTitle;
             lamp.setAttribute('aria-label', timerTitle);
           }
