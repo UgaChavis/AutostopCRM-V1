@@ -106,6 +106,67 @@ class PaymentCashboxRoutingTests(CardServiceCase):
                     self.assertTrue(result["meta"]["changed"])
                     self._assert_ledger_unchanged(case, before, payment)
 
+    def test_editor_drafts_copy_cashboxes_and_keep_unchanged_transaction_objects(self):
+        for method in METHODS:
+            with self.subTest(method=method), self._case(True) as case:
+                _, service, store, card_id, _, payment = case
+                source, _ = store.read_bundle_with_signature()
+                boxes, transactions = source["cashboxes"], source["cash_transactions"]
+                with patch.object(
+                    store, "write_cached_bundle", wraps=store.write_cached_bundle
+                ) as write:
+                    getattr(service, method)(
+                        {
+                            "card_id": card_id,
+                            "expected_updated_at": source["cards"][0].updated_at,
+                            "repair_order": {
+                                "comment": "Updated text",
+                                "payments": [deepcopy(payment)],
+                            },
+                        }
+                    )
+                write.assert_called_once()
+                args = write.call_args.kwargs
+                self.assertIsNotNone(args["expected_signature"])
+                self.assertIsNot(args["cashboxes"][0], boxes[0])
+                self.assertIsNot(args["cash_transactions"], transactions)
+                self.assertIs(args["cash_transactions"][0], transactions[0])
+
+    def test_failed_editor_write_leaves_original_payment_and_cash_state_untouched(self):
+        for method, change in product(METHODS, ("replace", "remove", "add")):
+            with self.subTest(method=method, change=change), self._case(True) as case:
+                root, service, store, card_id, _, payment = case
+                source, signature = store.read_bundle_with_signature()
+                previous = deepcopy(source)
+                raw = (root / "state.json").read_bytes()
+                added = {"id": "new", "amount": "175", "cashbox_id": payment["cashbox_id"]}
+                payments = {
+                    "replace": [{**payment, "amount": "125"}],
+                    "remove": [],
+                    "add": [deepcopy(payment), added],
+                }[change]
+                with patch.object(
+                    store, "write_cached_bundle", side_effect=OSError("full")
+                ) as write:
+                    with self.assertRaisesRegex(OSError, "full"):
+                        getattr(service, method)(
+                            {
+                                "card_id": card_id,
+                                "expected_updated_at": source["cards"][0].updated_at,
+                                "repair_order": {"payments": payments},
+                            }
+                        )
+                write.assert_called_once()
+                args = write.call_args.kwargs
+                self.assertEqual(args["expected_signature"], signature)
+                self.assertIsNot(args["cashboxes"][0], source["cashboxes"][0])
+                self.assertIsNot(args["cash_transactions"], source["cash_transactions"])
+                self.assertNotEqual(args["cash_transactions"], previous["cash_transactions"])
+                self.assertEqual(source, previous)
+                self.assertEqual((root / "state.json").read_bytes(), raw)
+                self.assertFalse(store.change_feed_store.has_pending_state_write())
+                self._assert_ledger_unchanged(case, previous, payment)
+
     def test_new_payments_use_the_new_default_without_moving_the_existing_payment(self):
         for fast, method in product((False, True), METHODS):
             with self.subTest(fast=fast, method=method), self._case(fast) as case:

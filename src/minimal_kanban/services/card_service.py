@@ -2591,7 +2591,9 @@ class CardService(
                     )
                 order_patch = {"payments": [payment]}
             patch = self._validated_repair_order_patch(order_patch)
-            bundle = self._read_card_bundle_for_update(payload.get("card_id", ""))
+            # Match update_card. Payment sync revises cashboxes, but only appends
+            # or removes rows in the draft's own transaction list.
+            bundle = self._read_bundle_for_update("cashboxes", card_id=payload.get("card_id", ""))
             cards = bundle["cards"]
             events = bundle["events"]
             card = self._find_card(cards, payload.get("card_id"))
