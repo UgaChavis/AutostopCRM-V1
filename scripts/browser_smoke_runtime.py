@@ -69,7 +69,8 @@ class TempRuntime:
     def close(self) -> None:
         try:
             self.api.stop()
-        except BaseException:  # noqa: BLE001 - retain state while API shutdown is uncertain.
+            self.state_store.close()
+        except BaseException:  # noqa: BLE001 - keep files while shutdown is uncertain.
             _retain_failed_runtime(self.temp_dir, self.api)
             raise
         _release_retained_runtime(self.temp_dir, self.api)
