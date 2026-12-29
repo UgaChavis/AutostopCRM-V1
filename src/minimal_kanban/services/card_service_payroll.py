@@ -9,6 +9,7 @@ from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
+from itertools import chain
 from typing import Any
 
 from .. import models as model_helpers
@@ -62,6 +63,7 @@ from .payroll_read_snapshot import (
     detach_salary_ledger_inputs,
     detach_salary_report_cards,
 )
+from .payroll_report_rows import payroll_detail_rows, payroll_summary_rows
 from .payroll_report_text import employee_salary_report_text
 from .payroll_snapshot_preservation import preserve_repair_order_payroll_snapshots
 
@@ -4242,114 +4244,21 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             empty_summary=empty_summary,
         )
 
-        summary_rows: list[dict[str, Any]] = []
-        for item in summaries.values():
-            base_salary = self._parse_payroll_decimal(item["base_salary"])
-            base_salary_accrued_total = item["base_salary_accrued_total"]
-            shift_accrued_total = item["shift_accrued_total"]
-            works_total = item["works_total"]
-            work_accrued_total = item["work_accrued_total"]
-            materials_total = item["materials_total"]
-            materials_cost_total = item["materials_cost_total"]
-            materials_profit_total = item["materials_profit_total"]
-            materials_accrued_total = item["materials_accrued_total"]
-            repair_order_accrued_total = item.get("repair_order_accrued_total", Decimal("0"))
-            accrued_total = (
-                base_salary_accrued_total
-                + shift_accrued_total
-                + work_accrued_total
-                + materials_accrued_total
-                + repair_order_accrued_total
-            )
-            total_salary = accrued_total
-            summary_rows.append(
-                {
-                    "employee_id": item["employee_id"],
-                    "employee_name": item["employee_name"],
-                    "position": item["position"],
-                    "salary_mode": item["salary_mode"],
-                    "work_percent": item["work_percent"],
-                    "material_percent": item["material_percent"],
-                    "repair_order_percent": item.get("repair_order_percent", "0"),
-                    "base_salary": self._format_payroll_decimal(base_salary),
-                    "base_salary_accruals_count": item["base_salary_accruals_count"],
-                    "base_salary_accrued_total": self._format_payroll_decimal(
-                        base_salary_accrued_total
-                    ),
-                    "shift_accruals_count": item["shift_accruals_count"],
-                    "shift_accrued_total": self._format_payroll_decimal(shift_accrued_total),
-                    "works_count": item["works_count"],
-                    "works_total": self._format_payroll_decimal(works_total),
-                    "work_accrued_total": self._format_payroll_decimal(work_accrued_total),
-                    "materials_count": item["materials_count"],
-                    "materials_total": self._format_payroll_decimal(materials_total),
-                    "materials_cost_total": self._format_payroll_decimal(materials_cost_total),
-                    "materials_profit_total": self._format_payroll_decimal(materials_profit_total),
-                    "materials_accrued_total": self._format_payroll_decimal(
-                        materials_accrued_total
-                    ),
-                    "repair_order_accruals_count": item.get("repair_order_accruals_count", 0),
-                    "repair_order_accrual_reversals_count": item.get(
-                        "repair_order_accrual_reversals_count", 0
-                    ),
-                    "repair_order_accrued_total": self._format_payroll_decimal(
-                        repair_order_accrued_total
-                    ),
-                    "accrued_total": self._format_payroll_decimal(accrued_total),
-                    "total_salary": self._format_payroll_decimal(total_salary),
-                }
-            )
-        summary_rows.sort(
-            key=lambda item: (Decimal(item["total_salary"] or "0"), item["employee_name"]),
-            reverse=True,
-        )
-        detail_rows: list[dict[str, Any]] = []
-        for item in (
-            base_salary_detail_rows
-            + shift_detail_rows
-            + list(detail_rows_by_order.values())
-            + material_detail_rows
-            + repair_order_detail_rows
-        ):
-            detail_rows.append(
-                {
-                    "row_type": item["row_type"],
-                    "type_label": item["type_label"],
-                    "employee_id": item["employee_id"],
-                    "employee_name": item["employee_name"],
-                    "closed_at": item["closed_at"],
-                    "repair_order_number": item["repair_order_number"],
-                    "card_id": item["card_id"],
-                    "vehicle": item["vehicle"],
-                    "works_count": item["works_count"],
-                    "work_total": self._format_payroll_decimal(item["work_total"]),
-                    "materials_count": item["materials_count"],
-                    "material_name": item["material_name"],
-                    "material_total": self._format_payroll_decimal(item["material_total"]),
-                    "material_cost_total": self._format_payroll_decimal(
-                        item["material_cost_total"]
-                    ),
-                    "material_profit": self._format_payroll_decimal(item["material_profit"]),
-                    "material_percent": item["material_percent"],
-                    "salary_amount": self._format_payroll_decimal(item["salary_amount"]),
-                    "base_amount": self._format_payroll_decimal(
-                        item.get("base_amount", Decimal("0"))
-                    ),
-                    "repair_order_percent": item.get("repair_order_percent", ""),
-                    "accrual_id": item.get("accrual_id", ""),
-                    "related_accrual_id": item.get("related_accrual_id", ""),
-                }
-            )
-        # A report can have many employees or order lines sharing one local minute.
-        sort_time = lru_cache(maxsize=128)(self._repair_order_sortable_datetime)
-        detail_rows.sort(
-            key=lambda item: (
-                sort_time(item["closed_at"]),
-                item["repair_order_number"],
-                item["vehicle"],
-                item["row_type"],
-                item.get("material_name") or "",
+        return {
+            "summary": payroll_summary_rows(
+                summaries.values(),
+                parse_decimal=self._parse_payroll_decimal,
+                format_decimal=self._format_payroll_decimal,
             ),
-            reverse=True,
-        )
-        return {"summary": summary_rows, "detail_rows": detail_rows}
+            "detail_rows": payroll_detail_rows(
+                chain(
+                    base_salary_detail_rows,
+                    shift_detail_rows,
+                    detail_rows_by_order.values(),
+                    material_detail_rows,
+                    repair_order_detail_rows,
+                ),
+                format_decimal=self._format_payroll_decimal,
+                sortable_datetime=self._repair_order_sortable_datetime,
+            ),
+        }

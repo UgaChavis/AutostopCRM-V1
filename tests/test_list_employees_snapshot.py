@@ -463,6 +463,29 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
                 timezone.assert_called_once_with()
                 sort_time.assert_called_once_with(included)
 
+    def test_payroll_sorts_totals_numerically_and_keeps_equal_time_shift_order(self) -> None:
+        shifts = [
+            {
+                "employee_id": employee,
+                "employee_name": employee,
+                "amount_minor": amount,
+                "created_at": "2026-09-15T09:00:00Z",
+            }
+            for employee, amount in (("A", 920), ("B", 1005), ("C", 920))
+        ]
+        report = self.service._build_payroll_report([], [], shift_accruals=shifts, month="2026-09")
+        self.assertEqual(
+            [(row["employee_id"], row["total_salary"]) for row in report["summary"]],
+            [("B", "10.05"), ("C", "9.2"), ("A", "9.2")],
+        )
+        self.assertTrue(
+            all(row["accrued_total"] == row["total_salary"] for row in report["summary"])
+        )
+        self.assertEqual(
+            [(row["employee_id"], row["salary_amount"]) for row in report["detail_rows"]],
+            [("A", "9.2"), ("B", "10.05"), ("C", "9.2")],
+        )
+
     def test_shift_sort_reuses_equal_times_only_within_one_read(self) -> None:
         shift = {"employee_id": "test", "amount_minor": 100}
         settings = {
