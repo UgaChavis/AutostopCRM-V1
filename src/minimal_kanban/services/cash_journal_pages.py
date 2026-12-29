@@ -30,19 +30,12 @@ class _Window:
 def _build_window(service, source, months: int, start: datetime) -> _Window:
     # Keep only one summary projection. Format notes, actors, order links and
     # monetary strings for the requested rows, not for the entire history.
-    dates = {}
-    ordered = []
     digest = hashlib.sha256()
     digest.update(orjson.dumps([(b.id, b.name) for b in source.cashboxes]))
     digest.update(orjson.dumps(source.order_context, option=orjson.OPT_SORT_KEYS))
     for tx in source.transactions:
         digest.update(orjson.dumps(tx.to_storage_dict()))
-        if tx.created_at not in dates:
-            dates[tx.created_at] = service._cash_transaction_business_datetime(tx.created_at)
-        date = dates[tx.created_at]
-        if date is not None and date >= start:
-            ordered.append((date, tx))
-    ordered.sort(key=lambda pair: (pair[0], pair[1].id), reverse=True)
+    ordered, balances_by_date = service._cash_journal_period_rows(source.transactions, start)
     rows = []
     for date, tx in ordered:
         day = date.date().isoformat()
@@ -78,7 +71,7 @@ def _build_window(service, source, months: int, start: datetime) -> _Window:
         all_transactions=source.transactions,
         cashboxes_by_id={box.id: box for box in source.cashboxes},
         cashboxes=source.cashboxes,
-        business_dates={k: v.date().isoformat() if v else "unknown" for k, v in dates.items()},
+        balances_by_date=balances_by_date,
     )
     # The rolling boundary moves even when the file has not changed.
     digest.update(orjson.dumps([months, str(start.tzinfo), len(rows)]))

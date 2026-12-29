@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
 
 from ..models import CashBox, CashTransaction, normalize_actor_name, normalize_text
 from .card_service_cashbox_cancellation import CardServiceCashboxCancellationMixin
@@ -8,6 +9,38 @@ from .journal_labels import day_label, month_label, week_label
 
 
 class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
+    def _cash_journal_period_rows(
+        self, transactions: list[CashTransaction], start: datetime
+    ) -> tuple[list[tuple[datetime, CashTransaction]], dict[str, dict[str, int]]]:
+        @lru_cache
+        def parse(stamp):
+            return self._cash_transaction_business_datetime(stamp, zone=start.tzinfo)
+
+        # Entries are limited to the period, opening balances use the entire ledger.
+        ordered = []
+        balances: dict[str, dict[str, int]] = {}
+        for tx in transactions:
+            date = parse(tx.created_at)
+            if date is None:
+                continue
+            self._add_cash_journal_movement(balances, date.date().isoformat(), tx)
+            if date >= start:
+                ordered.append((date, tx))
+        ordered.sort(key=lambda pair: (pair[0], pair[1].id), reverse=True)
+        return ordered, balances
+
+    def _add_cash_journal_movement(
+        self, balances: dict[str, dict[str, int]], day: str, transaction: CashTransaction
+    ) -> None:
+        cashbox_id = transaction.cashbox_id
+        if not cashbox_id or day == "unknown":
+            return
+        direction_sign = 1 if transaction.direction == "income" else -1
+        totals = balances.setdefault(day, {})
+        totals[cashbox_id] = totals.get(cashbox_id, 0) + (
+            self._cash_journal_minor_value(transaction.amount_minor) * direction_sign
+        )
+
     def _build_cash_journal(
         self,
         transactions: list[CashTransaction],
@@ -18,6 +51,7 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         total: int,
         period_start: datetime,
         all_transactions: list[CashTransaction] | None = None,
+        balances_by_date: dict[str, dict[str, int]] | None = None,
         cashboxes: list[CashBox] | None = None,
         repair_order_transaction_context: dict[str, dict[str, object]] | None = None,
         include_markdown: bool = True,
@@ -32,6 +66,7 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
             all_transactions=all_transactions or transactions,
             cashboxes_by_id=cashboxes_by_id,
             cashboxes=cashboxes,
+            balances_by_date=balances_by_date,
         )
         weeks = self._cash_journal_group_entries(entries, key="week_key", kind="week")
         months_grouped = self._cash_journal_group_entries(entries, key="month_key", kind="month")
@@ -204,7 +239,7 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
         all_transactions: list[CashTransaction],
         cashboxes_by_id: dict[str, CashBox],
         cashboxes: list[CashBox] | None = None,
-        business_dates: dict[str, str] | None = None,
+        balances_by_date: dict[str, dict[str, int]] | None = None,
     ) -> list[dict[str, object]]:
         ordered_cashboxes = self._ordered_cashboxes(
             list(cashboxes) if cashboxes is not None else list(cashboxes_by_id.values())
@@ -219,23 +254,14 @@ class CardServiceCashJournalMixin(CardServiceCashboxCancellationMixin):
             }
         )
         cashbox_labels.extend((cashbox_id, "Неизвестная касса") for cashbox_id in unknown_ids)
-        balances_by_date: dict[str, dict[str, int]] = {}
-        for transaction in all_transactions:
-            transaction_date_key = (
-                business_dates[transaction.created_at]
-                if business_dates is not None
-                else self._cash_journal_transaction_date_key(transaction)
-            )
-            if transaction_date_key == "unknown":
-                continue
-            direction_sign = 1 if transaction.direction == "income" else -1
-            cashbox_id = transaction.cashbox_id
-            if not cashbox_id:
-                continue
-            balances_by_date.setdefault(transaction_date_key, {}).setdefault(cashbox_id, 0)
-            balances_by_date[transaction_date_key][cashbox_id] += (
-                self._cash_journal_minor_value(transaction.amount_minor) * direction_sign
-            )
+        if balances_by_date is None:
+            balances_by_date = {}
+            for transaction in all_transactions:
+                self._add_cash_journal_movement(
+                    balances_by_date,
+                    self._cash_journal_transaction_date_key(transaction),
+                    transaction,
+                )
         day_keys = sorted(
             {
                 str(day.get("date") or day.get("key") or "")

@@ -47,6 +47,31 @@ class CashJournalPagesTests(CardServiceCase):
         bundle["cash_transactions"] = list(rows)
         self.store.write_bundle(**bundle)
 
+    def test_full_and_paged_journals_reuse_dates_outside_the_visible_rows(self):
+        older = self.tx("old", self.now - timedelta(days=140), 501)
+        hidden = self.tx("prior", self.now - timedelta(days=1), 203)
+        self.seed(
+            older,
+            self.tx("also-old", self.now - timedelta(days=140), 50),
+            hidden,
+            self.tx("latest", self.now, 105),
+        )
+        for options in ({"limit": 1}, {"page_size": 1}):
+            with (
+                self.subTest(options=options),
+                patch.object(
+                    self.service,
+                    "_cash_transaction_business_datetime",
+                    wraps=self.service._cash_transaction_business_datetime,
+                ) as parse,
+            ):
+                result = self.journal(options)
+                self.assertEqual(len(result["entries"]), 1)
+                for timestamp in (older.created_at, hidden.created_at):
+                    calls = [c for c in parse.call_args_list if c.args[0] == timestamp]
+                    self.assertEqual(len(calls), 1)
+                    self.assertEqual(calls[0].kwargs.get("zone"), self.now.tzinfo)
+
     def test_equal_timestamps_opening_balance_and_complete_periods(self):
         self.seed(
             self.tx("old", self.now - timedelta(days=100), 501),

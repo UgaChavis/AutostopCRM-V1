@@ -373,29 +373,20 @@ class FinanceReadCore:
             return journal_page(self, payload, months, period_start)
         export = service._validated_optional_bool(payload, "export_markdown", default=False)
         details = self._read_cashbox_details()
-        recent_transactions: list[CashTransaction] = []
-        for item in details.transactions:
-            created_at = service._cash_transaction_business_datetime(item.created_at)
-            if created_at is None or created_at < period_start:
-                continue
-            recent_transactions.append(item)
-        recent_transactions.sort(
-            key=lambda item: (
-                service._cash_transaction_business_sortable_datetime(item.created_at),
-                item.id,
-            ),
-            reverse=True,
+        ordered, balances_by_date = service._cash_journal_period_rows(
+            details.transactions, period_start
         )
         if export:
-            limit = max(1, len(recent_transactions))
+            limit = max(1, len(ordered))
         journal = service._build_cash_journal(
-            recent_transactions[:limit],
+            [tx for _, tx in ordered[:limit]],
             {cashbox.id: cashbox for cashbox in details.cashboxes},
             months=months,
             limit=limit,
-            total=len(recent_transactions),
+            total=len(ordered),
             period_start=period_start,
             all_transactions=details.transactions,
+            balances_by_date=balances_by_date,
             cashboxes=details.cashboxes,
             repair_order_transaction_context=details.order_context,
             include_markdown=export or include_markdown,
