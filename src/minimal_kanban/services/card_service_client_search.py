@@ -450,16 +450,24 @@ class CardServiceClientSearchMixin:
         client_search_index: dict[str, dict[str, Any]],
         related_search_index_by_client_id: dict[str, dict[str, Any]],
     ) -> list[tuple[int, ClientProfile]]:
+        # The necessary substring depends only on the query. Most profiles
+        # miss it, but their phone numbers and related cards can still match.
+        terms = [(v, _required_search_term(v)) for v in query_variants if v]
         ranked: list[tuple[int, ClientProfile]] = []
         for client in clients:
-            score = self._score_client_text_match(
-                client,
-                query_variants=query_variants,
-                query_digits=query_digits,
-                query_phone_variants=query_phone_variants,
-                client_search_index=client_search_index,
-                related_search_index_by_client_id=related_search_index_by_client_id,
+            indexed = client_search_index.get(client.id)
+            score = (
+                self._score_client_text_match(indexed, terms, query_digits, query_phone_variants)
+                if indexed
+                else 0
             )
+            if related := related_search_index_by_client_id.get(client.id):
+                score += self._score_client_related_search_fields(
+                    related,
+                    query_variants=query_variants,
+                    query_digits=query_digits,
+                    query_phone_variants=query_phone_variants,
+                )
             if score > 0:
                 ranked.append((score, client))
         ranked.sort(key=lambda item: (item[0], item[1].updated_at, item[1].name()), reverse=True)
@@ -467,70 +475,33 @@ class CardServiceClientSearchMixin:
 
     def _score_client_text_match(
         self,
-        client: ClientProfile,
-        *,
-        query_variants: list[str],
+        indexed: dict[str, Any],
+        terms: list[tuple[str, str]],
         query_digits: str,
         query_phone_variants: set[str],
-        client_search_index: dict[str, dict[str, Any]],
-        related_search_index_by_client_id: dict[str, dict[str, Any]],
     ) -> int:
-        indexed = client_search_index.get(client.id, {})
-        searchable = indexed.get("searchable", [])
-        vehicle_searchable = indexed.get("vehicle_searchable", [])
-        searchable_counts = indexed.get("searchable_counts")
-        vehicle_searchable_counts = indexed.get("vehicle_searchable_counts")
+        compact_text = indexed.get("compact_searchable_text", "")
         score = 0
-        score += self._score_client_text_variants(
-            query_variants,
-            searchable=searchable,
-            vehicle_searchable=vehicle_searchable,
-            compact_searchable_text=indexed.get("compact_searchable_text", ""),
-            searchable_counts=searchable_counts,
-            vehicle_searchable_counts=vehicle_searchable_counts,
-        )
-        if len(query_digits) >= 4 and query_digits in indexed.get("phone_digits", ""):
-            score += 10
-        if query_phone_variants:
-            client_phone_variants = indexed.get("phone_variants", set())
-            if client_phone_variants and any(
-                query_variant in client_variant or client_variant in query_variant
-                for query_variant in query_phone_variants
-                for client_variant in client_phone_variants
-            ):
-                score += 10
-            elif query_phone_variants.intersection(indexed.get("match_keys", set())):
-                score += 10
-        score += self._score_client_related_search_fields(
-            related_search_index_by_client_id.get(client.id),
-            query_variants=query_variants,
-            query_digits=query_digits,
-            query_phone_variants=query_phone_variants,
-        )
-        return score
-
-    def _score_client_text_variants(
-        self,
-        query_variants: list[str],
-        *,
-        searchable: list[str],
-        vehicle_searchable: list[str],
-        compact_searchable_text: str,
-        searchable_counts: dict[str, int] | None = None,
-        vehicle_searchable_counts: dict[str, int] | None = None,
-    ) -> int:
-        score = 0
-        for variant in query_variants:
-            if not variant or _required_search_term(variant) not in compact_searchable_text:
+        for variant, required in terms:
+            if required not in compact_text:
                 continue
             score += self._score_client_text_variant(
                 variant,
-                searchable=searchable,
-                vehicle_searchable=vehicle_searchable,
-                compact_searchable_text=compact_searchable_text,
-                searchable_counts=searchable_counts,
-                vehicle_searchable_counts=vehicle_searchable_counts,
+                searchable=indexed.get("searchable", []),
+                vehicle_searchable=indexed.get("vehicle_searchable", []),
+                compact_searchable_text=compact_text,
+                searchable_counts=indexed.get("searchable_counts"),
+                vehicle_searchable_counts=indexed.get("vehicle_searchable_counts"),
             )
+        if len(query_digits) >= 4 and query_digits in indexed.get("phone_digits", ""):
+            score += 10
+        if query_phone_variants:
+            if not query_phone_variants.isdisjoint(indexed.get("match_keys", ())):
+                return score + 10
+            for phone in indexed.get("phone_variants", ()):
+                for fragment in query_phone_variants:
+                    if fragment in phone or phone in fragment:
+                        return score + 10
         return score
 
     def _score_client_text_variant(
