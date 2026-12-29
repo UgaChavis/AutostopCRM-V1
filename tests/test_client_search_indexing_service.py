@@ -7,6 +7,7 @@ import os
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
+from minimal_kanban.models import ClientProfile
 from minimal_kanban.storage import json_store, readonly_context_snapshot
 
 
@@ -165,6 +166,41 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertEqual(second["clients"][0]["id"], client["id"])
         self.assertEqual(related_index.call_count, 1)
         self.assertEqual(set(self.service._client_related_search_index_cache[1]), {client["id"]})
+
+    def test_index_normalizes_repeated_profile_and_vehicle_text_once_per_build(self):
+        contact = "+7 (000) 123-45-67"
+        vin = "TESTTEST000000123"
+        client = ClientProfile.from_dict(
+            {
+                "id": "synthetic",
+                "display_name": "Повтор",
+                "phone": contact,
+                "phones": [contact],
+                "email": "demo@example.invalid",
+                "vehicles": [{"id": "demo", "vehicle": "Повтор", "model": "Повтор", "vin": vin}],
+            }
+        )
+        expected_keys = self.service._client_match_keys(client)
+        with (
+            patch.object(
+                self.service, "_normalize_search_text", wraps=self.service._normalize_search_text
+            ) as normalize,
+            patch.object(
+                self.service,
+                "_client_vehicle_search_vin",
+                wraps=self.service._client_vehicle_search_vin,
+            ) as normalize_vin,
+        ):
+            entry = self.service._client_search_index_for([client])[client.id]
+
+        self.assertEqual(entry["match_keys"], expected_keys)
+        self.assertIn("70001234567", entry["match_keys"])
+        self.assertIn("70001234567", entry["direct_digit_values"])
+        self.assertIn("000000123", entry["digits_blob"])
+        self.assertNotIn("000000123", entry["direct_digit_values"])
+        self.assertEqual(entry["vehicle_searchable_counts"]["повтор"], 2)
+        self.assertEqual(sum(c.args[0] == "Повтор" for c in normalize.call_args_list), 1)
+        normalize_vin.assert_called_once_with(vin)
 
     def test_profile_index_reuse_requires_unchanged_search_fields(self) -> None:
         client = self.service.create_client(

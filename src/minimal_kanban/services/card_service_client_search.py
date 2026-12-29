@@ -33,7 +33,34 @@ def _required_search_term(variant: str) -> str:
 
 
 class CardServiceClientSearchMixin:
-    def _client_match_keys(self, client: ClientProfile) -> set[str]:
+    def _client_vehicle_search_fields(self, client: ClientProfile) -> list[str]:
+        fields = []
+        for vehicle in client.vehicles:
+            fields.extend(
+                (
+                    vehicle.vehicle,
+                    vehicle.brand,
+                    vehicle.model,
+                    self._client_vehicle_search_vin(vehicle.vin),
+                    vehicle.license_plate,
+                    vehicle.year,
+                    vehicle.body_number,
+                    vehicle.chassis_number,
+                    vehicle.engine_code,
+                    vehicle.engine_model,
+                    vehicle.gearbox_model,
+                    vehicle.drivetrain,
+                )
+            )
+        return fields
+
+    def _client_match_keys(
+        self,
+        client: ClientProfile,
+        *,
+        vehicle_fields: list[str] | None = None,
+        normalized_fields: dict[str, str] | None = None,
+    ) -> set[str]:
         values = {
             client.name(),
             client.full_name(),
@@ -45,86 +72,51 @@ class CardServiceClientSearchMixin:
             client.contact_person,
             *client.phones,
         }
-        for vehicle in client.vehicles:
-            values.update(
-                {
-                    vehicle.vehicle,
-                    vehicle.brand,
-                    vehicle.model,
-                    self._client_vehicle_search_vin(vehicle.vin),
-                    vehicle.license_plate,
-                    vehicle.year,
-                    vehicle.body_number,
-                    vehicle.chassis_number,
-                    vehicle.engine_code,
-                    vehicle.engine_model,
-                    vehicle.gearbox_model,
-                    vehicle.drivetrain,
-                }
-            )
+        values.update(
+            vehicle_fields
+            if vehicle_fields is not None
+            else self._client_vehicle_search_fields(client)
+        )
         keys: set[str] = set()
         for value in values:
             if not value:
                 continue
-            normalized = self._normalize_search_text(value)
+            normalized = normalized_fields.get(value) if normalized_fields is not None else None
+            if normalized is None:
+                normalized = self._normalize_search_text(value)
             if normalized:
                 keys.add(normalized)
             keys.update(self._phone_match_keys(value))
         return keys
 
-    def _client_search_digits_blob(self, client: ClientProfile) -> str:
-        values = [
+    def _client_search_numbers(
+        self, client: ClientProfile, vehicle_fields: list[str]
+    ) -> tuple[str, set[str]]:
+        profile_fields = (
             client.name(),
             client.full_name(),
             client.display_name,
             client.inn,
             client.ogrn,
             client.contact_person,
-        ]
+        )
+        parts = [_NON_DIGITS.sub("", str(v)) if v else "" for v in profile_fields]
+        # Only the profile and phones can produce a direct match. Vehicle
+        # numbers are searchable but must never earn the direct phone score.
+        direct = set(parts)
         for phone in [client.phone, *client.phones]:
-            digits = re.sub(r"\D+", "", str(phone or ""))
+            digits = _NON_DIGITS.sub("", str(phone or ""))
+            direct.add(digits)
             if len(digits) < 7:
                 continue
-            values.append(digits)
+            parts.append(digits)
             if len(digits) >= 10:
                 last_ten = digits[-10:]
-                values.extend([last_ten, "7" + last_ten, "8" + last_ten])
-        for vehicle in client.vehicles:
-            values.extend(
-                [
-                    vehicle.vehicle,
-                    vehicle.brand,
-                    vehicle.model,
-                    self._client_vehicle_search_vin(vehicle.vin),
-                    vehicle.license_plate,
-                    vehicle.year,
-                    vehicle.body_number,
-                    vehicle.chassis_number,
-                    vehicle.engine_code,
-                    vehicle.engine_model,
-                    vehicle.gearbox_model,
-                    vehicle.drivetrain,
-                ]
-            )
-        # Preserve field boundaries so a query cannot match digits from two fields.
-        return " ".join(_NON_DIGITS.sub("", str(value)) if value else "" for value in values)
+                parts.extend([last_ten, "7" + last_ten, "8" + last_ten])
+        parts.extend(_NON_DIGITS.sub("", str(v)) if v else "" for v in vehicle_fields)
 
-    def _client_direct_digit_values(self, client: ClientProfile) -> set[str]:
-        values = [
-            client.name(),
-            client.full_name(),
-            client.display_name,
-            client.phone,
-            *client.phones,
-            client.inn,
-            client.ogrn,
-            client.contact_person,
-        ]
         digits_values: set[str] = set()
-        for value in values:
-            if not value:
-                continue
-            digits = _NON_DIGITS.sub("", str(value))
+        for digits in direct:
             if len(digits) < 3:
                 continue
             digits_values.add(digits)
@@ -133,7 +125,8 @@ class CardServiceClientSearchMixin:
             if len(digits) >= 10:
                 last_ten = digits[-10:]
                 digits_values.update({last_ten, "7" + last_ten, "8" + last_ten})
-        return digits_values
+        # Spaces prevent a match across adjacent fields.
+        return " ".join(parts), digits_values
 
     def _card_client_values(self, card: Card) -> set[str]:
         values = [
@@ -262,45 +255,33 @@ class CardServiceClientSearchMixin:
                 client.ogrn,
                 client.contact_person,
             ]
-            vehicle_fields: list[str] = []
-            for vehicle in client.vehicles:
-                vehicle_fields.extend(
-                    [
-                        vehicle.vehicle,
-                        vehicle.brand,
-                        vehicle.model,
-                        self._client_vehicle_search_vin(vehicle.vin),
-                        vehicle.license_plate,
-                        vehicle.year,
-                        vehicle.body_number,
-                        vehicle.chassis_number,
-                        vehicle.engine_code,
-                        vehicle.engine_model,
-                        vehicle.gearbox_model,
-                        vehicle.drivetrain,
-                    ]
-                )
-            searchable = [self._normalize_search_text(value) for value in fields if value]
-            vehicle_searchable = [
-                self._normalize_search_text(value) for value in vehicle_fields if value
-            ]
-            compact_searchable = [
-                _COMPACT_VALUE.sub("", value)
-                for value in [*searchable, *vehicle_searchable]
+            vehicle_fields = self._client_vehicle_search_fields(client)
+            # Repeated values contribute to ranking, but only need normalizing once.
+            normalized_fields = {
+                value: self._normalize_search_text(value)
+                for value in dict.fromkeys((*fields, *vehicle_fields))
                 if value
+            }
+            searchable = [normalized_fields[value] for value in fields if value]
+            vehicle_searchable = [normalized_fields[value] for value in vehicle_fields if value]
+            compact_searchable = [
+                _COMPACT_VALUE.sub("", value) for value in normalized_fields.values() if value
             ]
             phone_variants: set[str] = set()
-            for phone in [client.phone, *client.phones]:
+            for phone in {client.phone, *client.phones}:
                 phone_variants.update(self._phone_search_variants(phone))
+            digits_blob, direct_digits = self._client_search_numbers(client, vehicle_fields)
             index[client.id] = {
                 "searchable": searchable,
                 "searchable_counts": self._search_value_counts(searchable),
                 "vehicle_searchable": vehicle_searchable,
                 "vehicle_searchable_counts": self._search_value_counts(vehicle_searchable),
                 "compact_searchable_text": " ".join(dict.fromkeys(compact_searchable)),
-                "digits_blob": self._client_search_digits_blob(client),
-                "direct_digit_values": self._client_direct_digit_values(client),
-                "match_keys": self._client_match_keys(client),
+                "digits_blob": digits_blob,
+                "direct_digit_values": direct_digits,
+                "match_keys": self._client_match_keys(
+                    client, vehicle_fields=vehicle_fields, normalized_fields=normalized_fields
+                ),
                 "phone_variants": phone_variants,
                 "phone_digits": " ".join(_NON_DIGITS.sub("", phone) for phone in client.phones),
             }
