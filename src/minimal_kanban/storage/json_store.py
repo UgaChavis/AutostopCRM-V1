@@ -142,25 +142,21 @@ def _stdlib_state_payload(state: dict[str, Any]) -> bytes:
 
 
 def _has_only_finite_json_values(value: Any) -> bool:
-    pending = [value]
+    # Queue containers only. Most state values are scalars and can be checked in place.
+    pending: list[dict | list | tuple] = [(value,)]
     while pending:
-        item = pending.pop()
-        item_type = type(item)
-        if item is None or item_type in {str, bool}:
-            continue
-        if item_type is int:
-            continue
-        if item_type is float:
-            if not math.isfinite(item):
+        group = pending.pop()
+        for item in group.values() if type(group) is dict else group:
+            item_type = type(item)
+            if item_type is str or item_type is int or item is None or item_type is bool:
+                continue
+            if item_type is float:
+                if not math.isfinite(item):
+                    return False
+            elif item_type is dict or item_type is list or item_type is tuple:
+                pending.append(item)
+            else:
                 return False
-            continue
-        if item_type is dict:
-            pending.extend(item.values())
-            continue
-        if item_type in {list, tuple}:
-            pending.extend(item)
-            continue
-        return False
     return True
 
 

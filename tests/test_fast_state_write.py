@@ -249,6 +249,22 @@ class FastStateWriteTests(unittest.TestCase):
         self.assertEqual(fast_dumps.call_count, 1)
         safety_scan.assert_not_called()
 
+    def test_finite_scan_checks_all_nested_values_and_only_builtin_types(self) -> None:
+        class Number(int):
+            pass
+
+        class Values(list):
+            pass
+
+        check = json_store_module._has_only_finite_json_values
+        valid = {"items": [(None, False, "", 0, -0.0, 1e285), [], {}, ()]}
+        self.assertTrue(check(valid))
+        self.assertTrue(check(1.0))
+        for bad in (float("inf"), float("-inf"), float("nan"), Number(5), Values(), b""):
+            with self.subTest(bad=bad):
+                self.assertFalse(check(bad))
+                self.assertFalse(check({"left": [valid, ({"value": bad},)], "right": valid}))
+
     def test_fast_serializer_preserves_json_semantics_for_unicode_and_floats(self) -> None:
         state = {
             "message": "Русский текст 🚗",
