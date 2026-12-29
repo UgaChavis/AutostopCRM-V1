@@ -458,6 +458,8 @@ class CardWorkspaceContextTests(unittest.TestCase):
                     "    function repairOrderResponseCard(",
                     "    async function ensureRepairOrderCard(",
                 ),
+                ("    function cardUpdatedAtMs(", "    function pruneCardSeenSuppressions("),
+                ("    function isNewerCardRevision(", "    function applyCardSeenSuppression("),
                 ("    function cacheFullCard(", "    function boardCardElementsById("),
                 ("    async function openCardById(", "    function clearCardDropState("),
             )
