@@ -25,6 +25,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class PdfWorkerContractTests(unittest.TestCase):
+    def test_print_service_remains_available_from_package(self):
+        from minimal_kanban.printing import PrintModuleService
+        from minimal_kanban.printing.service import PrintModuleService as Service
+
+        self.assertIs(PrintModuleService, Service)
+
     def setUp(self) -> None:
         self.enterContext(
             patch.dict(
@@ -219,6 +225,7 @@ class PdfWorkerNativeIntegrationTests(unittest.TestCase):
             self.assertNotIn(b"body { color", content)
             self.assertLessEqual(len(content), pdf.PDF_OUTPUT_MAX_BYTES)
             report = json.loads(result.stdout)
+            self.assertFalse(report["service_loaded"])
             self.assertGreater(report["pages"], 0)
             text = " ".join(report["text"].split())
             self.assertIn("Счет на оплату", text)

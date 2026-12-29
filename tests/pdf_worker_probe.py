@@ -74,6 +74,7 @@ def main() -> int:
     if document.status() != QPdfDocument.Status.Ready:
         raise RuntimeError(f"Native PDF could not be loaded: {document.status()}")
     report = {
+        "service_loaded": "minimal_kanban.printing.service" in sys.modules,
         "pages": document.pageCount(),
         "text": "\n".join(document.getAllText(page).text() for page in range(document.pageCount())),
         "source_file": str(Path(pdf.__file__).resolve()),
