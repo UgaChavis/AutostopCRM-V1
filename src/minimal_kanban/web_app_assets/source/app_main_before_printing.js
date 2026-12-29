@@ -10794,7 +10794,7 @@
           && checkpoint.clientId && !checkpoint.uncertain && (checkpoint.linkRejected || checkpoint.receipt?.meta?.created === false) && checkpoint.effect) {
         if (!boardModuleRecords.get('card_save')?.exports?.finishCardClientCreate(checkpoint.effect)) { setStatus('НЕ УДАЛОСЬ СНЯТЬ ЗАЩИТУ СОЗДАНИЯ КЛИЕНТА.', true); return false; }
         state.cardClientCreateCheckpoint = null;
-        setStatus(checkpoint.clientCreated ? 'КЛИЕНТ СОЗДАН. НАЙДИТЕ ЕГО В СПИСКЕ КЛИЕНТОВ.' : 'КЛИЕНТ НАЙДЕН. ПРОВЕРЬТЕ СПИСОК КЛИЕНТОВ.', false);
+        setStatus(checkpoint.clientCreated ? 'КЛИЕНТ СОЗДАН. НАЙДИТЕ ЕГО В СПИСКЕ КЛИЕНТОВ.' : 'КЛИЕНТ НАЙДЕН. ПРОВЕРЬТЕ СПИСОК КЛИЕНТОВ.', false, '', 'client-link');
       }
       state.cardClientCreateGeneration += 1;
       setCardClientCreateSaving(false);
@@ -15506,11 +15506,11 @@
     function updateSnapshotStatusLine({ showSuccess = false } = {}) {
       const data = state.snapshot;
       if (!data) return;
-      // A successful background read says nothing about a rejected edit.
+      // A background read cannot resolve a rejected edit or an unfinished client link.
       // Still show reconnects and explicit refresh results.
       const status = els.statusLine?.dataset;
-      if (!showSuccess && status?.tone === 'error' && status.connection === 'online'
-        && status.source !== 'snapshot' && hasOpenWorkspaceModal()) return;
+      if (!showSuccess && status?.connection === 'online' && status.source !== 'snapshot'
+        && (status.tone === 'error' || status.source === 'client-link') && hasOpenWorkspaceModal()) return;
       setStatus(
         showSuccess
           ? ('ДОСКА ОБНОВЛЕНА · ' + new Date().toLocaleTimeString('ru-RU'))
