@@ -6,7 +6,9 @@ from copy import copy, deepcopy
 class DraftCards(list):
     def __init__(self, values, source):
         super().__init__(values)
-        self.shared = {id(item) for item in source}
+        self.shared_positions = {}
+        for index, item in enumerate(source):
+            self.shared_positions.setdefault(id(item), index)
 
 
 class DraftEvents(list):
@@ -45,11 +47,17 @@ class BundleDraft(dict):
 
 def detach_card(cards: list, card):
     """Copy a neighbour before changing only its ordering/numbering fields."""
-    if not isinstance(cards, DraftCards) or id(card) not in cards.shared:
+    if not isinstance(cards, DraftCards):
         return card
+    index = cards.shared_positions.get(id(card))
+    if index is None:
+        return card
+    # A move normally changes position fields without rearranging the list.
+    # A modified draft still needs an identity lookup, never equality.
+    if index >= len(cards) or cards[index] is not card:
+        index = next((i for i, item in enumerate(cards) if item is card), None)
+        if index is None:
+            return card
     detached = copy(card)
-    for index, item in enumerate(cards):
-        if item is card:
-            cards[index] = detached
-            return detached
-    return card
+    cards[index] = detached
+    return detached

@@ -14,7 +14,7 @@ else:
 
 prepend_source_path()
 
-from minimal_kanban.services.bundle_draft import BundleDraft, detach_card  # noqa: E402
+from minimal_kanban.services.bundle_draft import BundleDraft, DraftCards, detach_card  # noqa: E402
 from minimal_kanban.services.card_service import CardService  # noqa: E402
 from minimal_kanban.services.errors import ServiceError  # noqa: E402
 
@@ -78,6 +78,37 @@ class CardBundlePolicyTests(unittest.TestCase):
         detach_card(draft["cards"], draft["cards"][1]).position = 5
         self.assertEqual(self.source["cards"][1].position, 1)
         self.assertEqual(draft["cards"][1].position, 5)
+
+    def test_detaching_neighbours_does_not_rescan_the_column_for_each_card(self):
+        class CountedCards(DraftCards):
+            visits = 0
+
+            def __iter__(self):
+                for item in super().__iter__():
+                    self.visits += 1
+                    yield item
+
+        source = [SimpleNamespace(position=i) for i in range(100)]
+        cards = CountedCards(source, source)
+        for item in source:
+            detach_card(cards, item).position += 1
+        self.assertLessEqual(cards.visits, len(source))
+        self.assertEqual([item.position for item in source], list(range(100)))
+        self.assertEqual([item.position for item in cards], list(range(1, 101)))
+
+    def test_detach_checks_identity_if_the_draft_was_reordered_or_shortened(self):
+        first, second, last = [SimpleNamespace(position=1) for _ in range(3)]
+        source = [first, second, last]
+        cards = DraftCards(source, source)
+        cards.reverse()
+        detach_card(cards, first).position = 4
+        self.assertIs(cards[0], last)
+        self.assertEqual(cards[2].position, 4)
+        cards.pop()
+        detach_card(cards, last).position = 3
+        self.assertEqual(cards[0].position, 3)
+        self.assertIs(cards[1], second)
+        self.assertEqual([item.position for item in source], [1, 1, 1])
 
     def test_card_id_error_contract_and_none_semantics_match_original_policy(self):
         for value in ("", False, 0, "unknown", " card "):
