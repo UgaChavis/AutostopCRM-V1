@@ -554,7 +554,6 @@ class OperatorActivityService:
             (field, _normalized_slug(payload.get(field), default="", limit=80))
             for field in ("module", "action", "source")
         )
-        filters = [(field, value) for field, value in filters if value]
         date_from = parse_datetime(
             payload.get("date_from") or payload.get("from") or payload.get("start")
         )
@@ -565,10 +564,13 @@ class OperatorActivityService:
             date_from = max(date_from, cutoff) if date_from else cutoff
         query = str(payload.get("query") or payload.get("search") or "").strip().lower()
 
+        candidates = self._read_current_rows(cached=cached)
+        for field, value in filters:
+            if value:
+                candidates = [row for row in candidates if str(row.get(field) or "") == value]
+
         rows = []
-        for row in self._read_current_rows(cached=cached):
-            if any(str(row.get(field) or "") != value for field, value in filters):
-                continue
+        for row in candidates:
             timestamp = parse_datetime(row.get("timestamp"))
             if timestamp is None or (date_from and timestamp < date_from):
                 continue
