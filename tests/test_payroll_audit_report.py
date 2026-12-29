@@ -142,6 +142,70 @@ class PayrollAuditReportTests(unittest.TestCase):
         self.assertEqual(result["summary"]["issues_total"], 0)
         self.assertEqual(result["summary"]["employees_total"], 1)
 
+    def test_ledger_applies_the_signed_balance_reset_once(self) -> None:
+        audit = load_payroll_audit_report_module()
+        for reset, expected in (("-70.25", "0"), ("3.5", "73.75")):
+            with self.subTest(reset=reset):
+                ledger = {
+                    "accrued_total": "100.25",
+                    "advance_total": "10",
+                    "payout_total": "20",
+                    "balance_reset_total": reset,
+                    "balance_total": expected,
+                    "journal_total": 0,
+                    "journal_rows": [],
+                }
+                self.assertEqual(audit._audit_ledger(ledger, {"id": "e1"}), [])
+                ledger["balance_total"] = "70.25"
+                (issue,) = audit._audit_ledger(ledger, {"id": "e1"})
+                self.assertEqual(issue["code"], "payroll_ledger_balance_mismatch")
+                self.assertEqual(issue["data"]["expected_balance"], expected)
+                self.assertEqual(issue["data"]["balance_reset_total"], reset)
+
+    def test_signed_line_reversals_count_in_their_employee_components(self) -> None:
+        audit = load_payroll_audit_report_module()
+        report = {
+            "summary": [
+                {
+                    "employee_id": "e1",
+                    "work_accrued_total": "20",
+                    "materials_accrued_total": "3",
+                    "accrued_total": "23",
+                },
+                {"employee_id": "e2", "work_accrued_total": "-5", "accrued_total": "-5"},
+            ],
+            "detail_rows": [
+                {"employee_id": "e1", "row_type": "work", "salary_amount": "40"},
+                {"employee_id": "e1", "row_type": "work_reversal", "salary_amount": "-20"},
+                {
+                    "employee_id": "e1",
+                    "row_type": "material",
+                    "salary_amount": "8",
+                    "material_profit": "80",
+                    "material_percent": "10",
+                },
+                {
+                    "employee_id": "e1",
+                    "row_type": "material_reversal",
+                    "salary_amount": "-5",
+                    "material_profit": "-50",
+                    "material_percent": "10",
+                },
+                {"employee_id": "e2", "row_type": "work_reversal", "salary_amount": "-5"},
+            ],
+        }
+        self.assertEqual(audit._audit_report_totals(report, month="2026-12"), [])
+        report["detail_rows"][3]["material_profit"] = "-40"
+        report["summary"][1].update(work_accrued_total="0", materials_accrued_total="-5")
+        issues = audit._audit_report_totals(report, month="2026-12")
+        self.assertCountEqual(
+            [(i["employee_id"], i["code"]) for i in issues],
+            [
+                ("e1", "payroll_material_salary_formula_mismatch"),
+                ("e2", "payroll_detail_total_mismatch"),
+            ],
+        )
+
     def test_audit_ledger_reports_invalid_journal_total_without_crashing(self) -> None:
         module = load_payroll_audit_report_module()
 

@@ -331,9 +331,9 @@ def _detail_totals_by_employee(report: dict[str, Any]) -> dict[str, dict[str, De
             detail_totals[employee_id]["base_salary_accrued_total"] += amount
         elif row_type == "shift_accrual":
             detail_totals[employee_id]["shift_accrued_total"] += amount
-        elif row_type == "work":
+        elif row_type in {"work", "work_reversal"}:
             detail_totals[employee_id]["work_accrued_total"] += amount
-        elif row_type == "material":
+        elif row_type in {"material", "material_reversal"}:
             detail_totals[employee_id]["materials_accrued_total"] += amount
         elif row_type in {"repair_order_accrual", "repair_order_accrual_reversal"}:
             detail_totals[employee_id]["repair_order_accrued_total"] += amount
@@ -345,7 +345,7 @@ def _audit_report_material_formula_issues(
 ) -> list[dict[str, Any]]:
     issues: list[dict[str, Any]] = []
     for row in _items(report.get("detail_rows")):
-        if str(row.get("row_type") or "") != "material":
+        if str(row.get("row_type") or "") not in {"material", "material_reversal"}:
             continue
         employee_id = str(row.get("employee_id") or "")
         if not employee_id:
@@ -777,13 +777,14 @@ def _audit_ledger(ledger: dict[str, Any], employee: dict[str, Any]) -> list[dict
     payout = _money(ledger.get("payout_total"))
     advance = _money(ledger.get("advance_total"))
     balance = _money(ledger.get("balance_total"))
-    expected_balance = accrued - payout - advance
+    balance_reset = _money(ledger.get("balance_reset_total"))
+    expected_balance = accrued - payout - advance + balance_reset
     if expected_balance != balance:
         issues.append(
             _issue(
                 code="payroll_ledger_balance_mismatch",
                 severity="error",
-                message="Баланс ведомости не равен начислено минус выплаты и авансы.",
+                message="Баланс ведомости расходится с начислениями, выплатами, авансами и обнулениями.",
                 employee_id=employee_id,
                 employee_name=employee_name,
                 data={
@@ -792,6 +793,7 @@ def _audit_ledger(ledger: dict[str, Any], employee: dict[str, Any]) -> list[dict
                     "accrued_total": _format_money(accrued),
                     "payout_total": _format_money(payout),
                     "advance_total": _format_money(advance),
+                    "balance_reset_total": _format_money(balance_reset),
                 },
             )
         )
