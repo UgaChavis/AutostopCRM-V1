@@ -3,6 +3,7 @@
 import json
 
 from tests.browser_ui_support import UiBrowserTestCase
+from tests.client_vehicle_browser_support import vehicle_warning_after_board_refresh
 
 
 class ClientProfileIdentityBrowserTests(UiBrowserTestCase):
@@ -535,9 +536,8 @@ class ClientProfileIdentityBrowserTests(UiBrowserTestCase):
         }""")
         self.writes.clear()
         self.page.locator("[data-client-vehicle-save]").click()
-        self.page.wait_for_function(
-            "document.querySelector('#statusLine').textContent.includes('НЕВОЗМОЖНО СОХРАНИТЬ ЗАЩИТУ')"
-        )
+        self.page.locator('[data-client-vehicle-feedback][role="alert"]').wait_for(state="visible")
+        self.assertIn("НЕВОЗМОЖНО СОХРАНИТЬ ЗАЩИТУ", vehicle_warning_after_board_refresh(self.page))
         self.assertNotIn("upsert_client_vehicle", self.writes)
         self.assertEqual(
             self.page.locator('[data-client-vehicle-field="vehicle"]').input_value(),
@@ -572,7 +572,7 @@ class ClientProfileIdentityBrowserTests(UiBrowserTestCase):
         with self.page.expect_request("**/api/upsert_client_vehicle"):
             self.page.locator("[data-client-vehicle-save]").click()
         self.page.wait_for_function("!state.clientMutationRequest")
-        self.assertIn("АВТОМОБИЛЬ НЕ ПОДТВЕРЖДЁН", self.page.locator("#statusLine").text_content())
+        self.assertIn("АВТОМОБИЛЬ НЕ ПОДТВЕРЖДЁН", vehicle_warning_after_board_refresh(self.page))
         self.assertEqual(
             self.page.evaluate(
                 "id => sessionStorage.getItem('autostop:client-vehicle:' + JSON.stringify([id, '']))",
@@ -869,9 +869,8 @@ class ClientProfileIdentityBrowserTests(UiBrowserTestCase):
         self.page.locator("[data-client-vehicle-edit]").first.click()
         self.page.locator('[data-client-vehicle-field="vehicle"]').fill("SYNTHETIC CAR B EDIT")
         self.page.locator("[data-client-vehicle-save]").click()
-        self.page.wait_for_function(
-            "document.querySelector('#statusLine').textContent.includes('ПРЕДЫДУЩАЯ ОПЕРАЦИЯ')"
-        )
+        self.page.locator('[data-client-vehicle-feedback][role="alert"]').wait_for(state="visible")
+        self.assertIn("ПРЕДЫДУЩАЯ ОПЕРАЦИЯ", vehicle_warning_after_board_refresh(self.page))
         self.assertEqual(len(writes), 1)
         self.page.locator("[data-client-vehicle-cancel]").click()
         self.page.locator(f'#clientsList [data-client-id="{first}"]').click()
