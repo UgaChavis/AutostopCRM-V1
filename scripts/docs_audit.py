@@ -11,7 +11,9 @@ import stat
 import subprocess
 import sys
 import unicodedata
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
@@ -769,11 +771,13 @@ def document_source_lines(text: str) -> list[str]:
     return lines
 
 
-def _document_reference_issue_code(link: LocalDocumentLink, target: Path, text: str) -> str | None:
+def _document_reference_issue_code(
+    link: LocalDocumentLink, target: Path, text: str, anchors_for: Callable[[str], frozenset[str]]
+) -> str | None:
     if link.line is not None and link.line > len(document_source_lines(text)):
         return "canonical_doc_link_line_out_of_range"
     if link.fragment and target.suffix.lower() in {".md", ".markdown"}:
-        if link.fragment not in visible_markdown_anchors(text):
+        if link.fragment not in anchors_for(text):
             return "canonical_doc_link_anchor_missing"
     return None
 
@@ -888,6 +892,8 @@ def _check_dockerignore_keeps_canonical_markdown(root: Path) -> list[Issue]:
 def _check_canonical_local_links(root: Path) -> list[Issue]:
     root = root.resolve()
     issues: list[Issue] = []
+    # Recheck paths and read each target as before. Only reuse parsing for identical text.
+    anchors_for = lru_cache(maxsize=4)(visible_markdown_anchors)
     relative_paths = list(CRM_CANONICAL_DOCS)
     for pattern in ACTIVE_DOC_GLOBS + HISTORICAL_DOC_GLOBS:
         relative_paths.extend(
@@ -979,7 +985,7 @@ def _check_canonical_local_links(root: Path) -> list[Issue]:
                     )
                 )
                 continue
-            code = _document_reference_issue_code(link, resolved, target_text)
+            code = _document_reference_issue_code(link, resolved, target_text, anchors_for)
             if code:
                 issues.append(
                     Issue(code, display_path, f"invalid local documentation reference: {target}")

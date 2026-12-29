@@ -583,6 +583,32 @@ class DocsAuditTests(unittest.TestCase):
                         ["canonical_doc_link_anchor_missing"], [issue.code for issue in issues]
                     )
 
+    def test_docs_audit_reuses_anchors_only_for_unchanged_text_in_one_scan(self) -> None:
+        module = load_docs_audit_module()
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            guide = root / "guide.md"
+            guide.write_text("# First\n", encoding="utf-8")
+            (root / "README.md").write_text(
+                "[a](guide.md#first) [b](guide.md#next) [c](guide.md#next)\n",
+                encoding="utf-8",
+            )
+            parse = module.visible_markdown_anchors
+
+            def update_after_first_read(text):
+                if text == "# First\n":
+                    guide.write_text("# Next\n", encoding="utf-8")
+                return parse(text)
+
+            with patch.object(
+                module, "visible_markdown_anchors", side_effect=update_after_first_read
+            ) as anchors:
+                self.assertEqual([], module._check_canonical_local_links(root))
+                self.assertEqual(anchors.call_count, 2)
+                issues = module._check_canonical_local_links(root)
+                self.assertEqual(["canonical_doc_link_anchor_missing"], [i.code for i in issues])
+                self.assertEqual(anchors.call_count, 3)
+
     def test_docs_audit_self_fragment_uses_the_original_document(self) -> None:
         module = load_docs_audit_module()
         with tempfile.TemporaryDirectory() as temp_dir:
