@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from minimal_kanban.logging_setup import close_logger
+from minimal_kanban.models import parse_datetime
 from minimal_kanban.operator_auth import OperatorAuthService
 from minimal_kanban.services.card_service import CardService
 from minimal_kanban.storage.json_store import JsonStore
@@ -40,6 +41,36 @@ class OperatorUserRevisionTests(unittest.TestCase):
         self.users_file = root / "users.json"
         self.service = self._new_service(logger)
         self.admin_session = {"username": "ADMIN", "is_admin": True, "token": "test"}
+
+    def test_action_history_sorts_normalized_instants_once_before_limiting(self):
+        now = datetime(2026, 12, 29, 7, tzinfo=UTC)
+        history = [
+            {"timestamp": "2026-12-14T06:59:59+00:00"},
+            None,
+            {"timestamp": "bad"},
+            {"timestamp": "2026-12-29T14:00:00+07:00", "action": " b "},
+            {"timestamp": "2026-12-29T07:00:00Z", "action": "a", "card_id": "2"},
+            {"timestamp": "2026-12-29T06:00:00-01:00", "action": "a", "card_id": "1"},
+            {"timestamp": "2026-12-29T07:00:00", "action": "a", "card_id": "1"},
+        ]
+        boundary = {"timestamp": "2026-12-14T07:00:00Z"}
+        with (
+            patch("minimal_kanban.operator_auth.utc_now", return_value=now),
+            patch("minimal_kanban.operator_auth.parse_datetime", wraps=parse_datetime) as parse,
+        ):
+            rows = self.service._prune_action_history(history + [boundary])
+            self.assertEqual(len(rows), 5)
+            self.assertEqual(rows[0]["timestamp"], "2026-12-14T07:00:00+00:00")
+            self.assertEqual(
+                [(r["action"], r["card_id"]) for r in rows[1:]],
+                [("a", "1"), ("a", "1"), ("a", "2"), ("b", "")],
+            )
+            self.assertEqual(rows[1]["timestamp"], "2026-12-29T06:00:00-01:00")
+            self.assertEqual(rows[2]["timestamp"], "2026-12-29T07:00:00+00:00")
+            self.assertEqual(parse.call_count, 7)
+            limited = self.service._prune_action_history(history + [boundary] * 401)
+            self.assertEqual(len(limited), 400)
+            self.assertEqual(limited[-4:], rows[1:])
 
     def _new_service(self, logger: logging.Logger) -> OperatorAuthService:
         service = OperatorAuthService(

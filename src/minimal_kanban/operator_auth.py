@@ -11,6 +11,7 @@ from copy import deepcopy
 from datetime import UTC, timedelta
 from functools import lru_cache
 from logging import Logger
+from operator import itemgetter
 from pathlib import Path
 from typing import Any
 
@@ -1400,14 +1401,17 @@ class OperatorAuthService:
                 continue
             normalized.append(
                 {
-                    "timestamp": timestamp.isoformat(),
+                    "timestamp": timestamp,
                     "action": str(item.get("action") or "").strip() or "operator_action",
                     "message": str(item.get("message") or "").strip() or "Действие оператора.",
                     "card_id": str(item.get("card_id") or "").strip(),
                 }
             )
-        normalized = self._sort_action_entries(normalized)
-        return normalized[-400:]
+        normalized.sort(key=itemgetter("timestamp", "action", "card_id"))
+        latest = normalized[-400:]
+        for row in latest:
+            row["timestamp"] = row["timestamp"].isoformat()
+        return latest
 
     def _user_report_file_name(self, username: str) -> str:
         return f"operator-report-{_normalized_username(username).lower()}-15-days.txt"
