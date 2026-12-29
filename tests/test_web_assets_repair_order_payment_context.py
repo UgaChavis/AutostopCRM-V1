@@ -53,6 +53,7 @@ const calls=[],statuses=[],appliedOrders=[],renderedPayments=[],pushedModals=[],
 const archivedPatches=[],snapshotRefreshes=[],closedCards=[];let archiveActionSyncs=0;
 const openModalKeys=new Set();
 const state={
+  unreadSeenDeferredTimers:new Map(),cardFormStale:false,
   viewerStateGeneration:1,operatorSessionToken:'session-A',actor:'actor-A',
   editingId:'A',activeCard:{id:'A',updated_at:'r0',repair_order:{status:'open',payments:[]}},activeCardIsFull:true,
   cardEditingGeneration:1,cardHydrationSeq:1,repairOrderContextGeneration:1,
@@ -661,6 +662,9 @@ assert.equal(state.activeCard.repair_order.revision,'fresh-order');
             definitions,
             r"""
 const oldEmployees=deferred();employeesLoader=()=>oldEmployees.promise;
+const seen=[];
+state.unreadSeenDeferredTimers.set('A',123);
+function deferCardSeen(id,options){seen.push([id,options]);}
 let orderRevision='r1';
 api=async(path,options)=>{
   calls.push({path,options,orderRevision});
@@ -683,6 +687,7 @@ markRepairOrderPaymentVerificationPending('A');
 finishRepairOrderMutation(mutation);
 oldEmployees.resolve({employees:[]});
 await staleOpen;
+assert.deepEqual(seen,[],'a superseded opening cannot move the read marker');
 assert.equal(appliedOrders.length,appliedBeforeMutation,'stale r1 open applied after r2 mutation');
 assert.equal(state.activeCard.updated_at,'r2');
 assert.equal(state.repairOrderPaymentVerificationPending,'A','stale r1 open cleared pending');
@@ -691,6 +696,7 @@ employeesLoader=()=>Promise.resolve({employees:[]});orderRevision='r3';
 await openRepairOrderModal();
 assert.equal(state.activeCard.updated_at,'r3');
 assert.equal(state.activeCard.repair_order.revision,'r3');
+assert.deepEqual(seen,[['A',{force:true,expectedUpdatedAt:'r3'}]]);
 assert.equal(state.repairOrderPaymentVerificationPending,'','fresh exact open failed to clear pending');
 """,
         )
