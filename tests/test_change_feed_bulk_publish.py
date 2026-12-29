@@ -210,6 +210,24 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
         self.assertEqual([1, 8, 9], [row["sequence"] for row in self.feed.raw_events_for_test()])
         self.assertEqual(0, self.feed.commit_state_write("target"))
 
+    def test_large_publish_cache_is_local_to_the_writer(self) -> None:
+        self.stage(tuple(f"new-{index}" for index in range(256)))
+        apply_changes = self.feed._apply_pending_source_changes
+        observed = []
+
+        def record_cache(connection):
+            observed.append(connection.execute("PRAGMA cache_size").fetchone()[0])
+            apply_changes(connection)
+
+        with self.feed._connection() as reader:
+            before = reader.execute("PRAGMA cache_size").fetchone()[0]
+            with patch.object(self.feed, "_apply_pending_source_changes", record_cache):
+                self.assertEqual(256, self.feed.commit_state_write("target"))
+            self.assertEqual([-16384], observed)
+            self.assertEqual(before, reader.execute("PRAGMA cache_size").fetchone()[0])
+        with self.feed._connection() as fresh:
+            self.assertEqual(before, fresh.execute("PRAGMA cache_size").fetchone()[0])
+
     def test_large_pending_batch_has_bounded_sql_and_unchanged_transaction_mode(self) -> None:
         identities = tuple(f"new-{index:03}" for index in reversed(range(310)))
         self.stage(identities)

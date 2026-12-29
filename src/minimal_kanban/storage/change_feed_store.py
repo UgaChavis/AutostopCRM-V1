@@ -1431,6 +1431,11 @@ class ChangeFeedStore:
                 "SELECT source_event_id FROM pending_events WHERE state_fingerprint = ?",
                 (state_fingerprint,),
             ).fetchall()
+            if len(rows) >= 256:
+                # Reordering a long column touches scattered pages in both event
+                # indexes. Let this short-lived writer retain up to 16 MiB on demand
+                # instead of spilling and rereading pages within the same batch.
+                connection.execute("PRAGMA cache_size = -16384")
             high_water = int(self._metadata(connection, "high_water"))
             # Filter seen identities (including compacted NULL sequences) before
             # numbering, so the existing transaction allocates a gapless ordinal batch.
