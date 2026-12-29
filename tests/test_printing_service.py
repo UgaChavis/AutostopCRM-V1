@@ -410,9 +410,26 @@ class PrintingServiceTests(unittest.TestCase):
             }
         )
 
+        with patch.object(
+            self.service,
+            "_read_inspection_sheet_form_map",
+            wraps=self.service._read_inspection_sheet_form_map,
+        ) as read:
+            empty = self.service.get_inspection_sheet_form(first.card)
+            read.assert_called_once_with()
+        revision = empty["meta"]["draft_revision"]
+        self.assertFalse(empty["meta"]["has_saved_draft"])
+        with self.assertRaises(PrintModuleError) as error:
+            self.service.save_inspection_sheet_form(
+                second.card,
+                form_data={"findings": "Wrong document"},
+                expected_draft_revision=revision,
+            )
+        self.assertEqual(error.exception.code, "inspection_sheet_update_conflict")
         self.service.save_inspection_sheet_form(
             first.card,
             repair_order=first.card.repair_order,
+            expected_draft_revision=revision,
             form_data={"findings": "Утечка из первого документа"},
             filled_by="tester",
         )

@@ -298,6 +298,18 @@ class PrintingHydrationOverlapBrowserTests(unittest.TestCase):
         expect(form).to_have_count(0)
         action.click()
         expect(findings).to_have_value("Текст, введённый после нажатия")
+        query = {"card_id": self.runtime.client_card_id}
+        newer = self.runtime.service.save_inspection_sheet_form(
+            {**query, "form_data": {"findings": "Другая вкладка"}}
+        )
+        findings.fill("Локальные правки")
+        with page.expect_response("**/api/save_inspection_sheet_form") as attempted:
+            form.locator("#inspectionSheetFormApplyButton").click()
+        self.assertEqual(attempted.value.status, 409)
+        expect(form.locator("#inspectionSheetFormFooterMeta")).to_contain_text("уже изменилась")
+        expect(findings).to_have_value("Локальные правки")
+        saved = self.runtime.service.get_inspection_sheet_form(query)
+        self.assertEqual(saved["form"], newer["form"])
         self.assertEqual(errors, [])
 
 

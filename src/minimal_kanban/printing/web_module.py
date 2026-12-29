@@ -363,6 +363,7 @@ _PRINTING_SCRIPT_PART1 = (
       mode: 'card',
       manualDocument: null,
       inspectionSheetForm: null,
+      inspectionSheetDraftRevision: null,
       completionAct: {
         form: null,
         savedForm: null,
@@ -1315,7 +1316,8 @@ _PRINTING_SCRIPT_PART2 = r"""
           active_document_id: 'inspection_sheet',
         }),
       });
-      applyInspectionSheetFormToInputs(data?.form || blankInspectionSheetForm());
+      rememberInspectionSheetDraft(data);
+      applyInspectionSheetFormToInputs(data.form);
       return data;
     }
 
@@ -1361,11 +1363,13 @@ _PRINTING_SCRIPT_PART2 = r"""
           body: repairOrderPrintRequestPayload({
             selected_document_ids: ['inspection_sheet'],
             active_document_id: 'inspection_sheet',
+            expected_draft_revision: currentInspectionSheetRevision(),
           }),
         });
+        rememberInspectionSheetDraft(data);
         const previewReady = await operation.wait(refreshInspectionSheetPreview());
         if (preserveLaterInspectionSheetEdits(submitted, 'Автозаполнение сохранено.', previewReady)) return;
-        applyInspectionSheetFormToInputs(data?.form || blankInspectionSheetForm());
+        applyInspectionSheetFormToInputs(data.form);
         if (!previewReady) {
           showInspectionSheetPreviewFailure('Автозаполнение сохранено.');
           return;

@@ -82,6 +82,38 @@ class PrintingBackendConcurrencyTests(unittest.TestCase):
         self.assertEqual(status, 200, new_workspace)
         self.assertIn("UPDATED TITLE", new_workspace["data"]["heading"])
 
+    def test_stale_inspection_edit_cannot_overwrite_a_save_or_start_autofill(self):
+        query = {"card_id": self.create_printable_card()}
+        read = "/api/get_inspection_sheet_form"
+        write = "/api/save_inspection_sheet_form"
+        for initially_saved in (False, True):
+            status, initial = self.request(read, query)
+            self.assertEqual(status, 200, initial)
+            meta = initial["data"]["meta"]
+            self.assertEqual(meta["has_saved_draft"], initially_saved)
+            edit = {**query, "expected_draft_revision": meta["draft_revision"]}
+            newer = {"findings": f"Confirmed {initially_saved}"}
+            status, saved = self.request(write, {**edit, "form_data": newer})
+            self.assertEqual(status, 200, saved)
+            self.assertNotEqual(saved["data"]["meta"]["draft_revision"], meta["draft_revision"])
+            with patch("minimal_kanban.services.card_service.OpenAIJsonAgentClient") as factory:
+                for route in (write, "/api/autofill_inspection_sheet_form"):
+                    status, conflict = self.request(
+                        route, {**edit, "form_data": {"findings": "Old"}}
+                    )
+                    self.assertEqual(status, 409, conflict)
+                    self.assertEqual(conflict["error"]["code"], "inspection_sheet_update_conflict")
+                factory.assert_not_called()
+            for invalid in ("", None, True, ["x"], "x" * 64):
+                status, error = self.request(write, {**query, "expected_draft_revision": invalid})
+                self.assertEqual(status, 400, error)
+            status, latest = self.request(read, query)
+            self.assertEqual(status, 200, latest)
+            self.assertEqual(latest["data"]["form"], saved["data"]["form"])
+            self.assertEqual(
+                latest["data"]["meta"]["draft_revision"], saved["data"]["meta"]["draft_revision"]
+            )
+
     def test_inspection_autofill_preserves_a_draft_saved_while_the_model_is_running(self):
         for initially_saved in (False, True):
             with self.subTest(initially_saved=initially_saved):

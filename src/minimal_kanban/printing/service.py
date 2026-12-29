@@ -3142,21 +3142,45 @@ class PrintModuleService(CompletionActCalculationMixin):
             **{f"{key}_display": _display(value) for key, value in raw.items()},
         }
 
+    def _inspection_sheet_draft(
+        self,
+        card: Card,
+        forms: dict[str, dict[str, Any]],
+        expected: str | None = None,
+    ) -> tuple[str, str]:
+        key = self._inspection_sheet_form_key(card)
+        # Bind even an empty draft to the card or manual document that was opened.
+        revision = _request_payload_fingerprint([key, forms.get(key)])
+        if expected is not None and revision != expected:
+            raise PrintModuleError(
+                "inspection_sheet_update_conflict",
+                "Ведомость уже изменилась. Скопируйте свои правки и откройте последнюю версию.",
+                status_code=409,
+                details={"card_id": card.id},
+            )
+        return key, revision
+
     def get_inspection_sheet_form(
         self, card: Card, *, repair_order: RepairOrder | None = None
     ) -> dict[str, Any]:
         order = repair_order or card.repair_order
-        form = self._load_inspection_sheet_form(card, order)
+        forms = self._read_inspection_sheet_form_map()
+        key, revision = self._inspection_sheet_draft(card, forms)
+        form = (
+            forms[key]
+            if key in forms
+            else self._default_inspection_sheet_form(card, order).to_dict()
+        )
         return {
             "card_id": card.id,
             "document_type": "inspection_sheet",
-            "form": form.to_dict(),
+            "form": form,
             "meta": {
-                "has_saved_draft": self._inspection_sheet_form_key(card)
-                in self._read_inspection_sheet_form_map(),
-                "updated_at": form.updated_at,
-                "filled_by": form.filled_by,
-                "source": form.source,
+                "has_saved_draft": key in forms,
+                "draft_revision": revision,
+                "updated_at": form["updated_at"],
+                "filled_by": form["filled_by"],
+                "source": form["source"],
             },
         }
 
@@ -3172,17 +3196,7 @@ class PrintModuleService(CompletionActCalculationMixin):
         expected_draft_revision: str | None = None,
     ) -> dict[str, Any]:
         forms = self._read_inspection_sheet_form_map()
-        key = self._inspection_sheet_form_key(card)
-        if (
-            expected_draft_revision is not None
-            and _request_payload_fingerprint(forms.get(key)) != expected_draft_revision
-        ):
-            raise PrintModuleError(
-                "inspection_sheet_update_conflict",
-                "Ведомость изменилась во время автозаполнения. Откройте последнюю версию.",
-                status_code=409,
-                details={"card_id": card.id},
-            )
+        key, _ = self._inspection_sheet_draft(card, forms, expected_draft_revision)
         order = repair_order or card.repair_order
         base = self._default_inspection_sheet_form(card, order)
         payload = dict(base.to_dict())
@@ -3193,12 +3207,14 @@ class PrintModuleService(CompletionActCalculationMixin):
         payload["source"] = _normalize_text(source, limit=24).lower() or "manual"
         form = InspectionSheetFormData.from_dict(payload)
         forms[key] = form.to_dict()
+        revision = _request_payload_fingerprint([key, forms[key]])
         self._write_inspection_sheet_form_map(forms)
         return {
             "card_id": card.id,
             "document_type": "inspection_sheet",
-            "form": form.to_dict(),
+            "form": forms[key],
             "meta": {
+                "draft_revision": revision,
                 "updated_at": form.updated_at,
                 "filled_by": form.filled_by,
                 "source": form.source,
@@ -3210,14 +3226,17 @@ class PrintModuleService(CompletionActCalculationMixin):
         card: Card,
         *,
         repair_order: RepairOrder | None = None,
+        expected_draft_revision: str | None = None,
     ) -> tuple[dict[str, Any], str]:
         order = repair_order or card.repair_order
-        saved = self._read_inspection_sheet_form_map().get(self._inspection_sheet_form_key(card))
+        forms = self._read_inspection_sheet_form_map()
+        key, revision = self._inspection_sheet_draft(card, forms, expected_draft_revision)
+        saved = forms.get(key)
         payload = self._inspection_sheet_autofill_source(card, order)
         defaults = payload.pop("suggested_defaults")
         payload["current_form"] = saved if saved is not None else defaults
         payload["suggested_defaults"] = defaults
-        return payload, _request_payload_fingerprint(saved)
+        return payload, revision
 
     def inspection_sheet_source_revision(self, card: Card) -> str:
         return _request_payload_fingerprint(

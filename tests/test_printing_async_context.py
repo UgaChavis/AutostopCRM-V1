@@ -476,8 +476,11 @@ function setStatus(message){statuses.push(message);}
   assert.equal(requests.length,1);assert.equal(requests[0].options.body.card_id,'created');
   requests[0].resolve({card_id:'created'});await loading;
   assert.deepEqual(applied,[{card_id:'created'}]);
+  repairOrderPrintState.inspectionSheetDraftRevision='1'.repeat(64);
   const old=autofillInspectionSheetFormDraft();
+  assert.equal(requests[1].options.body.expected_draft_revision,'1'.repeat(64));
   invalidatePrintInspectionContext();
+  assert.equal(repairOrderPrintState.inspectionSheetDraftRevision,null);
   printEls.inspectionSheetFooterMeta.textContent='NEW EDITOR';printEls.inspectionSheetAutofillButton.disabled=true;
   requests[1].reject(new Error('old failed'));await old;
   assert.equal(printEls.inspectionSheetFooterMeta.textContent,'NEW EDITOR');
@@ -584,9 +587,15 @@ const statuses=[],applied=[];
 let renders=0,draft={},nextDraft=null;
 function setStatus(...status){statuses.push(status);}
 function applyInspectionSheetFormToInputs(form){applied.push(form);}
+function blankInspectionSheetForm(){return {findings:''};}
 function repairOrderPrintRequestPayload(data){return data;}
 function readInspectionSheetFormFromInputs(){return draft;}
-async function api(){if(nextDraft) draft=nextDraft;return {form:{findings:'Saved form'}};}
+async function api(path,{body}){
+  assert.equal(body.expected_draft_revision,(nextDraft?'2':'1').repeat(64));
+  if(nextDraft) draft=nextDraft;
+  return {card_id:'A',document_type:'inspection_sheet',form:{findings:'Saved form'},
+          meta:{draft_revision:(nextDraft?'3':'2').repeat(64)}};
+}
 async function refreshRepairOrderPrintPreview(){return null;}
 function renderRepairOrderPrintPreview(){renders++;}
 """
@@ -594,7 +603,15 @@ function renderRepairOrderPrintPreview(){renders++;}
             + function_source("autofillInspectionSheetFormDraft")
             + """
 (async()=>{
+  repairOrderPrintState.inspectionSheetDraftRevision='1'.repeat(64);
+  const receipt={card_id:'A',document_type:'inspection_sheet',form:{findings:'Saved form'},
+                 meta:{draft_revision:'9'.repeat(64)}};
+  for(const change of [{card_id:'B'},{form:{}},{meta:{}},{document_type:'invoice'}]){
+    assert.throws(()=>rememberInspectionSheetDraft({...receipt,...change}),/подтвердить/);
+    assert.equal(currentInspectionSheetRevision(),'1'.repeat(64));
+  }
   await autofillInspectionSheetFormDraft();
+  assert.equal(repairOrderPrintState.inspectionSheetDraftRevision,'2'.repeat(64));
   assert.deepEqual(applied,[{findings:'Saved form'}]);
   assert.deepEqual(repairOrderPrintState.previewByDocument,{invoice:{}});
   const message='Автозаполнение сохранено. Предпросмотр не обновился.';
@@ -604,6 +621,7 @@ function renderRepairOrderPrintPreview(){renders++;}
   assert.equal(renders,1);
   nextDraft={findings:'Later local draft'};
   await autofillInspectionSheetFormDraft();
+  assert.equal(repairOrderPrintState.inspectionSheetDraftRevision,'3'.repeat(64));
   assert.deepEqual(applied,[{findings:'Saved form'}]);
   assert.equal(draft.findings,'Later local draft');
   assert.equal(printEls.inspectionSheetFooterMeta.textContent,

@@ -3648,9 +3648,22 @@ class CardService(
             except PrintModuleError as exc:
                 self._fail(exc.code, exc.message, status_code=exc.status_code, details=exc.details)
 
+    def _expected_inspection_sheet_revision(self, payload: dict) -> str | None:
+        if "expected_draft_revision" not in payload:
+            return None
+        revision = payload["expected_draft_revision"]
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
+            self._fail(
+                "validation_error",
+                "Откройте ведомость заново перед сохранением.",
+                details={"field": "expected_draft_revision"},
+            )
+        return revision
+
     def save_inspection_sheet_form(self, payload: dict | None = None) -> dict:
         with self._lock:
             payload = payload or {}
+            revision = self._expected_inspection_sheet_revision(payload)
             if self._is_manual_print_payload(payload):
                 session = (
                     payload.get("_operator_session")
@@ -3670,6 +3683,7 @@ class CardService(
                         else {},
                         filled_by=actor_name,
                         source=str(payload.get("form_source", "manual") or "manual"),
+                        expected_draft_revision=revision,
                     )
                 except PrintModuleError as exc:
                     self._fail(
@@ -3695,12 +3709,14 @@ class CardService(
                     else {},
                     filled_by=actor_name,
                     source=str(payload.get("form_source", "manual") or "manual"),
+                    expected_draft_revision=revision,
                 )
             except PrintModuleError as exc:
                 self._fail(exc.code, exc.message, status_code=exc.status_code, details=exc.details)
 
     def autofill_inspection_sheet_form(self, payload: dict | None = None) -> dict:
         payload = payload or {}
+        revision = self._expected_inspection_sheet_revision(payload)
         session = (
             payload.get("_operator_session")
             if isinstance(payload.get("_operator_session"), dict)
@@ -3719,6 +3735,7 @@ class CardService(
                     self._print_module.prepare_inspection_sheet_autofill(
                         preview_card,
                         repair_order=preview_card.repair_order,
+                        expected_draft_revision=revision,
                     )
                 )
         except PrintModuleError as exc:

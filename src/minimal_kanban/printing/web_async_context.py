@@ -23,6 +23,29 @@ PRINTING_ASYNC_CONTEXT_SCRIPT = r"""
 
     function invalidatePrintInspectionContext() {
       printInspectionGeneration += 1;
+      repairOrderPrintState.inspectionSheetDraftRevision = null;
+    }
+
+    function rememberInspectionSheetDraft(data) {
+      const cardId = repairOrderPrintState.mode === 'manual' ? 'manual-document' : state.editingId || state.activeCard?.id;
+      const revision = data?.meta?.draft_revision;
+      const complete = Object.entries(blankInspectionSheetForm()).every(([key, empty]) => {
+        const field = data?.form?.[key];
+        if (!Array.isArray(empty)) return typeof field === 'string';
+        return Array.isArray(field) && field.every(row => typeof row?.name === 'string' && typeof row?.quantity === 'string');
+      });
+      if (!complete || !cardId || data?.card_id !== cardId || data?.document_type !== 'inspection_sheet'
+          || typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)) {
+        throw new Error('Не удалось подтвердить версию ведомости. Скопируйте правки и откройте ведомость заново.');
+      }
+      repairOrderPrintState.inspectionSheetDraftRevision = revision;
+    }
+
+    function currentInspectionSheetRevision() {
+      if (!repairOrderPrintState.inspectionSheetDraftRevision) {
+        throw new Error('Откройте ведомость заново перед сохранением.');
+      }
+      return repairOrderPrintState.inspectionSheetDraftRevision;
     }
 
     async function runInspectionSheetAction(action, statusElement) {
@@ -77,11 +100,13 @@ PRINTING_ASYNC_CONTEXT_SCRIPT = r"""
           active_document_id: 'inspection_sheet',
           form_source: 'manual',
           form_data: form,
+          expected_draft_revision: currentInspectionSheetRevision(),
         }),
       });
+      rememberInspectionSheetDraft(data);
       const previewReady = await operation.wait(refreshInspectionSheetPreview());
       if (preserveLaterInspectionSheetEdits(submitted, 'Предыдущая версия ведомости сохранена.', previewReady)) return data;
-      applyInspectionSheetFormToInputs(data?.form || blankInspectionSheetForm());
+      applyInspectionSheetFormToInputs(data.form);
       if (!previewReady) {
         showInspectionSheetPreviewFailure('Ведомость сохранена.');
         return data;
