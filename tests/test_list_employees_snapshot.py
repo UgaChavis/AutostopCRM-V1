@@ -19,6 +19,7 @@ if str(SRC) not in sys.path:
 
 from minimal_kanban.models import (  # noqa: E402
     _parse_aware_iso_datetime_cached,
+    business_timezone,
     clear_business_timezone_cache,
 )
 from minimal_kanban.repair_order import RepairOrderRow  # noqa: E402
@@ -416,6 +417,51 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         self.assertEqual(before_write["employees"][0]["balance_total"], "0")
         after_write = self.service.list_employees({"month": "2026-09"})
         self.assertEqual(after_write["employees"][0]["balance_total"], "123.45")
+
+    def test_payroll_report_uses_one_business_zone_and_sorts_each_shared_minute_once(self) -> None:
+        employee = self.service.save_employee({"name": "Механик", "salary_mode": "none"})[
+            "employee"
+        ]
+        start = "2026-08-31T17:00:00+00:00"
+        end = "2026-09-30T17:00:00+00:00"
+        row = {"employee_id": employee["id"], "amount_minor": 100}
+        postings = [
+            dict(row, created_at=timestamp, posting_type=kind, base_amount="2")
+            for timestamp in (start, end)
+            for kind in ("work", "repair_order")
+        ]
+        order = PayrollReadOrder("A", "closed", start, "Тест", postings, [], [])
+        card = PayrollReadCard("one", "Тест", order)
+        shifts = [dict(row, created_at=timestamp) for timestamp in (start, end)]
+        for zone, included in (
+            ("Asia/Krasnoyarsk", "01.09.2026 00:00"),
+            ("UTC", "30.09.2026 17:00"),
+        ):
+            with (
+                self.subTest(zone=zone),
+                patch.dict("os.environ", AUTOSTOPCRM_BUSINESS_TIMEZONE=zone),
+                patch(
+                    "minimal_kanban.services.card_service_payroll.business_timezone",
+                    wraps=business_timezone,
+                ) as timezone,
+                patch.object(
+                    self.service,
+                    "_repair_order_sortable_datetime",
+                    wraps=self.service._repair_order_sortable_datetime,
+                ) as sort_time,
+            ):
+                report = self.service._build_payroll_report(
+                    [card], [employee], shift_accruals=shifts, month="2026-09"
+                )
+                rows = report["detail_rows"]
+                self.assertCountEqual(
+                    [item["row_type"] for item in rows],
+                    ["work", "shift_accrual", "repair_order_accrual"],
+                )
+                self.assertEqual({item["closed_at"] for item in rows}, {included})
+                self.assertEqual([item["salary_amount"] for item in rows], ["1"] * 3)
+                timezone.assert_called_once_with()
+                sort_time.assert_called_once_with(included)
 
     def test_shift_sort_reuses_equal_times_only_within_one_read(self) -> None:
         shift = {"employee_id": "test", "amount_minor": 100}

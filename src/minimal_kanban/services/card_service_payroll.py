@@ -3726,7 +3726,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             created_at = parse_business_datetime(order_accrual.get("created_at"))
             if created_at is None:
                 continue
-            created_at = created_at.astimezone(business_timezone())
+            created_at = created_at.astimezone(period_start.tzinfo)
             if created_at < period_start or created_at >= period_end:
                 continue
             employee = employees_by_id.get(employee_id)
@@ -3801,11 +3801,10 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 if posting.get("posting_type") == "repair_order":
                     continue
                 created_at = parse_business_datetime(posting.get("created_at"))
-                if (
-                    created_at is None
-                    or created_at.astimezone(business_timezone()) < period_start
-                    or created_at.astimezone(business_timezone()) >= period_end
-                ):
+                if created_at is None:
+                    continue
+                created_at = created_at.astimezone(period_start.tzinfo)
+                if created_at < period_start or created_at >= period_end:
                     continue
                 employee_id = normalize_text(posting.get("employee_id"), default="", limit=64)
                 if not employee_id or (
@@ -3832,7 +3831,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 amount = Decimal(int(posting.get("amount_minor") or 0)) / Decimal("100")
                 direction = Decimal("-1") if amount < 0 else Decimal("1")
                 base_amount = self._parse_payroll_decimal(posting.get("base_amount")) * direction
-                closed_at = created_at.astimezone(business_timezone()).strftime("%d.%m.%Y %H:%M")
+                closed_at = created_at.strftime("%d.%m.%Y %H:%M")
                 if posting.get("posting_type") == "material":
                     sale_total = self._parse_payroll_decimal(posting.get("sale_total")) * direction
                     cost_total = self._parse_payroll_decimal(posting.get("cost_total")) * direction
@@ -4029,7 +4028,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             created_at = parse_business_datetime(shift_accrual.get("created_at"))
             if created_at is None:
                 continue
-            created_at = created_at.astimezone(business_timezone())
+            created_at = created_at.astimezone(period_start.tzinfo)
             if created_at < period_start or created_at >= period_end:
                 continue
             amount = Decimal(normalize_money_minor(shift_accrual.get("amount_minor"))) / Decimal(
@@ -4341,9 +4340,11 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                     "related_accrual_id": item.get("related_accrual_id", ""),
                 }
             )
+        # A report can have many employees or order lines sharing one local minute.
+        sort_time = lru_cache(maxsize=128)(self._repair_order_sortable_datetime)
         detail_rows.sort(
             key=lambda item: (
-                self._repair_order_sortable_datetime(item["closed_at"]),
+                sort_time(item["closed_at"]),
                 item["repair_order_number"],
                 item["vehicle"],
                 item["row_type"],
