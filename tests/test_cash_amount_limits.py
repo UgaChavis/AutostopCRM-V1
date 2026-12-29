@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tests import test_api as api_fixtures
 
-from minimal_kanban.models import MONEY_MINOR_ABS_MAX, normalize_money_minor
+from minimal_kanban.models import MONEY_MINOR_ABS_MAX, normalize_int, normalize_money_minor
 from minimal_kanban.services.cash_amounts import validated_cash_amount_minor
 
 
@@ -68,6 +68,33 @@ class CashAmountLimitTests(unittest.TestCase):
                         self.assertEqual(state_file.read_bytes(), before)
             save.assert_not_called()
         self.assertEqual(self.store.read_bundle(), bundle)
+
+    def test_journal_uses_stored_minor_units_and_preserves_legacy_normalization(self):
+        amount = self.service._cash_journal_minor_value
+        bound = MONEY_MINOR_ABS_MAX
+        with patch("minimal_kanban.models.normalize_int", wraps=normalize_int) as parse:
+            for value in (-bound, -17, 0, 23, bound):
+                self.assertEqual(amount(value), value)
+            parse.assert_not_called()
+
+        for value in (
+            False,
+            True,
+            None,
+            "-17",
+            "3.4",
+            8.0,
+            2.5,
+            float("nan"),
+            float("inf"),
+            -bound - 1,
+            bound + 1,
+            10**400,
+        ):
+            with self.subTest(value=value):
+                result = amount(value)
+                self.assertIs(type(result), int)
+                self.assertEqual(result, normalize_int(value, minimum=-bound, maximum=bound))
 
     def test_existing_cash_input_units_rounding_and_limit_are_preserved(self):
         for value in (

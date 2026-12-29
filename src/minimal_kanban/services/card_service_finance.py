@@ -2584,12 +2584,10 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         return self._cashbox_rounded_money_text(amount_minor, signed=signed)
 
     def _cash_journal_minor_value(self, value: object) -> int:
-        return model_helpers.normalize_int(
-            value,
-            default=0,
-            minimum=-model_helpers.MONEY_MINOR_ABS_MAX,
-            maximum=model_helpers.MONEY_MINOR_ABS_MAX,
-        )
+        bound = model_helpers.MONEY_MINOR_ABS_MAX
+        if type(value) is int and -bound <= value <= bound:
+            return value
+        return model_helpers.normalize_int(value, default=0, minimum=-bound, maximum=bound)
 
     def _cash_transaction_source_label(self, transaction: CashTransaction) -> str:
         transaction_kind = self._cash_transaction_kind_label(transaction.transaction_kind)
