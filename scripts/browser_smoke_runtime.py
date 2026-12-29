@@ -7,7 +7,7 @@ import logging
 import socket
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -49,6 +49,7 @@ class TempRuntime:
     client_card_id: str
     archived_card_id: str
     api_token: str
+    _drain_owner: object | None = field(default=None, init=False, repr=False)
 
     @property
     def base_url(self) -> str:
@@ -68,6 +69,14 @@ class TempRuntime:
 
     def close(self) -> None:
         try:
+            # Closing the listener does not join a pending board watch. Keep
+            # admission closed on shutdown, including a retry after timeout.
+            if self._drain_owner is None:
+                owner = object()
+                self.api.begin_request_drain(owner)
+                self._drain_owner = owner
+            if not self.api.wait_request_drain(self._drain_owner, 10):
+                raise RuntimeError("Temporary API request drain timed out.")
             self.api.stop()
             self.state_store.close()
         except BaseException:  # noqa: BLE001 - keep files while shutdown is uncertain.

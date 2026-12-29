@@ -637,10 +637,38 @@ class BrowserSmokeScriptTests(unittest.TestCase):
         finally:
             runtime_module._RETAINED_FAILED_RUNTIMES.clear()
 
+    def test_temp_runtime_drain_timeout_keeps_files_and_retries_the_same_fence(self) -> None:
+        load_browser_smoke_module()
+        module = sys.modules["browser_smoke_runtime"]
+        runtime = Mock(_drain_owner=None)
+        runtime.api.wait_request_drain.side_effect = [False, True]
+        with patch.object(module, "_RETAINED_FAILED_RUNTIMES", []) as retained:
+            with self.assertRaisesRegex(RuntimeError, "drain timed out"):
+                module.TempRuntime.close(runtime)
+            self.assertEqual(retained, [(runtime.temp_dir, runtime.api)])
+            runtime.api.stop.assert_not_called()
+            runtime.state_store.close.assert_not_called()
+            runtime.temp_dir.cleanup.assert_not_called()
+            module.TempRuntime.close(runtime)
+            self.assertEqual(retained, [])
+            owner = runtime._drain_owner
+            self.assertIsNotNone(owner)
+            self.assertEqual(
+                runtime.mock_calls,
+                [
+                    call.api.begin_request_drain(owner),
+                    call.api.wait_request_drain(owner, 10),
+                    call.api.wait_request_drain(owner, 10),
+                    call.api.stop(),
+                    call.state_store.close(),
+                    call.temp_dir.cleanup(),
+                ],
+            )
+
     def test_temp_runtime_closes_store_before_removing_files_and_can_retry(self) -> None:
         load_browser_smoke_module()
         module = sys.modules["browser_smoke_runtime"]
-        runtime = Mock()
+        runtime = Mock(_drain_owner=None)
         runtime.state_store.close.side_effect = [RuntimeError("store busy"), None]
         with patch.object(module, "_RETAINED_FAILED_RUNTIMES", []) as retained:
             with self.assertRaisesRegex(RuntimeError, "store busy"):
@@ -652,7 +680,12 @@ class BrowserSmokeScriptTests(unittest.TestCase):
             self.assertEqual(retained, [])
             self.assertEqual(
                 runtime.mock_calls,
-                [call.api.stop(), call.state_store.close(), call.temp_dir.cleanup()],
+                [
+                    call.api.wait_request_drain(runtime._drain_owner, 10),
+                    call.api.stop(),
+                    call.state_store.close(),
+                    call.temp_dir.cleanup(),
+                ],
             )
 
     def test_temp_runtime_close_retains_state_when_api_stop_is_uncertain(self) -> None:
@@ -661,7 +694,7 @@ class BrowserSmokeScriptTests(unittest.TestCase):
         temp_directory = SimpleNamespace(name="C:/temp/browser-smoke", cleanup=Mock())
         api = Mock()
         api.stop.side_effect = RuntimeError("api stop failed")
-        runtime = SimpleNamespace(api=api, temp_dir=temp_directory)
+        runtime = SimpleNamespace(api=api, temp_dir=temp_directory, _drain_owner=None)
 
         try:
             with self.assertRaisesRegex(RuntimeError, "api stop failed"):
