@@ -4,6 +4,56 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class BoardAndOrderRenderingBrowserTests(UiBrowserTestCase):
+    def test_move_reply_does_not_rebase_the_desktop_card_draft(self):
+        self.check_open_draft_during_move(mobile=False)
+
+    def test_move_reply_does_not_rebase_the_mobile_card_draft(self):
+        self.check_open_draft_during_move(mobile=True)
+
+    def test_card_only_move_reply_refreshes_board_without_rebasing_draft(self):
+        self.check_open_draft_during_move(mobile=False, card_only=True)
+
+    def check_open_draft_during_move(self, *, mobile, card_only=False):
+        card_id = self.create_card("SYNTHETIC ORIGINAL", column="inbox")
+        if mobile:
+            self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        held = []
+        self.page.route("**/api/move_card", lambda route: held.append(route))
+        with self.page.expect_request("**/api/move_card"):
+            self.page.evaluate("id => { void moveCard(id, 'in_progress'); }", card_id)
+        if mobile:
+            self.page.locator(f'[data-mobile-card-id="{card_id}"]').click()
+            self.page.wait_for_function(
+                "id => state.mobileCardId === id && !state.mobileCardLoading", arg=card_id
+            )
+        else:
+            self.open_card(card_id)
+        title = self.page.locator("#mobileCardTitleInput" if mobile else "#cardTitle")
+        title.fill("SYNTHETIC DRAFT")
+        version = self.page.evaluate("state.activeCard.updated_at")
+        self.runtime.service.update_card({"card_id": card_id, "description": "SYNTHETIC OTHER"})
+        if card_only:
+            moved = held[0].fetch()
+            held[0].fulfill(
+                response=moved, json={"ok": True, "data": {"card": moved.json()["data"]["card"]}}
+            )
+        else:
+            held[0].continue_()
+        self.page.wait_for_function(
+            "id => !state.boardMoveQueue && state.snapshot.cards.find(c => c.id === id)?.column === 'in_progress'",
+            arg=card_id,
+        )
+        with self.page.expect_response("**/api/update_card") as response:
+            self.page.click("#mobileCardSaveButton" if mobile else "#saveCardButton")
+        self.page.wait_for_function("!state.cardSaveInFlight && !state.mobileCardSaving")
+        stored = self.stored_card(card_id)
+        self.assertEqual(stored["description"], "SYNTHETIC OTHER")
+        self.assertEqual(stored["column"], "in_progress")
+        self.assertEqual(response.value.request.post_data_json["expected_updated_at"], version)
+        self.assertEqual(response.value.status, 409)
+        self.assertEqual(title.input_value(), "SYNTHETIC DRAFT")
+
     def test_timer_tick_preserves_the_card_and_its_virtual_copy(self):
         self.load_board()
         result = self.page.evaluate("""() => {

@@ -12,7 +12,8 @@
         .concat(suppressedNextCards);
       if (state.activeCard?.id) {
         const nextActiveCard = nextCardMap.get(state.activeCard.id);
-        if (nextActiveCard && !state.activeCardIsFull) state.activeCard = nextActiveCard;
+        if (nextActiveCard && !state.activeCardIsFull && state.editingId !== nextActiveCard.id
+          && state.mobileCardId !== nextActiveCard.id) state.activeCard = nextActiveCard;
       }
       if (extraBoardColumnIsOpen()) {
         renderBoard();
@@ -88,12 +89,14 @@
       state.snapshot.cards = existingCards
         .filter((card) => !targetColumns.has(String(card?.column || '').trim()))
         .concat(reorderedCards);
-      if (state.activeCard?.id === movedCard.id) {
+      // A move updates the board, but an open draft must keep the revision its fields came from.
+      const editing = state.editingId === movedCard.id || state.mobileCardId === movedCard.id;
+      if (!editing && state.activeCard?.id === movedCard.id) {
         state.activeCard = state.activeCardIsFull
           ? { ...state.activeCard, ...suppressedMovedCard }
           : movedBoardCard;
       }
-      if (state.mobileCard?.id === movedCard.id) {
+      if (!editing && state.mobileCard?.id === movedCard.id) {
         state.mobileCard = { ...state.mobileCard, ...suppressedMovedCard };
       }
       if (extraBoardColumnIsOpen()) {
@@ -146,7 +149,7 @@
           const patched = hasDelta
             ? applyBoardColumnOrderDelta(data?.card, data.affected_columns, data?.affected_column_ids || [])
             : applyBoardColumnCardsPatch(data?.affected_cards || [], data?.affected_column_ids || []);
-          if (!patched && hasDelta) {
+          if (!patched && (hasDelta || state.editingId === cardId || state.mobileCardId === cardId)) {
             await refreshSnapshot(true);
           } else if (!patched && data?.card) {
             replaceSnapshotCard(data.card);
