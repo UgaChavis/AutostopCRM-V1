@@ -178,7 +178,7 @@ function operatorCanViewEmployees(){return true;}
 const assert=require('node:assert/strict');
 const state={viewerStateGeneration:1,operatorSessionToken:'S',employeesCashboxesAccessRevision:1,payrollMonth:'2026-09',employeesLoadedMonth:'',employees:[],activeEmployeeId:'E'};
 const els={};let reply;
-function api(path){if(path.startsWith('/api/list_employees'))return new Promise(resolve=>reply=resolve);return Promise.resolve({employee:{id:'E'},employees:[{id:'E',name:'Saved name'}]});}
+function api(path){if(path.startsWith('/api/list_employees'))return new Promise(resolve=>reply=resolve);const saved={id:'E',name:'Saved name',updated_at:'v2'};return Promise.resolve({employee:saved,employees:[saved],created:false});}
 function currentPayrollMonthValue(){return '2026-09';}
 function requireEmployeesCashboxesAccess(){return true;}
 function employeeCombinedNameFromForm(){return 'Saved name';}
@@ -186,7 +186,7 @@ const employeeSaveCheckpoints=new Map();
 function employeeFormSnapshot(){return {name:'Saved name'};}
 function employeeAsyncContext(){const c=()=>true;c.month='2026-09';c.rebindEntity=()=>c;c.release=()=>true;return c;}
 function syncEmployeeEditMutationControls(){}
-function readEmployeeFormPayload(){return {name:'Saved name'};}
+function readEmployeeFormPayload(){return {employee_id:'E',name:'Saved name'};}
 function renderEmployeesWorkspace(){}
 function refreshRepairOrderEmployeeSelects(){}
 function setStatus(){}

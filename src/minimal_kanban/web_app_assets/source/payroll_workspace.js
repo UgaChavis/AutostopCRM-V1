@@ -1708,7 +1708,14 @@
           try {
             const response = await api('/api/save_employee', { method: 'POST', body: checkpoint.body, signal: controller.signal });
             if (!isCurrent()) return;
-            if (!response?.employee?.id) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ СОХРАНЕНИЕ СОТРУДНИКА.');
+            const saved = response?.employee;
+            const target = checkpoint.body.employee_id;
+            const ids = employeeRosterIds(response);
+            const listed = ids?.has(saved?.id) && response.employees.find((item) => item.id === saved.id);
+            if (!listed || listed.updated_at !== saved.updated_at || listed.name !== saved.name
+                || response.created !== !target || (target ? saved.id !== target : state.employees.some((item) => item.id === saved.id))) {
+              throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ СОХРАНЕНИЕ СОТРУДНИКА. СВЕРЬТЕ ПРОФИЛЬ.');
+            }
             checkpoint.data = response;
           } catch (error) {
             if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) checkpoint.uncertain = true;
@@ -1724,12 +1731,15 @@
         if (reusedReceipt) {
           const fresh = await loadEmployeesReference({ month: isCurrent.month, apply: false });
           if (!isCurrent()) return;
-          data = { ...data, employees: Array.isArray(fresh?.employees) ? fresh.employees : [] };
+          if (!employeeRosterIds(fresh)?.has(data.employee.id)) {
+            throw new Error('СОТРУДНИК СОХРАНЁН. НЕ УДАЛОСЬ ПОДТВЕРДИТЬ ТЕКУЩИЙ СПИСОК СОТРУДНИКОВ.');
+          }
+          data = { ...data, employees: fresh.employees };
         }
-        state.employees = Array.isArray(data?.employees) ? data.employees : [];
+        state.employees = data.employees;
         state.employeesLoadedMonth = isCurrent.month;
         state.employeeCreateMode = false;
-        state.activeEmployeeId = data?.employee?.id || state.activeEmployeeId;
+        state.activeEmployeeId = data.employee.id;
         isCurrent.rebindEntity();
         const report = await loadPayrollReport({ month: isCurrent.month, apply: false });
         if (!isCurrent()) return;

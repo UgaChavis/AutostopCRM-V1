@@ -64,7 +64,10 @@ function fixture() {
 }
 const reply = {transaction:{id:'receipt-a'},accrual:{id:'accrual-a'},employee:{id:'a'},employees:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],ledger:{balance_minor:0,balance_revision:'r2'}};
 const deleteReply = {deleted:true,employee_id:'a',employees:[{id:'b',name:'Bob',updated_at:'v2'}]};
-const resolveCurrent = request=>request.resolve(request.path==='/api/delete_employee' ? deleteReply : reply);
+const savedEmployee = {id:'a',name:'Alice',updated_at:'v2'};
+const saveReply = {employee:savedEmployee,created:false,employees:[savedEmployee,{id:'b',name:'Bob',updated_at:'v1'}]};
+const resolveCurrent = request=>request.resolve(request.path==='/api/delete_employee' ? deleteReply :
+  request.path==='/api/save_employee' ? saveReply : reply);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function switchViewer(f) {
   f.state.viewerStateGeneration++; f.state.operatorSessionToken='B';
@@ -199,6 +202,7 @@ for(const name of ['handleEmployeeSalaryReset','handleEmployeeSalaryActionConfir
   assert.equal(completed,true,name+': did not complete'); await pending;
   assert.equal(f.requests.filter(row=>row.options.method==='POST').length,1,name+': repeated mutation');
   assert.ok(f.statuses.length,name+': missing completion status');
+  if(name==='saveEmployee') assert.match(f.statuses.at(-1),/СОХРАНЕН/);
   assert.equal(f.state.employeeSalaryResetPending,false);
   for(const key of ['employeeSalaryActionConfirmButton','employeeSalaryAdvanceConfirmButton','employeeShiftAccrualConfirmButton']) assert.equal(f.els[key].disabled,false);
 }
@@ -293,6 +297,62 @@ for(const key of ['employeeSalaryActionConfirmButton','employeeSalaryAdvanceConf
 }
 """)
 
+    def test_rejects_inconsistent_save_receipts_and_stops_second_posts(self) -> None:
+        self.run_node(r"""
+const a={id:'a',name:'Alice',updated_at:'v2'}, b={id:'b',name:'Bob',updated_at:'v1'};
+const ok={employee:a,employees:[a,b],created:false};
+for(const receipt of [
+  {...ok,employee:b}, {...ok,created:true}, {...ok,employees:undefined}, {...ok,employees:[b]},
+  {...ok,employees:[a,a,b]}, {...ok,employees:[a,null]}, {...ok,employee:{...a,updated_at:'v1'}},
+  {...ok,employee:{...a,name:'Other'}},
+]) {
+  const f=fixture(), original=f.state.employees;
+  const save=f.context.saveEmployee();
+  f.requests[0].resolve(receipt);await tick();
+  if(f.requests.length>1)f.requests[1].reject(new Error('unexpected refresh'));
+  await save;
+  assert.equal(f.requests.length,1);
+  assert.equal(f.state.activeEmployeeId,'a');
+  assert.equal(f.state.employees,original);
+  assert.match(f.statuses.at(-1),/НЕ ПОДТВЕРДИЛ/);
+  assert.equal(f.els.employeeSaveButton.disabled,false);
+  const retry=f.context.saveEmployee();
+  assert.equal(f.requests[1].path,'/api/list_employees?month=2026-09');
+  f.requests[1].resolve({employees:[a,b]});
+  await retry;
+  assert.equal(f.requests.filter(r=>r.options.method==='POST').length,1);
+  assert.match(f.statuses.at(-1),/ПОВТОР ОСТАНОВЛЕН/);
+}
+""")
+
+    def test_confirmed_employee_retry_requires_a_complete_read_before_replacing_the_list(
+        self,
+    ) -> None:
+        self.run_node(r"""
+const f=fixture();
+f.state.activeEmployeeSalaryId='';
+const a={id:'a',name:'Alice',updated_at:'v2'}, b={id:'b',name:'Bob',updated_at:'v1'};
+const write=f.context.saveEmployee();
+f.requests[0].resolve({employee:a,employees:[a,b],created:false});await tick();
+f.requests[1].reject(new Error('lost report'));await write;
+const confirmed=f.state.employees;
+for(const employees of [undefined, [b], [a, a], [a, {}]]) {
+  const count=f.requests.length;
+  const retry=f.context.saveEmployee();
+  f.requests[count].resolve({employees});await tick();
+  if(f.requests.length>count+1)f.requests[count+1].reject(new Error('unexpected refresh'));
+  await retry;
+  assert.equal(f.state.employees,confirmed);
+  assert.equal(f.requests.length,count+1);
+}
+const retry=f.context.saveEmployee();
+f.requests.at(-1).resolve({employees:[a,b]});await tick();
+assert.match(f.requests.at(-1).path,/get_payroll_report/);
+f.requests.at(-1).resolve({summary:[],detail_rows:[]});await retry;
+assert.equal(f.requests.filter(r=>r.options.method==='POST').length,1);
+assert.match(f.statuses.at(-1),/СОХРАНЕН/);
+""")
+
     def test_employee_create_and_edit_writes_are_single_flight(self) -> None:
         self.run_node(r"""
 const created=fixture(); created.state.employeeCreateMode=true; created.state.activeEmployeeId='';
@@ -306,7 +366,8 @@ assert.equal(created.state.employeeEditOperation,null);
 assert.equal(created.els.employeeSaveButton.disabled,false);
 const createRetry=created.context.saveEmployee();
 assert.equal(created.requests.filter(row=>row.options.method==='POST').length,2,'released create did not retry');
-created.requests[1].resolve({employee:{id:'new-employee'},employees:[{id:'new-employee',name:'Alice'}],created:true});
+const saved={id:'new-employee',name:'Alice',updated_at:'v2'};
+created.requests[1].resolve({employee:saved,employees:[saved],created:true});
 await tick();
 assert.equal(created.requests[2].path,'/api/get_payroll_report?month=2026-09');
 created.requests[2].resolve({summary:[],detail_rows:[]});

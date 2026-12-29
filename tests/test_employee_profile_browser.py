@@ -149,6 +149,27 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         )
         self.assertFalse(self.page.locator("#employeePositionInput").is_disabled())
 
+    def test_save_reply_for_another_employee_preserves_the_draft_and_prevents_replay(self):
+        self.open_profile()
+        original_id = self.runtime.employee_id
+
+        def wrong_receipt(route):
+            accepted = route.fetch()
+            self.assertEqual(accepted.status, 200)
+            envelope = accepted.json()
+            envelope["data"]["employee"]["id"] = "wrong-id"
+            route.fulfill(response=accepted, json=envelope)
+
+        self.page.route("**/api/save_employee", wrong_receipt)
+        for _ in range(2):
+            self.page.locator("#employeeSaveButton").click()
+            self.page.wait_for_function("!state.employeeEditOperation")
+            self.assertEqual(self.page.evaluate("state.activeEmployeeId"), original_id)
+            self.assertEqual(
+                self.page.locator("#employeePositionInput").input_value(), "Synthetic profile draft"
+            )
+        self.assertEqual(self.writes.count("save_employee"), 1)
+
     def test_lost_profile_create_reply_cannot_create_another_employee(self):
         self.load_board()
         self.page.locator("#employeesButton").click()
