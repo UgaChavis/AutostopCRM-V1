@@ -250,6 +250,31 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertIsNot(new_index, index)
         self.assertIs(new_index[unchanged_id], index[unchanged_id])
 
+    def test_card_change_only_reindexes_clients_with_changed_search_terms(self) -> None:
+        build = self.service._client_related_search_index
+        fields = {
+            "old": ["Автомобиль А", "1111111"],
+            "same": ["Автомобиль Б", "Б-222", "Б-222"],
+            "removed": ["333"],
+        }
+        previous = build(fields)
+        fields["old"][1] = "4444444"
+        with patch.object(
+            self.service, "_normalize_search_text", wraps=self.service._normalize_search_text
+        ) as normalize:
+            current = build(
+                {"same": fields["same"], "old": fields["old"], "removed": [], "new": ["555"]}
+            )
+        self.assertEqual(list(current), ["same", "old", "new"])
+        self.assertEqual(normalize.call_count, 3)
+        self.assertIs(current["same"], previous["same"])
+        self.assertEqual(previous["old"]["searchable"][-1], "1111111")
+        self.assertEqual(current["old"]["searchable"][-1], "4444444")
+        self.assertNotEqual(current["old"]["phone_keys"], previous["old"]["phone_keys"])
+        fewer = build({"same": fields["same"][:-1]})
+        self.assertEqual(len(fewer["same"]["searchable"]), 2)
+        self.assertEqual(len(current["same"]["searchable"]), 3)
+
     def test_snapshot_reuses_profiles_but_reads_current_card_relations(self) -> None:
         client = self.service.create_client({"display_name": "SYNTHETIC PROFILE"})["client"]
         self.service.create_client({"display_name": "SYNTHETIC ANOTHER PROFILE"})

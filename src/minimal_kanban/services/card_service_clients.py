@@ -1619,8 +1619,13 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         cached = getattr(self, "_client_related_search_index_cache", None)
         if cached is not None and cached[0] == signature:
             return cached[1]
+        previous_fields = dict(cached[0]) if cached is not None else {}
         index: dict[str, dict[str, Any]] = {}
         for client_id, fields in signature:
+            # Rebuild only changed entries and leave the previous snapshot intact.
+            if cached is not None and previous_fields.get(client_id) == fields:
+                index[client_id] = cached[1][client_id]
+                continue
             searchable = [self._normalize_search_text(value) for value in fields if value]
             compact_searchable = [re.sub(r"[\W_]+", "", value) for value in searchable if value]
             phone_keys: set[str] = set()
