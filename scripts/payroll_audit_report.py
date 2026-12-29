@@ -20,6 +20,7 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from minimal_kanban.json_safety import reject_deeply_nested_json  # noqa: E402
+from minimal_kanban.models import business_timezone, parse_business_datetime  # noqa: E402
 
 UrlOpen = Callable[[urllib.request.Request, float], Any]
 AUDIT_RESPONSE_MAX_BYTES = 32 * 1024 * 1024
@@ -570,6 +571,43 @@ def _cards_by_id_from_list(payload: dict[str, Any]) -> dict[str, dict[str, Any]]
     return cards
 
 
+def _work_history_by_month(
+    history: dict[str, Any], *, card_id: str, cycle_count: int
+) -> dict[str, list[dict[str, Any]]]:
+    # The report sums positive work by closing month. Reversals have their own
+    # signed component, and may be recorded months after the original close.
+    cycles = history.get("cycles")
+    if (
+        history.get("card_id") != card_id
+        or not isinstance(cycles, list)
+        or not cycles
+        or len(cycles) != cycle_count
+    ):
+        raise ValueError("Incomplete repair order history")
+    result: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    zone = business_timezone()
+    seen = set()
+    for cycle in cycles:
+        if not isinstance(cycle, dict):
+            raise ValueError("Invalid repair order history")
+        snapshot = cycle.get("snapshot")
+        closed = parse_business_datetime(cycle.get("closed_at"))
+        if (
+            cycle.get("card_id") != card_id
+            or not isinstance(cycle.get("id"), str)
+            or not cycle["id"]
+            or cycle["id"] in seen
+            or not closed
+            or not isinstance(snapshot, dict)
+            or not isinstance(snapshot.get("works"), list)
+            or not all(isinstance(work, dict) for work in snapshot["works"])
+        ):
+            raise ValueError("Invalid repair order history")
+        seen.add(cycle["id"])
+        result[closed.astimezone(zone).strftime("%Y-%m")].extend(snapshot["works"])
+    return result
+
+
 def _reported_work_card_totals(report: dict[str, Any]) -> dict[tuple[str, str], Decimal]:
     reported_totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
     for row in _items(report.get("detail_rows")):
@@ -584,16 +622,14 @@ def _reported_work_card_totals(report: dict[str, Any]) -> dict[tuple[str, str], 
 
 
 def _stored_work_card_totals(
-    report: dict[str, Any],
+    reported_work: dict[tuple[str, str], Decimal],
     *,
     cards_by_id: dict[str, dict[str, Any]],
     month: str,
 ) -> tuple[dict[tuple[str, str], Decimal], list[dict[str, Any]]]:
     issues: list[dict[str, Any]] = []
     stored_totals: dict[tuple[str, str], Decimal] = defaultdict(Decimal)
-    for (employee_id, card_id), _reported_total in sorted(
-        _reported_work_card_totals(report).items()
-    ):
+    for employee_id, card_id in sorted(reported_work):
         card = cards_by_id.get(card_id, {})
         repair_order = card.get("repair_order") if isinstance(card, dict) else {}
         if not isinstance(repair_order, dict):
@@ -673,13 +709,13 @@ def _audit_work_card_total_mismatch_issues(
 def _audit_work_card_formulas(
     report: dict[str, Any],
     *,
+    reported_totals: dict[tuple[str, str], Decimal],
     month: str,
     cards_by_id: dict[str, dict[str, Any]],
     audit_current_order_accruals: bool,
 ) -> list[dict[str, Any]]:
-    reported_totals = _reported_work_card_totals(report)
     stored_totals, formula_issues = _stored_work_card_totals(
-        report,
+        reported_totals,
         cards_by_id=cards_by_id,
         month=month,
     )
@@ -853,6 +889,7 @@ def build_payroll_audit(
     employees = _items(_data(employees_payload).get("employees"))
     employee_ids = {str(employee.get("id") or "") for employee in employees}
     all_cards_by_id: dict[str, dict[str, Any]] | None = None
+    work_history: dict[str, dict[str, list[dict[str, Any]]]] = {}
     month_keys = _month_keys(months_back, reference=reference)
     for month_index, month in enumerate(month_keys):
         report_payload = _fetch_json(
@@ -888,6 +925,31 @@ def build_payroll_audit(
                 if isinstance(card, dict):
                     cards_by_id[card_id] = card
                     all_cards_by_id[card_id] = card
+        reported_work = _reported_work_card_totals(report)
+        # Read a corrected order's immutable closes once for the whole audit.
+        for card_id in sorted({key[1] for key in reported_work}):
+            card = cards_by_id.get(card_id, {})
+            order = card.get("repair_order")
+            if not isinstance(order, dict):
+                continue
+            count = order.get("cycle_count", 0)
+            if not (order.get("correction_active") or (type(count) is int and count > 1)):
+                continue
+            if card_id not in work_history:
+                history = _fetch_json(
+                    base_url,
+                    "/api/get_repair_order_cycles",
+                    query={"card_id": card_id},
+                    timeout=timeout,
+                    urlopen=safe_urlopen,
+                )
+                work_history[card_id] = _work_history_by_month(
+                    _data(history), card_id=card_id, cycle_count=count
+                )
+            cards_by_id[card_id] = {
+                **card,
+                "repair_order": {**order, "works": work_history[card_id].get(month, [])},
+            }
         issues.extend(
             _audit_report_employee_references(
                 report,
@@ -899,6 +961,7 @@ def build_payroll_audit(
         issues.extend(
             _audit_work_card_formulas(
                 report,
+                reported_totals=reported_work,
                 month=month,
                 cards_by_id=cards_by_id,
                 audit_current_order_accruals=month_index == 0,

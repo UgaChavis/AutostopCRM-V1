@@ -772,6 +772,121 @@ class PayrollAuditReportTests(unittest.TestCase):
         self.assertEqual(issue["data"]["salary_amount"], "2000")
         self.assertIn({"include_archived": ["true"]}, seen_queries)
 
+    def test_corrected_work_is_checked_against_snapshots_in_each_accrual_month(self) -> None:
+        audit = load_payroll_audit_report_module()
+        employee = {"id": "e1"}
+
+        def cycle(i, closed_at, amount):
+            return {
+                "id": str(i),
+                "card_id": "c1",
+                "closed_at": closed_at,
+                "snapshot": {
+                    "works": [
+                        {
+                            "executor_id": "e1",
+                            "salary_amount": amount,
+                            "salary_accrued_at": closed_at,
+                        }
+                    ]
+                },
+            }
+
+        cycles = [
+            cycle(1, "20.04.2026 12:30", "100"),
+            cycle(2, "02.05.2026 09:00", "130"),
+            cycle(3, "03.05.2026 09:00", "150"),
+        ]
+        # After the latest correction the live row only contains the final accrual.
+        current = {"works": cycles[-1]["snapshot"]["works"], "cycle_count": 3}
+        calls = []
+
+        def fetch(request, timeout):
+            url = urlparse(request.full_url)
+            query = parse_qs(url.query)
+            self.assertEqual(request.get_method(), "GET")
+            if url.path == "/api/get_payroll_report":
+                positive, negative = (
+                    ("280", "-230") if query["month"] == ["2026-05"] else ("100", "0")
+                )
+                net = str(int(positive) + int(negative))
+                rows = [
+                    {
+                        "row_type": "work",
+                        "employee_id": "e1",
+                        "card_id": "c1",
+                        "salary_amount": positive,
+                    }
+                ]
+                if negative != "0":
+                    rows.append(
+                        {
+                            "row_type": "work_reversal",
+                            "employee_id": "e1",
+                            "card_id": "c1",
+                            "salary_amount": negative,
+                        }
+                    )
+                return FakeResponse(
+                    _ok(
+                        {
+                            "summary": [
+                                {
+                                    "employee_id": "e1",
+                                    "work_accrued_total": net,
+                                    "accrued_total": net,
+                                }
+                            ],
+                            "detail_rows": rows,
+                        }
+                    )
+                )
+            if url.path == "/api/get_repair_order_cycles":
+                self.assertEqual(query, {"card_id": ["c1"]})
+                calls.append(url.path)
+                return FakeResponse(_ok({"card_id": "c1", "cycles": cycles}))
+            return FakeResponse(
+                _ok(
+                    {
+                        "/api/list_employees": {"employees": [employee]},
+                        "/api/get_cards": {"cards": [{"id": "c1", "repair_order": current}]},
+                        "/api/get_employee_salary_ledger": {
+                            "employee_id": "e1",
+                            "journal_total": 0,
+                        },
+                    }[url.path]
+                )
+            )
+
+        def audit_months():
+            return audit.build_payroll_audit(
+                "https://synthetic.invalid",
+                months_back=2,
+                reference=datetime(2026, 5, 10),
+                urlopen=fetch,
+            )["issues"]
+
+        self.assertEqual(audit_months(), [])
+        self.assertEqual(len(calls), 1)
+        cycles[0]["snapshot"]["works"][0]["salary_amount"] = "99"
+        (issue,) = audit_months()
+        self.assertEqual(
+            (issue["code"], issue["month"]), ("payroll_work_report_card_total_mismatch", "2026-04")
+        )
+        for broken in (
+            None,
+            cycles[0],
+            {**cycles[-1], "card_id": "other"},
+            {**cycles[-1], "closed_at": "bad"},
+            {**cycles[-1], "snapshot": {"works": [None]}},
+        ):
+            with self.subTest(invalid=broken), self.assertRaisesRegex(ValueError, "history"):
+                cycles[-1] = broken
+                audit_months()
+        cycles.pop()
+        with self.assertRaisesRegex(ValueError, "history"):
+            audit_months()
+
     def test_build_payroll_audit_accepts_work_override_with_cost_price(self) -> None:
         module = load_payroll_audit_report_module()
         employee = {"id": "emp-1", "name": "Иван Мастер"}
