@@ -181,6 +181,7 @@
       cardTimerSaving: false,
       cardTimerTickHandle: null,
       cardInitialPayloadKey: '',
+      cardFormStale: false,
       cardDescriptionLoading: false,
       cardOpeningShell: null,
       cardHydrationSeq: 0,
@@ -10772,6 +10773,7 @@
     }
 
     function openCardClientCreateModal() {
+      if (state.cardFormStale) return setStatus(els.cardSaveConflict.textContent, true);
       if (state.cardClientCreateSaving) { setStatus('ДОЖДИТЕСЬ СОЗДАНИЯ КЛИЕНТА.', true); return false; }
       state.cardClientCreateGeneration += 1;
       const profile = readVehicleProfileForm();
@@ -11851,6 +11853,10 @@
 
     function beginCardScopedRequest(stateKey, { allowNew = false } = {}) {
       if (!stateKey || state[stateKey]) return null;
+      if (state.cardFormStale) {
+        setStatus(els.cardSaveConflict.textContent, true);
+        return null;
+      }
       const cardId = String(state.editingId || state.activeCard?.id || '').trim();
       if (!allowNew && !cardId) return null;
       const request = {};
@@ -11993,6 +11999,12 @@
         ...(updatedCard || {}),
         repair_order: responseOrder,
       };
+      // The order needs the latest revision, but the underlying form still shows its original fields.
+      if (previousCard && els.cardModal?.classList.contains('is-open')
+          && !mobileCardEditableFieldsMatch(previousCard, nextCard)) {
+        state.cardFormStale = true;
+        els.cardSaveConflict?.classList.remove('hidden');
+      }
       state.activeCard = nextCard;
       state.activeCardIsFull = previousCard ? state.activeCardIsFull : Boolean(nextCard?.id);
       if (state.mobileCard?.id === nextCard?.id) state.mobileCard = nextCard;
@@ -13340,6 +13352,7 @@
       state.pendingCardClientVehicleId = currentCard?.client_vehicle_id || '';
       state.pendingCreateClientVehicleFromCard = false;
       renderCardLinkWarning(currentCard);
+      state.cardFormStale = false;
       els.cardSaveConflict?.classList.add('hidden');
       state.draftTags = normalizeDraftTags(currentCard?.tag_items || currentCard?.tags || []);
       state.draftTagColor = 'green';
@@ -13413,6 +13426,7 @@
       state.cardPersistCheckpoint = null;
       setCardSaveInteractionLocked(false);
       state.cardInitialPayloadKey = '';
+      state.cardFormStale = false;
       state.cardDescriptionLoading = false;
       state.cardDescriptionBaseline = null;
       state.cardJournalLoadedFor = '';
@@ -17287,6 +17301,7 @@
     }
 
     async function archiveActiveCard() {
+      if (state.cardFormStale) return setStatus(els.cardSaveConflict.textContent, true);
       const cardId = String(state.editingId || '').trim();
       if (!cardId) return;
       if (state.cardSaveInFlight || state.cardFilesMutationRequest || repairOrderNeedsVerification(cardId)) {

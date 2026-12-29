@@ -861,6 +861,7 @@
 
     async function saveCard() {
       if (state.cardSaveInFlight) return state.cardSavePromise || false;
+      if (state.cardFormStale) return setStatus(els.cardSaveConflict.textContent, true);
       if (state.cardFilesMutationRequest) return setStatus('ДОЖДИТЕСЬ ЗАВЕРШЕНИЯ ОПЕРАЦИИ С ФАЙЛАМИ.', true);
       if (state.cardClientMutationRequest || state.cardTimerRequest || state.repairOrderMutationRequest) {
         return setStatus('ДОЖДИТЕСЬ ЗАВЕРШЕНИЯ ОПЕРАЦИИ С КАРТОЧКОЙ.', true);

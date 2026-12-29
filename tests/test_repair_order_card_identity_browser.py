@@ -4,6 +4,61 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
+    def test_order_open_does_not_rebase_card_form_on_another_operators_edit(self):
+        card_id = self.create_card("SYNTHETIC ORIGINAL")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#vehicleField_engine_model").fill("SYNTHETIC DRAFT")
+        self.runtime.service.update_card({"card_id": card_id, "title": "SYNTHETIC OTHER"})
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.page.locator("#repairOrderComment").fill("SYNTHETIC ORDER")
+        with self.page.expect_response("**/api/update_repair_order") as order_response:
+            self.page.click("#repairOrderSaveButton")
+        self.assertEqual(order_response.value.status, 200)
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').first.click()
+        self.assertTrue(self.page.locator("#cardSaveConflict").is_visible())
+        self.page.click("[data-open-card-client-create]")
+        self.assertFalse(self.page.locator("#cardClientCreateModal").is_visible())
+        self.page.click("#signalStartButton")
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        saved = self.stored_card(card_id)
+        self.assertEqual(saved["title"], "SYNTHETIC OTHER")
+        self.assertEqual(saved["repair_order"]["comment"], "SYNTHETIC ORDER")
+        self.assertNotIn("start_card_timer", self.writes)
+        self.assertNotIn("update_card", self.writes)
+        self.assert_card_open()
+        self.assertEqual(
+            self.page.locator("#vehicleField_engine_model").input_value(), "SYNTHETIC DRAFT"
+        )
+        self.assertTrue(self.page.locator("#cardSaveConflict").is_visible())
+        self.page.evaluate("closeCardModal()")
+        self.open_card(card_id)
+        self.assertEqual(self.page.locator("#cardTitle").input_value(), "SYNTHETIC OTHER")
+        self.page.locator("#cardTitle").fill("SYNTHETIC REOPENED")
+        with self.page.expect_response("**/api/update_card") as response:
+            self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assertEqual(response.value.status, 200)
+        self.assertEqual(self.stored_card(card_id)["title"], "SYNTHETIC REOPENED")
+
+    def test_order_only_change_keeps_an_unsaved_card_edit_writable(self):
+        card_id = self.create_card("SYNTHETIC UNCHANGED")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#cardTitle").fill("SYNTHETIC LOCAL EDIT")
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').first.click()
+        self.assertFalse(self.page.locator("#cardSaveConflict").is_visible())
+        with self.page.expect_response("**/api/update_card") as response:
+            self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assertEqual(response.value.status, 200)
+        self.assertEqual(self.stored_card(card_id)["title"], "SYNTHETIC LOCAL EDIT")
+
     def test_card_button_uses_one_request_for_click_and_keyboard(self):
         card_id = self.create_card("SYNTHETIC ORDER SINGLE OPEN")
         self.load_board()
