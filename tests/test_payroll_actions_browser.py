@@ -21,6 +21,35 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
             self.page.wait_for_timeout(20)
         self.assertEqual(len(held), 1)
 
+    def test_advance_outage_shows_unconfirmed_result_in_dialog_and_never_reposts(self):
+        self.open_advance()
+        attempts = []
+
+        def unavailable(route):
+            if route.request.method == "POST":
+                attempts.append(route.request.method)
+            route.fulfill(status=503, content_type="text/html", body="<html>Unavailable</html>")
+
+        self.page.route("**/api/create_employee_salary_transaction", unavailable)
+        self.page.route("**/api/get_employee_salary_ledger?**", unavailable)
+        dialog = self.page.locator("#employeeSalaryAdvanceDialog")
+        warning = dialog.get_by_role("alert")
+        for _ in range(2):
+            self.page.locator("#employeeSalaryAdvanceConfirmButton").click()
+            self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+            self.assertTrue(warning.is_visible())
+            self.assertIn("не повторяйте", warning.inner_text().lower())
+            self.assertEqual(attempts, ["POST"])
+            self.assertEqual(
+                dialog.locator("#employeeSalaryAdvanceAmountInput").input_value(), "17.35"
+            )
+        self.page.evaluate("showConnectionPendingStatus()")
+        self.assertTrue(warning.is_visible())
+        self.page.locator("#employeeSalaryAdvanceCancelButton").click()
+        self.page.locator("#employeeSalaryAdvanceButton").click()
+        self.page.locator("#employeeSalaryAdvanceDialog:not([hidden])").wait_for()
+        self.assertFalse(warning.is_visible())
+
     def test_advance_write_deadline_restores_fields_and_leaves_the_draft(self):
         self.context.add_init_script(
             "const schedule = window.setTimeout; window.setTimeout = (fn, ms, ...args) => schedule(fn, ms === 90000 ? 150 : ms, ...args);"
@@ -98,6 +127,9 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         self.page.route("**/api/create_employee_salary_transaction", fail_before_commit)
         self.page.locator("#employeeSalaryAdvanceConfirmButton").click()
         self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+        alert = self.page.locator("#employeeSalaryAdvanceDialog").get_by_role("alert")
+        self.assertTrue(alert.is_visible())
+        self.assertIn("сверьте запись", alert.inner_text().lower())
         self.page.unroute("**/api/create_employee_salary_transaction")
         self.page.locator("#employeeSalaryAdvanceConfirmButton").click()
         self.page.wait_for_function("!state.employeeMoneyMutationOperation")
@@ -162,6 +194,9 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#employeeSalaryAdvanceAmountInput").input_value(), "17.35"
         )
+        alert = self.page.locator("#employeeSalaryAdvanceDialog").get_by_role("alert")
+        self.assertTrue(alert.is_visible())
+        self.assertIn("операция записана", alert.inner_text().lower())
         self.page.unroute("**/api/get_employee_salary_ledger?**")
         self.page.locator("#employeeSalaryAdvanceConfirmButton").click()
         self.page.wait_for_function("!state.employeeMoneyMutationOperation")
@@ -204,6 +239,9 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#employeeShiftAccrualAmountInput").input_value(), "17.35"
         )
+        alert = self.page.locator("#employeeShiftAccrualDialog").get_by_role("alert")
+        self.assertTrue(alert.is_visible())
+        self.assertIn("операция записана", alert.inner_text().lower())
         self.page.unroute("**/api/list_employees?**")
         self.page.locator("#employeeShiftAccrualConfirmButton").click()
         self.page.wait_for_function("!state.employeeMoneyMutationOperation")
@@ -226,6 +264,9 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         for _ in range(2):
             self.page.locator("#employeeShiftAccrualConfirmButton").click()
             self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+        alert = self.page.locator("#employeeShiftAccrualDialog").get_by_role("alert")
+        self.assertTrue(alert.is_visible())
+        self.assertIn("не повторяйте", alert.inner_text().lower())
         self.assertEqual(self.writes.count("create_employee_shift_accrual"), 1)
         self.assertEqual(len(set(receipt_ids)), 1)
 
@@ -245,6 +286,9 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         for _ in range(2):
             self.page.locator("#employeeSalaryActionConfirmButton").click()
             self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+        alert = self.page.locator("#employeeSalaryActionDialog").get_by_role("alert")
+        self.assertTrue(alert.is_visible())
+        self.assertIn("не повторяйте", alert.inner_text().lower())
         self.assertEqual(self.writes.count("create_employee_salary_transaction"), 1)
 
     def open_advance(self):

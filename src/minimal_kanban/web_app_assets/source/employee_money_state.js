@@ -52,7 +52,14 @@
       return isCurrent() && data?.cashbox?.updated_at === checkpoint.body.expected_cashbox_updated_at;
     }
 
-    async function runEmployeeMoneyMutation(path, body, entityField, { receipt, reload, onSuccess } = {}) {
+    function setEmployeeMoneyFeedback(dialog, message = '') {
+      const feedback = dialog?.querySelector?.('.employees-salary-dialog__feedback');
+      if (!feedback) return;
+      feedback.textContent = message;
+      feedback.hidden = !message;
+    }
+
+    async function runEmployeeMoneyMutation(path, body, entityField, { dialog, receipt, reload, onSuccess } = {}) {
       if (state.employeeSalaryResetPending || state.employeeEditOperation) return false;
       const isCurrent = employeeAsyncContext('employeeMoneyMutationOperation', entityField, { singleFlight: true });
       if (!isCurrent) return false;
@@ -61,6 +68,7 @@
       const unresolved = [...employeeMoneyCheckpoints.values()].find((item) => item.session === state.operatorSessionToken
         && item.body.employee_id === body.employee_id && item.uncertain && !(item === checkpoint && item.retrySafe));
       if (!checkpoint) checkpoint = { session: state.operatorSessionToken, body: employeeMoneyGuardedBody(path, body), confirmed: null, uncertain: false };
+      setEmployeeMoneyFeedback(dialog);
       syncEmployeeMoneyMutationControls();
       let completed = false;
       try {
@@ -103,7 +111,16 @@
             }
           } catch (_) {}
         }
-        if (isCurrent()) setStatus(String(error?.message || 'НЕ УДАЛОСЬ ВЫПОЛНИТЬ ОПЕРАЦИЮ.')
+        if (!isCurrent()) return false;
+        // The global status can be shortened to a connection indicator during an outage.
+        if (checkpoint.uncertain || unresolved) {
+          setEmployeeMoneyFeedback(dialog, checkpoint.retrySafe
+            ? 'Данные обновлены. Сверьте запись в журнале перед повтором.'
+            : 'Результат операции не подтверждён. Не повторяйте запись до сверки с журналом.');
+        } else if (checkpoint.confirmed) {
+          setEmployeeMoneyFeedback(dialog, 'Операция записана, но экран не обновился. Не вводите её повторно.');
+        }
+        setStatus(String(error?.message || 'НЕ УДАЛОСЬ ВЫПОЛНИТЬ ОПЕРАЦИЮ.')
           + (checkpoint.uncertain || unresolved ? checkpoint.retrySafe
             ? ' ДАННЫЕ ОБНОВЛЕНЫ. МОЖНО ПОВТОРИТЬ ПОПЫТКУ.'
             : ' НЕ ПОВТОРЯЙТЕ ЗАПИСЬ ДО ПОДТВЕРЖДЕНИЯ РЕЗУЛЬТАТА.' : ''), true);

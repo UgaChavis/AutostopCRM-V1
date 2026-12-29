@@ -315,6 +315,7 @@
         setStatus('СНАЧАЛА СОХРАНИТЕ ИЗМЕНЕНИЯ СОТРУДНИКА.', true);
         return;
       }
+      setEmployeeMoneyFeedback(els.employeeShiftAccrualDialog);
       state.employeeShiftAccrualOpen = true;
       state.employeeShiftAccrualDraft = '';
       const isCurrent = employeeAsyncContext('employeeShiftAccrualDialogRequest', 'activeEmployeeId');
@@ -917,6 +918,7 @@
       state.employeeSalaryAdvanceNoteDraft = '';
       if (els.employeeSalaryAdvanceAmountInput) els.employeeSalaryAdvanceAmountInput.value = '';
       if (els.employeeSalaryAdvanceCommentInput) els.employeeSalaryAdvanceCommentInput.value = '';
+      setEmployeeMoneyFeedback(els.employeeSalaryActionDialog);
       state.employeeSalaryActionKind = String(kind || '').trim();
       state.employeeSalaryActionDraft = '';
       if (els.employeeSalaryAmountInput) els.employeeSalaryAmountInput.value = '';
@@ -940,6 +942,7 @@
       state.employeeSalaryActionKind = '';
       state.employeeSalaryActionDraft = '';
       if (els.employeeSalaryAmountInput) els.employeeSalaryAmountInput.value = '';
+      setEmployeeMoneyFeedback(els.employeeSalaryAdvanceDialog);
       state.employeeSalaryAdvanceOpen = true;
       state.employeeSalaryAdvanceDraft = '';
       state.employeeSalaryAdvanceNoteDraft = '';
@@ -1435,6 +1438,7 @@
         employee_id: employeeId, transaction_kind: kind, amount, cashbox_id: cashboxId,
         actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeSalaryId', {
+        dialog: els.employeeSalaryActionDialog,
         receipt: (data) => data?.transaction?.id,
         reload: (context) => refreshSalaryMoneyUi(employeeId, context),
         onSuccess: () => {
@@ -1469,6 +1473,7 @@
         employee_id: employeeId, transaction_kind: 'salary_advance', amount, cashbox_id: cashboxId,
         note: comment ? ('Аванс: ' + comment) : '', actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeSalaryId', {
+        dialog: els.employeeSalaryAdvanceDialog,
         receipt: (data) => data?.transaction?.id,
         reload: (context) => refreshSalaryMoneyUi(employeeId, context),
         onSuccess: () => {
@@ -1502,6 +1507,7 @@
         employee_id: employeeId, amount, note: 'Выплата за смены за текущую неделю',
         actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeId', {
+        dialog: els.employeeShiftAccrualDialog,
         receipt: (data) => data?.accrual?.id,
         reload: (context) => refreshShiftMoneyUi(employeeId, context),
         onSuccess: () => {
