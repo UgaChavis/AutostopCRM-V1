@@ -36,6 +36,41 @@ class SalaryBalanceResetTests(unittest.TestCase):
         self.store = JsonStore(state_file=self.state_file, logger=self.logger)
         self.service = CardService(self.store, self.logger)
 
+    def test_ledger_normalizes_only_the_requested_employees_shifts(self) -> None:
+        first, other = [
+            self.service.save_employee({"name": name, "salary_mode": "none"})["employee"]
+            for name in ("First", "Second")
+        ]
+        query = {"employee_id": first["id"]}
+        self.service.create_employee_shift_accrual({**query, "amount_minor": 100})
+        expected = self.service.get_employee_salary_ledger(query)
+        state = json.loads(self.state_file.read_bytes())
+        shifts = state["settings"]["employee_shift_accruals"]
+        shifts[0]["employee_id"] = "  " + first["id"] + " "
+        shifts.extend(
+            {**shifts[0], "id": f"other-{i}", "employee_id": other["id"]} for i in range(11)
+        )
+        shifts.extend([None, {}, {"employee_id": ""}])
+        self.state_file.write_text(json.dumps(state), encoding="utf-8")
+        before = self.state_file.read_bytes()
+        with patch.object(
+            self.service,
+            "_normalized_employee_shift_accrual",
+            wraps=self.service._normalized_employee_shift_accrual,
+        ) as normalize:
+            current = self.service.get_employee_salary_ledger(
+                {"employee_id": " " + first["id"] + " "}
+            )
+        self.assertEqual(current["balance_minor"], 100)
+        self.assertEqual(current["balance_revision"], expected["balance_revision"])
+        self.assertEqual(current["journal_rows"], expected["journal_rows"])
+        self.assertEqual(normalize.call_count, 1)
+        self.assertEqual(
+            self.service.get_employee_salary_ledger({"employee_id": other["id"]})["balance_minor"],
+            1100,
+        )
+        self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_salary_ledger_uses_one_revision_while_new_accrual_is_saved(self) -> None:
         employee = self.service.save_employee(
             {"name": "Synthetic employee", "salary_mode": "none"}

@@ -49,19 +49,23 @@ def _ledger_row(source, *, summary: bool) -> RepairOrderRow:
 
 
 class CardServiceSalaryLedgerMixin:
-    def _legacy_salary_revision_shifts(
-        self, settings: dict[str, Any], employee: dict[str, Any]
-    ) -> list[dict[str, Any]] | None:
+    @staticmethod
+    def _employee_shift_sources(settings: dict[str, Any], employee_id: str) -> list[dict[str, Any]]:
         raw_items = settings.get("employee_shift_accruals")
         if not isinstance(raw_items, list):
-            return None
-        employee_id = employee["id"]
-        items = [
+            return []
+        return [
             item
             for item in raw_items
             if isinstance(item, dict)
             and normalize_text(item.get("employee_id"), limit=64) == employee_id
         ]
+
+    def _legacy_salary_revision_shifts(
+        self, settings: dict[str, Any], employee: dict[str, Any]
+    ) -> list[dict[str, Any]] | None:
+        employee_id = employee["id"]
+        items = self._employee_shift_sources(settings, employee_id)
         if not any(not normalize_text(item.get("id"), limit=64) for item in items):
             return None
         if any(parse_business_datetime(item.get("created_at")) is None for item in items):
@@ -770,8 +774,9 @@ class CardServiceSalaryLedgerMixin:
             bundle = self._store.read_bundle()
             employees = self._employees_from_settings(bundle["settings"])
             employees_by_id = {item["id"]: item for item in employees}
+            employee_id = normalize_text(payload.get("employee_id"), default="", limit=64)
             shift_accruals = self._employee_shift_accruals_from_settings(
-                bundle["settings"], employees_by_id=employees_by_id
+                bundle["settings"], employees_by_id=employees_by_id, employee_id=employee_id
             )
             repair_order_accruals = self._employee_repair_order_accruals_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id
@@ -779,7 +784,6 @@ class CardServiceSalaryLedgerMixin:
             salary_balance_resets = self._employee_salary_balance_resets_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id
             )
-            employee_id = normalize_text(payload.get("employee_id"), default="", limit=64)
             if not employee_id:
                 self._fail(
                     "validation_error",

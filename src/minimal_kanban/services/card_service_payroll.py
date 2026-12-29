@@ -2984,8 +2984,13 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
         settings: dict[str, Any],
         *,
         employees_by_id: dict[str, dict[str, Any]] | None = None,
+        employee_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        raw_items = settings.get(EMPLOYEE_SHIFT_ACCRUALS_SETTING_KEY)
+        raw_items = (
+            settings.get(EMPLOYEE_SHIFT_ACCRUALS_SETTING_KEY)
+            if employee_id is None
+            else self._employee_shift_sources(settings, employee_id)
+        )
         if not isinstance(raw_items, list):
             return []
         accruals: list[dict[str, Any]] = []
