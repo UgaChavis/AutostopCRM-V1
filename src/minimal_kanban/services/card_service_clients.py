@@ -249,14 +249,13 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         )
 
     def _client_checked_search_cards(self, bundle, clients, *, client_index=None):
-        def matching(service, card, related, client_ids_by_key):
-            matched = {card.client_id} if card.client_id in related else set()
-            for key in service._card_client_values(card):
-                matched.update(client_ids_by_key.get(key, set()))
-            return matched
-
         related = client_readonly_related_cards(
-            self, bundle, clients, bundle["cards"], matcher=matching, client_index=client_index
+            self,
+            bundle,
+            clients,
+            bundle["cards"],
+            include_text_on_linked_cards=True,
+            client_index=client_index,
         )
         checked_cards = set()
         checked_owners = {}
@@ -1475,15 +1474,23 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         return related
 
     def _client_ids_by_match_key(
-        self, clients: list[ClientProfile], *, client_index: dict[str, dict[str, Any]] | None = None
+        self,
+        clients: list[ClientProfile],
+        *,
+        client_index: dict[str, dict[str, Any]] | None = None,
+        needed_keys: set[str] | None = None,
     ) -> dict[str, set[str]]:
         client_ids_by_key: dict[str, set[str]] = {}
+        if needed_keys is not None and not needed_keys:
+            return client_ids_by_key
         for client in clients:
             keys = (
                 self._client_match_keys(client)
                 if client_index is None
                 else client_index[client.id]["match_keys"]
             )
+            if needed_keys is not None:
+                keys = keys & needed_keys
             for key in keys:
                 if key:
                     client_ids_by_key.setdefault(key, set()).add(client.id)

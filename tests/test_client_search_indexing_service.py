@@ -11,6 +11,34 @@ from minimal_kanban.storage import json_store, readonly_context_snapshot
 
 
 class ClientSearchIndexingTests(CardServiceCase):
+    def test_related_index_only_collects_keys_used_by_cards(self) -> None:
+        first = self.service.create_client({"display_name": "SYNTHETIC FIRST"})["client"]
+        self.service.create_client({"display_name": "SYNTHETIC SECOND"})
+        self.service.create_card(
+            {
+                "title": "SYNTHETIC CARD",
+                "vehicle_profile": {"customer_name": "SYNTHETIC FIRST"},
+            }
+        )
+        indexes = []
+        build_index = self.service._client_ids_by_match_key
+
+        def capture(*args, **kwargs):
+            result = build_index(*args, **kwargs)
+            indexes.append(result)
+            return result
+
+        with (
+            patch.object(self.service, "_client_ids_by_match_key", side_effect=capture),
+            patch.object(
+                self.service, "_card_client_values", wraps=self.service._card_client_values
+            ) as keys,
+        ):
+            found = self.service.search_clients({"query": "SYNTHETIC FIRST"})
+        self.assertEqual(found["clients"][0]["stats"]["cards_total"], 1)
+        self.assertEqual(indexes, [{"synthetic first": {first["id"]}}])
+        keys.assert_called_once()
+
     def test_compact_list_rechecks_file_and_keeps_search_separate(self) -> None:
         self.service.create_client({"display_name": "SYNTHETIC AAA"})
         # Simulate a cold reader after another process published the file.

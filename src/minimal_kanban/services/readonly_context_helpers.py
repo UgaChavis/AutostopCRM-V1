@@ -29,45 +29,57 @@ def _least_retention_pressure(cards):
     return list(selected.values())
 
 
-def _search_card_clients(
-    service, card, related, client_ids_by_key, *, include_text_on_linked_cards=False
-):
+def _search_card_clients(card, related, client_ids_by_key, card_keys):
     matching = {card.client_id} if card.client_id and card.client_id in related else set()
-    if card.client_id and not include_text_on_linked_cards:
-        return matching
-    for key in service._card_client_values(card):
-        matching.update(client_ids_by_key.get(key, set()))
+    for key in card_keys:
+        matching.update(client_ids_by_key.get(key, ()))
     return matching
 
 
 def client_readonly_related_cards(
-    service, bundle, clients, cards, *, matcher=None, client_index=None
+    service, bundle, clients, cards, *, include_text_on_linked_cards=False, client_index=None
 ):
     related = {client.id: [] for client in clients}
     if not related:
         return related
-    client_ids_by_key = (
-        service._client_ids_by_match_key(clients)
-        if client_index is None
-        else service._client_ids_by_match_key(clients, client_index=client_index)
-    )
-    matcher = matcher or _search_card_clients
+
+    def card_keys(card):
+        if card.client_id and not include_text_on_linked_cards:
+            return ()
+        return service._card_client_values(card)
+
+    by_row = None
+    if client_index is None:
+        client_ids_by_key = service._client_ids_by_match_key(clients)
+    else:
+        # Index only values present on this board. Distinct rows may share a
+        # card ID until the retention and identity checks below have passed.
+        by_row = {id(card): tuple(card_keys(card)) for card in cards}
+        needed = {key for values in by_row.values() for key in values}
+        client_ids_by_key = service._client_ids_by_match_key(
+            clients, client_index=client_index, needed_keys=needed
+        )
+
+    def matching_clients(card):
+        keys = card_keys(card) if by_row is None else by_row[id(card)]
+        return _search_card_clients(card, related, client_ids_by_key, keys)
+
     if bundle.search_cards_need_retention:
         for card in cards:
-            if matcher(service, card, related, client_ids_by_key):
+            if matching_clients(card):
                 bundle.require_card_identity(card)
         # Retention is pure; positions are not used by client search or stats.
         retained, _ = service._store._apply_card_retention(cards)
         least_pressure, _ = service._store._apply_card_retention(_least_retention_pressure(cards))
 
         def related_ids(rows):
-            return {card.id for card in rows if matcher(service, card, related, client_ids_by_key)}
+            return {card.id for card in rows if matching_clients(card)}
 
         if related_ids(retained) != related_ids(least_pressure):
             raise StateFileCorruptedError("Дубли карточек влияют на результаты архива клиента.")
         cards = retained
     for card in cards:
-        matching = matcher(service, card, related, client_ids_by_key)
+        matching = matching_clients(card)
         if not matching:
             continue
         # Validate against every raw card with this ID before any deduplication.
@@ -118,7 +130,7 @@ def validate_context_relations(
     warning = "related_card_client_match_unverified"
     for card in bundle["cards"]:
         matching = _search_card_clients(
-            service, card, related_by_client, client_ids_by_key, include_text_on_linked_cards=True
+            card, related_by_client, client_ids_by_key, service._card_client_values(card)
         )
         for client_id in matching:
             exact = card.client_id == client_id
