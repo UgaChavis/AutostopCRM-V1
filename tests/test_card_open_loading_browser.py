@@ -73,6 +73,13 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         self.assertEqual(len(held), 1)
         return held
 
+    def assert_badge_after_incomplete_open(self, card_id, badge):
+        # The pointer is still above the card after dismissal. Allow the hover delay to expire.
+        self.page.wait_for_timeout(400)
+        self.assertNotIn("mark_card_seen", self.writes)
+        self.assertTrue(self.stored_card(card_id)["is_unread"])
+        self.assertEqual(badge.count(), 1)
+
     def test_only_loading_and_close_are_available_until_fresh_card_arrives(self) -> None:
         card_id = self.create_card("Synthetic delayed card")
         self.load_board()
@@ -96,8 +103,10 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         )
 
     def test_escape_closes_loading_and_late_response_cannot_reopen_it(self) -> None:
-        card_id = self.create_card("Synthetic cancelled card")
+        card_id = self.create_card("Synthetic cancelled card", source="mcp")
         self.load_board()
+        badge = self.page.locator(f'.card[data-card-id="{card_id}"] .card__unread-badge')
+        self.assertEqual(badge.count(), 1)
         held = self.start_open(card_id)
         self.page.evaluate(
             """id => {
@@ -121,6 +130,13 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
             self.page.locator("#cardModal").evaluate("e => e.classList.contains('is-open')")
         )
         self.assertIsNone(self.page.evaluate("state.activeCard"))
+        self.assert_badge_after_incomplete_open(card_id, badge)
+
+        self.page.mouse.move(0, 0)
+        with self.page.expect_response("**/api/mark_card_seen") as response:
+            self.page.locator(f'.card[data-card-id="{card_id}"]').hover()
+        self.assertEqual(response.value.status, 200)
+        self.assertFalse(self.stored_card(card_id)["is_unread"])
 
     def test_reopen_after_cancel_reads_fresh_and_rejects_old_cache_reply(self) -> None:
         card_id = self.create_card("Synthetic before")
@@ -412,8 +428,10 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         self.assertIsNone(self.page.evaluate("state.editingId"))
 
     def test_error_closes_loading_and_reports_failure(self) -> None:
-        card_id = self.create_card("Synthetic failed card")
+        card_id = self.create_card("Synthetic failed card", source="mcp")
         self.load_board()
+        badge = self.page.locator(f'.card[data-card-id="{card_id}"] .card__unread-badge')
+        self.assertEqual(badge.count(), 1)
         self.page.route(
             "**/api/get_card?**",
             lambda route: route.fulfill(
@@ -430,10 +448,13 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
             self.page.locator("#cardModal").evaluate("e => e.classList.contains('is-open')")
         )
         self.assertIsNone(self.page.evaluate("state.activeCard"))
+        self.assert_badge_after_incomplete_open(card_id, badge)
 
     def test_access_denial_does_not_show_card_or_trigger_open_effect(self) -> None:
-        card_id = self.create_card("Synthetic denied card")
+        card_id = self.create_card("Synthetic denied card", source="mcp")
         self.load_board()
+        badge = self.page.locator(f'.card[data-card-id="{card_id}"] .card__unread-badge')
+        self.assertEqual(badge.count(), 1)
         self.page.route(
             "**/api/get_card?**",
             lambda route: route.fulfill(
@@ -451,6 +472,7 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
         )
         self.assertIsNone(self.page.evaluate("state.activeCard"))
         self.assertNotIn("open_card", self.writes)
+        self.assert_badge_after_incomplete_open(card_id, badge)
 
     def test_parent_remains_open_and_focus_returns_when_loading_is_closed(self) -> None:
         card_id = self.create_card("Synthetic parent card")

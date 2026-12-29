@@ -14423,14 +14423,15 @@
       state.cardOpenSideEffectCardId = '';
     }
 
-    function recordCardOpenSideEffects(cardId) {
+    function recordCardOpenSideEffects(cardId, fromBoard = false) {
       const normalizedCardId = String(cardId || '').trim();
       if (!normalizedCardId) return;
       const viewerStateGeneration = state.viewerStateGeneration;
       clearCardOpenSideEffectTimer();
       const currentCard = (state.activeCard?.id === normalizedCardId ? state.activeCard : null) || snapshotCardById(normalizedCardId);
       const suppression = state.cardSeenSuppressions.get(normalizedCardId);
-      const shouldMarkSeen = Boolean(currentCard?.is_unread || currentCard?.has_unseen_update || suppression?.pending);
+      const shouldMarkSeen = Boolean(currentCard?.is_unread || currentCard?.has_unseen_update || suppression?.pending
+        || (fromBoard && !hasConfirmedCardSeenReceipt(normalizedCardId)));
       if (shouldMarkSeen) {
         markCardSeenOptimistically(normalizedCardId);
         deferCardSeen(normalizedCardId, {
@@ -14455,7 +14456,7 @@
       }, CARD_OPEN_SIDE_EFFECT_DELAY_MS);
     }
 
-    async function openCardWorkspace(cardId, { closeModalEl = null, openCardModalEl = true, openRepairOrder = false, repairOrderParentLayer = '' } = {}) {
+    async function openCardWorkspace(cardId, { closeModalEl = null, openCardModalEl = true, openRepairOrder = false, repairOrderParentLayer = '', fromBoard = false } = {}) {
       return perfMeasureAsync('openCardWorkspace', async () => {
         const normalizedCardId = String(cardId || '').trim();
         if (!normalizedCardId) return null;
@@ -14492,7 +14493,7 @@
           } else {
             applyCardModalState(fullCard, { cardIsFull: true });
           }
-          recordCardOpenSideEffects(normalizedCardId);
+          recordCardOpenSideEffects(normalizedCardId, fromBoard);
           if (openRepairOrder) {
             state.repairOrderParentLayer = String(repairOrderParentLayer || (openCardModalEl ? 'card' : '')).trim();
             await openRepairOrderModal();
@@ -15948,9 +15949,9 @@
       }
     }
 
-    async function openCardById(cardId) {
+    async function openCardById(cardId, options) {
       try {
-        await openCardWorkspace(cardId);
+        await openCardWorkspace(cardId, options);
       } catch (error) {
         setStatus(error.message, true);
       }
@@ -16209,8 +16210,9 @@
       }
       const boardCard = target.closest('.card');
       if (boardCard) {
-        markCardSeenOptimistically(boardCard.dataset.cardId);
-        await openCardById(boardCard.dataset.cardId);
+        // Cancel the pending hover now. Only a successful open can hide the badge.
+        clearUnreadHoverTimer(boardCard.dataset.cardId);
+        await openCardById(boardCard.dataset.cardId, { fromBoard: true });
         return true;
       }
       if (target.dataset.removeTag) {

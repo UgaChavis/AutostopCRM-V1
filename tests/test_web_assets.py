@@ -2368,7 +2368,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("focusCardModalInitialControl();", BOARD_WEB_APP_HTML)
         self.assertIn("applyCardModalState(card, { cardIsFull", BOARD_WEB_APP_HTML)
         self.assertIn("resetCardModalState();", BOARD_WEB_APP_HTML)
-        self.assertIn("await openCardWorkspace(cardId);", BOARD_WEB_APP_HTML)
+        self.assertIn("await openCardWorkspace(cardId, options);", BOARD_WEB_APP_HTML)
         self.assertIn(
             "const createInTrigger = target.closest('[data-create-in]');", BOARD_WEB_APP_HTML
         )
@@ -2497,12 +2497,14 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("const request = fetchFullCard(normalizedCardId);", BOARD_WEB_APP_HTML)
         self.assertIn("const fullCard = await request.catch", BOARD_WEB_APP_HTML)
         self.assertIn("setCardDescriptionValue(currentCard?.description);", BOARD_WEB_APP_HTML)
-        self.assertIn("recordCardOpenSideEffects(normalizedCardId);", BOARD_WEB_APP_HTML)
-        self.assertIn("function recordCardOpenSideEffects(cardId)", BOARD_WEB_APP_HTML)
+        self.assertIn("recordCardOpenSideEffects(normalizedCardId, fromBoard);", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "function recordCardOpenSideEffects(cardId, fromBoard = false)", BOARD_WEB_APP_HTML
+        )
         self.assertIn("CARD_OPEN_SIDE_EFFECT_DELAY_MS = 700", BOARD_WEB_APP_HTML)
         self.assertIn("api('/api/open_card'", BOARD_WEB_APP_HTML)
         self.assertIn(
-            "async function openCardWorkspace(cardId, { closeModalEl = null, openCardModalEl = true, openRepairOrder = false, repairOrderParentLayer = '' } = {})",
+            "async function openCardWorkspace(cardId, { closeModalEl = null, openCardModalEl = true, openRepairOrder = false, repairOrderParentLayer = '', fromBoard = false } = {})",
             BOARD_WEB_APP_HTML,
         )
 
@@ -3299,9 +3301,13 @@ class WebAssetsTests(unittest.TestCase):
             "cardElement.querySelectorAll('.card__unread-badge, .card__updated-badge').forEach((badge) => badge.remove());",
             BOARD_WEB_APP_HTML,
         )
+        self.assertIn("clearUnreadHoverTimer(boardCard.dataset.cardId);", BOARD_WEB_APP_HTML)
         self.assertIn(
-            "markCardSeenOptimistically(boardCard.dataset.cardId);",
+            "await openCardById(boardCard.dataset.cardId, { fromBoard: true });",
             BOARD_WEB_APP_HTML,
+        )
+        self.assertNotIn(
+            "markCardSeenOptimistically(boardCard.dataset.cardId);", BOARD_WEB_APP_HTML
         )
 
     def test_seen_badge_suppression_prevents_stale_snapshot_reappearing(self) -> None:

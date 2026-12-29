@@ -77,6 +77,12 @@
       if (!hasUnreadMarker && !hasUpdatedMarker) return;
       const relatedTarget = event.relatedTarget;
       if (relatedTarget instanceof HTMLElement && card.contains(relatedTarget)) return;
+      // Closing a modal can raise pointerover beneath a stationary cursor.
+      card.addEventListener('pointermove', beginCardSeenHover, { once: true });
+    }
+
+    function beginCardSeenHover(event) {
+      const card = event.currentTarget;
       scheduleCardSeen(card.dataset.cardId);
     }
 
@@ -87,6 +93,7 @@
       if (!card) return;
       const relatedTarget = event.relatedTarget;
       if (relatedTarget instanceof HTMLElement && card.contains(relatedTarget)) return;
+      card.removeEventListener('pointermove', beginCardSeenHover);
       clearUnreadHoverTimer(card.dataset.cardId);
     }
 
