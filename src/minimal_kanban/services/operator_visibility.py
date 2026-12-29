@@ -119,10 +119,14 @@ def operator_session_can_access_employees_cashboxes(operator_session: object) ->
 
 def is_private_employee_cashbox_event(event: AuditEvent) -> bool:
     action = str(event.action or "").casefold()
-    if any(marker in action for marker in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_ACTION_MARKERS):
-        return True
+    for marker in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_ACTION_MARKERS:
+        if marker in action:
+            return True
     details = event.details if isinstance(event.details, dict) else {}
-    return any(key in details for key in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_DETAIL_KEYS)
+    for key in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_DETAIL_KEYS:
+        if key in details:
+            return True
+    return False
 
 
 def restricted_operator_event_visible(event: AuditEvent) -> bool:

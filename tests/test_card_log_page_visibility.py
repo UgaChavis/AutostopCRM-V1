@@ -9,12 +9,42 @@ from unittest.mock import patch
 from tests.services_case import CardServiceCase
 from minimal_kanban.models import AuditEvent, Card
 from minimal_kanban.services.operator_visibility import (
+    EMPLOYEES_CASHBOXES_PRIVATE_EVENT_ACTION_MARKERS,
+    EMPLOYEES_CASHBOXES_PRIVATE_EVENT_DETAIL_KEYS,
+    audit_event_counts,
     restricted_operator_event_visible,
     visible_audit_events,
 )
 
 
 class CardLogPageVisibilityTests(CardServiceCase):
+    def test_restricted_counts_filter_private_actions_and_detail_keys_even_for_empty_values(self):
+        base = AuditEvent(
+            id="public",
+            timestamp="",
+            actor_name="tester",
+            source="ui",
+            action="card_updated",
+            message="",
+            card_id="target",
+        )
+        private = [
+            replace(base, action=f"UPDATE_{marker.upper()}_ENTRY")
+            for marker in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_ACTION_MARKERS
+        ]
+        private.extend(
+            replace(base, details={"public": 1, key: None})
+            for key in EMPLOYEES_CASHBOXES_PRIVATE_EVENT_DETAIL_KEYS
+        )
+        order = replace(base, action="REPAIR_ORDER_UPDATED", details={"payment": 0})
+        events = [base, *private, order]
+
+        self.assertEqual(audit_event_counts(events, include_private=False), {"target": 2})
+        self.assertEqual(audit_event_counts(events, include_private=True), {"target": len(events)})
+        self.assertTrue(restricted_operator_event_visible(order))
+        for item in private:
+            self.assertFalse(restricted_operator_event_visible(item))
+
     def test_full_output_matches_previous_visibility_before_paging(self):
         card = Card.from_dict({"id": "target", "title": "Synthetic card"})
         bundle = dict(self.store.read_bundle())
