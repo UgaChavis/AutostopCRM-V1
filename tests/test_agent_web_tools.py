@@ -220,6 +220,23 @@ class _FakePlaywrightContextManager:
 
 
 class AgentWebToolsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # HTTP responses are synthetic. Keep DNS local too, while exercising IP validation.
+        def resolve(host: str, port: int, **_: object):
+            self.assertIn(
+                host,
+                {
+                    "api.tavily.com",
+                    "api2.marginalia-search.com",
+                    "example.com",
+                    "html.duckduckgo.com",
+                    "www.googleapis.com",
+                },
+            )
+            return [(2, 1, 6, "", ("93.184.216.34", port))]
+
+        self.enterContext(patch("minimal_kanban.agent.web_tools.socket.getaddrinfo", resolve))
+
     def test_search_bounds_large_limit_and_treats_domain_string_as_one_domain(self) -> None:
         client = DuckDuckGoSearchClient(timeout_seconds=float("inf"))
 
@@ -882,7 +899,7 @@ class AgentWebToolsTests(unittest.TestCase):
                 "minimal_kanban.agent.web_tools.httpx.Client",
                 _client_factory(chunks=[b"123", b"45"], url="https://html.duckduckgo.com/html/"),
             ),
-            self.assertRaises(InternetToolError),
+            self.assertRaisesRegex(InternetToolError, "Web response is too large"),
         ):
             client.search("oil filter")
 
@@ -895,7 +912,7 @@ class AgentWebToolsTests(unittest.TestCase):
                 "minimal_kanban.agent.web_tools.httpx.Client",
                 _client_factory(chunks=[b"123", b"45"], url="https://example.com/specs"),
             ),
-            self.assertRaises(InternetToolError),
+            self.assertRaisesRegex(InternetToolError, "Web response is too large"),
         ):
             client.fetch_page_excerpt("https://example.com/specs")
 
