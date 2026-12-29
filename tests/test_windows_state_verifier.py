@@ -122,6 +122,20 @@ class VerifiedWindowsFileTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.payload)
 
 
+@contextmanager
+def _windows_snapshot_reads():
+    """Check the Windows read path everywhere, using real share modes on Windows."""
+    if sys.platform == "win32":
+        yield
+        return
+    with (
+        patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True),
+        patch.object(json_store.sys, "platform", "win32"),
+        patch.object(windows_state_verifier, "_open_read_without_writers", lambda p: p.open("rb")),
+    ):
+        yield
+
+
 class WindowsCommittedCardLockTests(CardServiceCase):
     def setUp(self):
         self.appdata = tempfile.TemporaryDirectory(prefix="synthetic-windows-card-")
@@ -155,19 +169,13 @@ class WindowsCommittedCardLockTests(CardServiceCase):
         bundle = self.store.read_bundle()
         bundle["settings"]["large"] = 10**100
         written = self.store.write_bundle(**bundle)
-        with (
-            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True),
-            patch.object(json_store.sys, "platform", "win32"),
-            patch.object(
-                windows_state_verifier, "_open_read_without_writers", lambda path: path.open("rb")
-            ),
-        ):
+        with _windows_snapshot_reads():
             self._assert_repeated_cold_reads(written)
         self.assertEqual(
             self.store._committed_card_source[2].context_state["settings"]["large"], 10**100
         )
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows share modes")
+    @_windows_snapshot_reads()
     def test_native_windows_reopen_reuses_validated_bytes_and_keeps_the_lock(self):
         self.store.close()
         self.store = json_store.JsonStore(self.state_file, self.logger)
@@ -176,7 +184,7 @@ class WindowsCommittedCardLockTests(CardServiceCase):
         self._assert_repeated_cold_reads(self.store.read_bundle())
         self._assert_verified_read_holds_lock()
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows share modes")
+    @_windows_snapshot_reads()
     def test_agent_settings_use_only_a_verified_current_source(self):
         self.service.get_card({"card_id": self.card_id})
         with patch.object(self.store, "_read_state", wraps=self.store._read_state) as read:
@@ -189,7 +197,7 @@ class WindowsCommittedCardLockTests(CardServiceCase):
             self.assertNotEqual(current["enabled"], initial["enabled"])
             read.assert_called_once_with(preserve_corrupted=False)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows share modes")
+    @_windows_snapshot_reads()
     def test_windows_replacement_during_cold_decode_is_not_published(self):
         self.store.write_bundle(**self.store.read_bundle())
         decode = self.store._decode_state
@@ -210,7 +218,7 @@ class WindowsCommittedCardLockTests(CardServiceCase):
         self.assertEqual(card["title"], "SYNTHETIC_WINDOWS_EDIT")
         self.assertIsNone(self.store._committed_card_source)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows share modes")
+    @_windows_snapshot_reads()
     def test_cold_source_rejects_edit_before_first_read_even_with_restored_mtime(self):
         self.store.write_bundle(**self.store.read_bundle())
         before = self.state_file.stat()
@@ -224,7 +232,7 @@ class WindowsCommittedCardLockTests(CardServiceCase):
         self.assertEqual(card["title"], "SYNTHETIC_WINDOWS_EDIT")
         self.assertIsNone(self.store._committed_card_source)
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows share modes")
+    @_windows_snapshot_reads()
     def test_replacement_exceeding_depth_limit_never_uses_warmed_card(self):
         self.store.write_bundle(**self.store.read_bundle())
         self.service.get_card({"card_id": self.card_id})
