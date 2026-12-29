@@ -347,6 +347,7 @@
       employeeCreateMode: false,
       employeesReportDetailsOpen: false,
       employeeFormBaseline: null,
+      employeeFormRevision: null,
       payrollMonth: '',
       payrollReport: null,
       payrollReportMonth: '',
@@ -859,6 +860,7 @@
       employeesList: document.getElementById('employeesList'),
       employeesCardMode: document.getElementById('employeesCardMode'),
       employeesProfilePanel: document.getElementById('employeesProfilePanel'),
+      employeeProfileConflict: document.getElementById('employeeProfileConflict'),
       employeesReportPanel: document.getElementById('employeesReportPanel'),
       employeesReadOnlyNotice: document.getElementById('employeesReadOnlyNotice'),
       employeesDetailsPanel: document.getElementById('employeesDetailsPanel'),
@@ -1548,7 +1550,7 @@
     function hydrateEmployeesUiRefs() {
       for (const id of [
         'employeesModal', 'employeeSalaryModal', 'employeeSalaryReconciliationPeriodModal',
-        'employeesList', 'employeesCardMode', 'employeesProfilePanel',
+        'employeesList', 'employeesCardMode', 'employeesProfilePanel', 'employeeProfileConflict',
         'employeesReportPanel', 'employeesReadOnlyNotice', 'employeesDetailsPanel',
         'employeesReportShell', 'employeesMonthInput', 'employeeSalaryReconciliationPeriodMode',
         'employeeSalaryReconciliationDaysInput', 'employeeSalaryReconciliationDaysField', 'employeeSalaryReconciliationDateFromInput',
@@ -2908,6 +2910,8 @@
       state.employeeCreateMode = false;
       state.employeesReportDetailsOpen = false;
       state.employeeFormBaseline = null;
+      state.employeeFormRevision = null;
+      if (els.employeeProfileConflict) els.employeeProfileConflict.hidden = true;
       state.payrollMonth = '';
       state.payrollReport = null;
       state.payrollReportMonth = '';

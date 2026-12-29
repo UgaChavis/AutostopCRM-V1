@@ -2027,7 +2027,25 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 if create_mode
                 else normalize_text(payload.get("employee_id"), default="", limit=64)
             )
-            existing = next((item for item in employees if item["id"] == employee_id), None)
+            if "expected_employee_updated_at" in payload:
+                expected = payload["expected_employee_updated_at"]
+                if not isinstance(expected, str) or not expected.strip():
+                    self._fail(
+                        "validation_error",
+                        "Откройте профиль сотрудника заново перед сохранением.",
+                        details={"field": "expected_employee_updated_at"},
+                    )
+                # A versioned edit must not recreate a profile removed by another operator.
+                _, existing = self._required_employee(employees, employee_id)
+                if payload.get("id", employee_id) != employee_id:
+                    self._fail(
+                        "validation_error",
+                        "Идентификаторы сотрудника не совпадают.",
+                        details={"field": "id"},
+                    )
+                self._ensure_employee_expected_updated_at(existing, payload)
+            else:
+                existing = next((item for item in employees if item["id"] == employee_id), None)
             created = existing is None
             if created:
                 self._validate_employee_capacity_for_create(employees)

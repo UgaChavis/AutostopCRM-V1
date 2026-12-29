@@ -912,6 +912,14 @@ unrelated password or employee-binding changes do not conflict.
 - `employees_cashboxes_access` includes these employee reads and additionally
   grants Employees/Cashboxes management. Administrator role alone grants neither.
   Guarded local bearer/Gateway calls retain their existing integration contract.
+- For an edit, `POST /api/save_employee` accepts `employee_id` and an optional
+  `expected_employee_updated_at` from the profile that supplied the draft.
+  The web editor sends that original version even if a later background read
+  refreshes the staff list. A changed profile returns `employee_update_conflict`
+  (409). A removed profile returns `not_found` (404). Both leave the stored
+  data unchanged. A supplied version must be a nonempty string. If the
+  versioned request includes `id`, it must match `employee_id`. New profiles
+  and existing callers that omit the version keep their previous behavior.
 - `list_employees` without either employee permission and `list_cashboxes`
   without management permission remain authenticated reference lookups with
   `meta.references_only=true`, omitting their financial details.

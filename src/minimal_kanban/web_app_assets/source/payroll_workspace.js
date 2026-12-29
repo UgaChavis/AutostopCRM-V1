@@ -615,6 +615,9 @@
         els.employeeDeleteButton.disabled = !current;
       }
       state.employeeFormBaseline = employeeComparableSnapshot(current);
+      // A later reference refresh may replace the shared employee without replacing this draft.
+      state.employeeFormRevision = employee ? { id: employee.id, updatedAt: employee.updated_at } : null;
+      if (els.employeeProfileConflict) els.employeeProfileConflict.hidden = true;
       syncEmployeeSalaryModeUi();
       syncEmployeeEditMutationControls();
     }
@@ -635,6 +638,10 @@
         actor_name: state.actor,
         source: 'ui',
       };
+      if (!payload.create_mode) {
+        const original = state.employeeFormRevision;
+        payload.expected_employee_updated_at = original?.id === payload.employee_id ? original.updatedAt || '' : '';
+      }
       return payload;
     }
 
@@ -1739,7 +1746,13 @@
         refreshRepairOrderEmployeeSelects();
         setStatus(data?.created ? 'СОТРУДНИК ДОБАВЛЕН.' : 'СОТРУДНИК СОХРАНЕН.', false);
       } catch (error) {
-        if (isCurrent()) setStatus(error.message, true);
+        if (isCurrent()) {
+          if (!checkpoint?.data && body.employee_id && els.employeeProfileConflict
+            && (error.code === 'employee_update_conflict' || error.code === 'not_found')) {
+            els.employeeProfileConflict.hidden = false;
+          }
+          setStatus(error.message, true);
+        }
       } finally {
         if (isCurrent.release()) syncEmployeeEditMutationControls();
       }

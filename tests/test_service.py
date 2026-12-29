@@ -4058,6 +4058,41 @@ class CardServiceTests(CardServiceCase):
         self.assertEqual(len(listed_after["employees"]), 2)
         self.assertFalse(any(item["id"] == second["id"] for item in listed_after["employees"]))
 
+    def test_employee_profile_rejects_edits_to_a_changed_or_deleted_revision(self) -> None:
+        initial = self.service.save_employee({"name": "Synthetic guard"})["employee"]
+        edit = {
+            "employee_id": initial["id"],
+            "expected_employee_updated_at": initial["updated_at"],
+            "name": "Synthetic guard",
+            "position": "New version",
+        }
+        current = self.service.save_employee(edit)["employee"]
+        self.assertNotEqual(current["updated_at"], initial["updated_at"])
+        with patch.object(self.service, "_save_bundle") as write:
+            with self.assertRaises(ServiceError) as stale:
+                self.service.save_employee({**edit, "position": "Outdated draft"})
+            self.assertEqual(stale.exception.code, "employee_update_conflict")
+            self.assertEqual(stale.exception.status_code, 409)
+            with self.assertRaises(ServiceError) as mismatched:
+                self.service.save_employee(
+                    {**edit, "id": "other", "expected_employee_updated_at": current["updated_at"]}
+                )
+            self.assertEqual(mismatched.exception.code, "validation_error")
+            for invalid in ("", None, False):
+                with self.subTest(invalid=invalid), self.assertRaises(ServiceError):
+                    self.service.save_employee({**edit, "expected_employee_updated_at": invalid})
+            write.assert_not_called()
+
+        self.service.delete_employee({"employee_id": current["id"]})
+        with patch.object(self.service, "_save_bundle") as write:
+            with self.assertRaises(ServiceError) as missing:
+                self.service.save_employee(
+                    {**edit, "expected_employee_updated_at": current["updated_at"]}
+                )
+            self.assertEqual(missing.exception.status_code, 404)
+            write.assert_not_called()
+        self.assertEqual(self.service.list_employees()["employees"], [])
+
     def test_employee_delete_rejects_employee_with_payroll_references(self) -> None:
         employee = self.service.save_employee(
             {"name": "Олег Мастер", "position": "Механик", "work_percent": "30"}

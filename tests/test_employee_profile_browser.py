@@ -14,6 +14,74 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         self.page.locator(f'[data-employee-id="{self.runtime.employee_id}"]').click()
         self.page.locator("#employeePositionInput").fill("Synthetic profile draft")
 
+    def test_stale_editor_cannot_replace_another_operators_profile_changes(self):
+        self.open_profile()
+        before = self.page.evaluate("selectedEmployeeRecord().updated_at")
+        changed = self.runtime.service.save_employee(
+            {
+                "employee_id": self.runtime.employee_id,
+                "name": "Synthetic other operator",
+                "position": "Other operator change",
+            }
+        )["employee"]
+        # A background update of the shared reference must not upgrade this open draft.
+        self.page.evaluate("e => Object.assign(selectedEmployeeRecord(), e)", changed)
+        with self.page.expect_response("**/api/save_employee") as reply:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(reply.value.status, 409)
+        self.page.evaluate("updateSnapshotStatusLine()")
+        self.assertTrue(self.page.locator('#employeeProfileConflict[role="alert"]').is_visible())
+        self.assertEqual(reply.value.request.post_data_json["expected_employee_updated_at"], before)
+        self.assertEqual(
+            self.page.locator("#employeePositionInput").input_value(), "Synthetic profile draft"
+        )
+        self.assertFalse(self.page.locator("#employeeSaveButton").is_disabled())
+        self.assertEqual(self.writes.count("save_employee"), 1)
+        saved = next(
+            row
+            for row in self.runtime.service.list_employees()["employees"]
+            if row["id"] == self.runtime.employee_id
+        )
+        self.assertEqual(saved["position"], "Other operator change")
+        self.assertEqual(saved["updated_at"], changed["updated_at"])
+
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.page.locator('[data-close="employees"]').click()
+        self.page.locator("#employeesButton").click()
+        self.page.locator(f'[data-employee-id="{self.runtime.employee_id}"]').click()
+        self.assertTrue(self.page.locator("#employeeProfileConflict").is_hidden())
+        self.assertEqual(
+            self.page.locator("#employeePositionInput").input_value(), "Other operator change"
+        )
+        self.page.locator("#employeePositionInput").fill("Reviewed draft")
+        with self.page.expect_response("**/api/save_employee") as accepted:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(accepted.value.status, 200)
+        self.assertEqual(
+            accepted.value.request.post_data_json["expected_employee_updated_at"],
+            changed["updated_at"],
+        )
+        self.assertEqual(self.writes.count("save_employee"), 2)
+
+    def test_deleted_employee_is_not_recreated_from_an_open_editor(self):
+        employee = self.runtime.service.save_employee({"name": "Synthetic temporary"})["employee"]
+        self.load_board()
+        self.page.locator("#employeesButton").click()
+        self.page.locator(f'[data-employee-id="{employee["id"]}"]').click()
+        self.page.locator("#employeePositionInput").fill("Old draft")
+        self.runtime.service.delete_employee({"employee_id": employee["id"]})
+        with self.page.expect_response("**/api/save_employee") as reply:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(reply.value.status, 404)
+        self.assertTrue(self.page.locator("#employeeProfileConflict").is_visible())
+        self.assertEqual(self.writes.count("save_employee"), 1)
+        self.assertEqual(self.page.locator("#employeePositionInput").input_value(), "Old draft")
+        remaining = self.runtime.service.list_employees()["employees"]
+        self.assertNotIn(employee["id"], [e["id"] for e in remaining])
+
     def test_confirmed_profile_delete_does_not_restore_the_removed_employee_fields(self):
         employee = self.runtime.service.save_employee(
             {"name": "Synthetic removable UI employee", "salary_mode": "none"}
