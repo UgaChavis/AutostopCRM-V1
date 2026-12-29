@@ -3575,20 +3575,6 @@ class PrintModuleService(CompletionActCalculationMixin):
             if item.get("name")
         ]
 
-    def _inspection_sheet_missing_fields(self, form: InspectionSheetFormData) -> list[str]:
-        missing: list[str] = []
-        if not _normalize_text(form.client):
-            missing.append("client")
-        if not _normalize_text(form.vehicle):
-            missing.append("vehicle")
-        if not _normalize_text(form.complaint_summary):
-            missing.append("complaint_summary")
-        if not _normalize_text(form.findings):
-            missing.append("findings")
-        if not _normalize_text(form.recommendations):
-            missing.append("recommendations")
-        return missing
-
     def _build_document_context(
         self,
         card: Card,
@@ -3617,12 +3603,13 @@ class PrintModuleService(CompletionActCalculationMixin):
         findings = self._bullet_points(order.note, fallback_source=order.comment)
         recommendations = self._bullet_points(order.comment)
         issue_points = self._bullet_points(order.reason)
-        missing_fields = self._missing_fields(
-            card,
-            order,
-            document=document,
-            works=works,
-            materials=materials,
+        missing_fields = document_policy.missing_document_fields(
+            document.id,
+            card=card,
+            order=order,
+            inspection_form=inspection_form,
+            has_works=bool(works),
+            has_materials=bool(materials),
         )
         inspection_planned_works = self._inspection_sheet_list(inspection_form.planned_works)
         inspection_planned_materials = self._inspection_sheet_list(
@@ -3641,7 +3628,6 @@ class PrintModuleService(CompletionActCalculationMixin):
         if document.id == "inspection_sheet":
             findings = self._inspection_sheet_list(inspection_form.findings)
             recommendations = self._inspection_sheet_list(inspection_form.recommendations)
-            missing_fields = self._inspection_sheet_missing_fields(inspection_form)
         warnings: list[str] = []
         payment_summary = order.payment_summary_value()
         payment_summary_display = {
@@ -3971,56 +3957,6 @@ class PrintModuleService(CompletionActCalculationMixin):
                 else len(materials),
             },
         }
-
-    def _missing_fields(
-        self,
-        card: Card,
-        order: RepairOrder,
-        *,
-        document: PrintDocumentDefinition,
-        works: list[dict[str, Any]],
-        materials: list[dict[str, Any]],
-    ) -> list[str]:
-        missing: list[str] = []
-        regulated_documents = {"invoice_factura", "upd"}
-        internal_documents = {"technical_repair_order"}
-        if document.id not in internal_documents and not _normalize_text(order.client):
-            missing.append("client")
-        if document.id not in {*regulated_documents, *internal_documents} and not _normalize_text(
-            order.phone
-        ):
-            missing.append("phone")
-        if document.id not in {"parts_sale", *regulated_documents} and not _normalize_text(
-            order.vehicle or card.vehicle_display()
-        ):
-            missing.append("vehicle")
-        if document.id not in {"parts_sale", *regulated_documents} and not _normalize_text(
-            order.vin
-        ):
-            missing.append("vin")
-        if document.id in regulated_documents:
-            if not works and not materials:
-                missing.append("line_items")
-            return missing
-        if (
-            document.id in {"repair_order", "invoice", "invoice_factura", "upd", "completion_act"}
-            and not works
-        ):
-            missing.append("works")
-        if (
-            document.id
-            in {
-                "repair_order",
-                "invoice",
-                "invoice_factura",
-                "upd",
-                "completion_act",
-                "parts_sale",
-            }
-            and not materials
-        ):
-            missing.append("materials")
-        return missing
 
     def _bullet_points(self, value: Any, fallback_source: Any = "") -> list[dict[str, str]]:
         text = _normalize_multiline(value, limit=6000) or _normalize_multiline(
