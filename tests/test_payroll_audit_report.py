@@ -227,6 +227,32 @@ class PayrollAuditReportTests(unittest.TestCase):
             [item["code"] for item in issues], ["payroll_ledger_journal_count_mismatch"]
         )
 
+    def test_detects_repeated_ledger_entries_without_a_row_employee(self) -> None:
+        audit = load_payroll_audit_report_module()
+        for kind, field in (
+            ("accrual", "accrual_id"),
+            ("payout", "transaction_id"),
+            ("salary_balance_reset", "balance_reset_id"),
+        ):
+            with self.subTest(kind=kind):
+                row = {
+                    "kind": kind,
+                    "created_at": "18.12.2026 10:00",
+                    "amount_minor": 150,
+                    field: "first",
+                }
+                rows = [row, {**row, field: "second"}, {**row, "amount_minor": 151}]
+                legacy_line = {"kind": "accrual", "amount_minor": 150, "work_name": "Same"}
+                rows.extend([legacy_line, dict(legacy_line)])
+                ledger = {"employee_id": "e1", "journal_rows": rows, "journal_total": len(rows)}
+                self.assertEqual(audit._audit_ledger(ledger, {}), [])
+                rows.append(dict(row))
+                ledger["journal_total"] = len(rows)
+                (issue,) = audit._audit_ledger(ledger, {})
+                self.assertEqual(issue["code"], "payroll_duplicate_ledger_row")
+                self.assertEqual(issue["employee_id"], "e1")
+                self.assertEqual(issue["data"]["duplicate_count"], 2)
+
     def test_build_payroll_audit_default_urlopen_does_not_follow_redirects(self) -> None:
         module = load_payroll_audit_report_module()
         responses = {

@@ -306,15 +306,22 @@ def _detail_duplicate_key(row: dict[str, Any]) -> tuple[str, ...]:
     )
 
 
-def _ledger_duplicate_key(row: dict[str, Any]) -> tuple[str, ...]:
+def _ledger_duplicate_key(row: dict[str, Any], employee_id: str) -> tuple[str, ...]:
+    # Native entries inherit the employee from the ledger. Unidentified
+    # legacy rows can legitimately repeat the same work.
+    entry_id = row.get("accrual_id") or row.get("transaction_id") or row.get("balance_reset_id")
+    amount = row.get(
+        "amount_minor", row.get("amount") or row.get("accrued") or row.get("payment") or ""
+    )
     return (
         str(row.get("kind") or ""),
-        str(row.get("employee_id") or ""),
+        str(row.get("employee_id") or (employee_id if entry_id else "")),
         str(row.get("card_id") or ""),
         str(row.get("repair_order_number") or ""),
         str(row.get("closed_at") or row.get("created_at") or ""),
         str(row.get("work_name") or row.get("material_name") or row.get("note") or ""),
-        str(row.get("amount") or row.get("accrued") or row.get("payment") or ""),
+        str(amount),
+        str(entry_id or ""),
     )
 
 
@@ -812,7 +819,7 @@ def _audit_ledger(ledger: dict[str, Any], employee: dict[str, Any]) -> list[dict
                 },
             )
         )
-    duplicate_counts = Counter(_ledger_duplicate_key(row) for row in journal_rows)
+    duplicate_counts = Counter(_ledger_duplicate_key(row, employee_id) for row in journal_rows)
     for key, count in duplicate_counts.items():
         if count <= 1 or not key[1]:
             continue
