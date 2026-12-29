@@ -320,8 +320,16 @@ function setStatus() {reported++;}
 
     def test_full_card_cache_requires_revision_and_is_bounded(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
-        cache = section(
-            source, "    function cacheFullCard(", "    function boardCardElementsById("
+        cache = (
+            section(source, "    function snapshotCardById(", "    function boardCardElementsById(")
+            + section(
+                source, "    function cardUpdatedAtMs(", "    function pruneCardSeenSuppressions("
+            )
+            + section(
+                source,
+                "    function isNewerCardRevision(",
+                "    function applyCardSeenSuppression(",
+            )
         )
         self.run_node(
             """
@@ -329,7 +337,8 @@ const assert = require('node:assert/strict');
 const FULL_CARD_CACHE_LIMIT = 3;
 const state = {fullCardCache:new Map(),cardFetchInFlight:new Map(),viewerStateGeneration:0};
 let fetches=0;
-async function api() {fetches++; return {card:{id:'archive',updated_at:'new'}};}
+let responseVersion='new';
+async function api() {fetches++; return {card:{id:'archive',updated_at:responseVersion}};}
 function applyCardSeenSuppression(card) {return card;}
 function repairOrderNeedsVerification() {return false;}
 // This harness checks cache ownership; full response validation has separate browser tests.
@@ -350,6 +359,20 @@ function mobileCardHasRequiredFields(card) {return Boolean(card?.id);}
   assert.equal(state.fullCardCache.size,3);
   assert.equal(state.fullCardCache.has('archive'),true);
   assert.equal(state.fullCardCache.has('b'),false);
+  state.archiveCards=[{id:'archive',updated_at:'2026-05-05T12:00:04+00:00'}];
+  responseVersion='2026-05-05T12:00:02+00:00';
+  await assert.rejects(fetchFullCard('archive'), /КАРТОЧКА ИЗМЕНИЛАСЬ/);
+  assert.equal(fetches,3,'one retry at most, even for another stale reply');
+  assert.equal(state.fullCardCache.get('archive').updated_at,'new');
+  assert.equal(state.cardFetchInFlight.size,0);
+  responseVersion='2026-05-05T12:00:06+00:00';
+  assert.equal((await fetchFullCard('archive')).updated_at,responseVersion);
+  assert.equal(fetches,4,'a newer reply does not require another GET');
+  const a = {updated_at:'2026-05-05T12:00:06.123455+00:00'};
+  const b = {updated_at:'2026-05-05T12:00:06.123456+00:00'};
+  assert.equal(isNewerCardRevision(b,a),true,'different revisions within one millisecond');
+  assert.equal(isNewerCardRevision(a,b),false);
+  assert.equal(isNewerCardRevision({updated_at:'2026-05-05T19:00:06.123456+07:00'},b),false);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
         )

@@ -192,6 +192,61 @@ class CardOpenLoadingBrowserTests(UiBrowserTestCase):
             "Synthetic after",
         )
 
+    def test_open_rechecks_a_late_reply_older_than_the_board(self) -> None:
+        for mobile in (False, True):
+            with self.subTest(mobile=mobile):
+                card_id = self.create_card("Synthetic before", source="mcp")
+                self.page.mouse.move(0, 0)
+                self.load_board()
+                held = []
+                reads = []
+
+                def hold_first(route):
+                    reads.append(route.request.method)
+                    if len(reads) == 1:
+                        held.append((route, route.fetch()))
+                    else:
+                        route.continue_()
+
+                self.page.route("**/api/get_card?**", hold_first)
+                if mobile:
+                    self.page.set_viewport_size({"width": 700, "height": 900})
+                    self.page.wait_for_function("state.mobileLite")
+                    self.page.evaluate(
+                        "id => { state.mobileCardWriteVerificationPending.add(id); }", card_id
+                    )
+                    self.page.locator(f'[data-mobile-card-id="{card_id}"]').evaluate(
+                        "element => element.click()"
+                    )
+                else:
+                    self.page.locator(
+                        f'.card[data-card-id="{card_id}"]:not([data-virtual-card="true"])'
+                    ).evaluate("element => element.click()")
+                self.wait_for_held_responses(held, 1)
+                self.assertEqual(len(held), 1)
+                route, response = held.pop()
+                self.assertEqual(response.status, 200)
+                before = self.stored_card(card_id)["updated_at"]
+                self.runtime.service.update_card(
+                    {"card_id": card_id, "title": "Synthetic after", "source": "mcp"}
+                )
+                self.page.evaluate("refreshSnapshot(true)")
+                latest = self.page.evaluate("id => snapshotCardById(id).updated_at", card_id)
+                self.assertNotEqual(latest, before)
+                self.assertTrue(self.stored_card(card_id)["is_unread"])
+                route.fulfill(response=response)
+                self.page.wait_for_function(
+                    "id => state.activeCardIsFull && state.activeCard?.id === id", arg=card_id
+                )
+                self.page.unroute("**/api/get_card?**")
+                self.assertEqual(self.page.evaluate("state.activeCard.updated_at"), latest)
+                self.assertEqual(self.page.evaluate("state.activeCard.title"), "Synthetic after")
+                self.assertEqual(
+                    self.page.evaluate("id => state.fullCardCache.get(id)?.updated_at", card_id),
+                    latest,
+                )
+                self.assertEqual(reads, ["GET", "GET"])
+
     def test_repeated_open_without_cancel_deduplicates_the_same_read(self) -> None:
         card_id = self.create_card("Synthetic shared request")
         self.load_board()

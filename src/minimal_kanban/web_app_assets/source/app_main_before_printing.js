@@ -6594,7 +6594,8 @@
         const requiresFresh = state.mobileCardWriteVerificationPending.has(normalizedCardId);
         let fullCard;
         if (requiresFresh) {
-          const data = await api('/api/get_card?include_attachment_status=0&card_id=' + encodeURIComponent(normalizedCardId));
+          const data = await readCardForOpen(normalizedCardId, isCurrent);
+          if (!isCurrent()) return null;
           fullCard = data?.card ? applyCardSeenSuppression({
             ...data.card, read_warnings: Array.isArray(data.read_warnings) ? data.read_warnings.slice() : [],
           }) : null;
@@ -15283,13 +15284,19 @@
       });
     }
 
-    function incomingCardIsNewerThanSuppression(card, suppression) {
+    function isNewerCardRevision(card, previous) {
       const incomingUpdatedAt = String(card?.updated_at || '').trim();
-      const suppressedUpdatedAt = String(suppression?.updated_at || '').trim();
+      const previousUpdatedAt = String(previous?.updated_at || '').trim();
+      if (incomingUpdatedAt === previousUpdatedAt) return false;
       const incomingMs = cardUpdatedAtMs(incomingUpdatedAt);
-      const suppressedMs = cardUpdatedAtMs(suppressedUpdatedAt);
-      if (incomingMs && suppressedMs) return incomingMs > suppressedMs;
-      if (incomingUpdatedAt && suppressedUpdatedAt) return incomingUpdatedAt > suppressedUpdatedAt;
+      const previousMs = cardUpdatedAtMs(previousUpdatedAt);
+      if (incomingMs && previousMs) {
+        if (incomingMs !== previousMs) return incomingMs > previousMs;
+        // Server revisions include microseconds. Date.parse keeps only milliseconds.
+        const micros = value => (value.match(/\.\d{3}(\d{1,3})/)?.[1] || '').padEnd(3, '0');
+        return micros(incomingUpdatedAt) > micros(previousUpdatedAt);
+      }
+      if (incomingUpdatedAt && previousUpdatedAt) return incomingUpdatedAt > previousUpdatedAt;
       return false;
     }
 
@@ -15303,7 +15310,7 @@
         state.cardSeenSuppressions.delete(cardId);
         return card;
       }
-      if (incomingCardIsNewerThanSuppression(card, suppression)) {
+      if (isNewerCardRevision(card, suppression)) {
         state.cardSeenSuppressions.delete(cardId);
         return card;
       }
@@ -15472,7 +15479,8 @@
         return fetchFullCard(normalizedCardId, normalizedExpectedUpdatedAt);
       }
       let request = null;
-      request = api('/api/get_card?include_attachment_status=0&card_id=' + encodeURIComponent(normalizedCardId))
+      request = readCardForOpen(normalizedCardId, () => viewerStateGeneration === state.viewerStateGeneration
+        && state.cardFetchInFlight.get(normalizedCardId) === request)
         .then((data) => {
           if (viewerStateGeneration !== state.viewerStateGeneration) return null;
           if (!isFullCard(data?.card)) {
@@ -15503,6 +15511,18 @@
       state.cardFetchInFlight.set(normalizedCardId, request);
       request.expectedUpdatedAt = normalizedExpectedUpdatedAt;
       return request;
+    }
+
+    async function readCardForOpen(normalizedCardId, isCurrent) {
+      // A board refresh can overtake a slow GET. Retry once before showing or caching the older card.
+      const read = () => api('/api/get_card?include_attachment_status=0&card_id=' + encodeURIComponent(normalizedCardId));
+      const outdated = (card) => card?.id === normalizedCardId && isCurrent()
+        && isNewerCardRevision(snapshotCardById(normalizedCardId), card);
+      const data = await read();
+      if (!outdated(data?.card)) return data;
+      const fresh = await read();
+      if (outdated(fresh?.card)) throw new Error('КАРТОЧКА ИЗМЕНИЛАСЬ. ОТКРОЙТЕ ЕЁ ПОВТОРНО.');
+      return fresh;
     }
 
     function boardCardElementsById(cardId) {
