@@ -8,6 +8,9 @@ from typing import Any
 from .errors import PrintModuleError
 from .models import InspectionSheetFormData, PrintModuleSettings, PrintTemplateRecord
 
+_INSPECTION_ROW_FIELDS = frozenset({"planned_work_rows", "planned_material_rows"})
+_INSPECTION_SCALAR_FIELDS = InspectionSheetFormData().to_dict().keys() - _INSPECTION_ROW_FIELDS
+
 
 def print_store_unavailable(path: Path) -> PrintModuleError:
     return PrintModuleError(
@@ -63,9 +66,8 @@ def validate_template_record(payload: Any, path: Path) -> PrintTemplateRecord:
 
 def validate_inspection_form(payload: Any, path: Path) -> None:
     require_store_shape(isinstance(payload, dict), path)
-    row_fields = {"planned_work_rows", "planned_material_rows"}
-    _scalar_fields(payload, InspectionSheetFormData().to_dict().keys() - row_fields, path)
-    for name in row_fields & payload.keys():
+    _scalar_fields(payload, _INSPECTION_SCALAR_FIELDS, path)
+    for name in _INSPECTION_ROW_FIELDS & payload.keys():
         rows = payload[name]
         # Older textual-only forms use blank/null here; row lists also support
         # legacy string entries. Preserve both representations.

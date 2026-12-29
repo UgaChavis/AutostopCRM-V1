@@ -1838,25 +1838,36 @@ class PrintModuleService(CompletionActCalculationMixin):
     ) -> list[dict[str, Any]]:
         selected_templates = self._normalized_template_selection_map(selected_template_ids)
         normalized_overrides = self._normalized_template_override_map(template_overrides)
-        return validate_document_batch(
-            [
+        # Use the same form and templates for every document in this request.
+        template_map = None
+        inspection_form = None
+        documents = []
+        for document_id in selected_ids:
+            document = self._document_definition(document_id)
+            if template_map is None and not document_policy.is_template_locked(document_id):
+                template_map = self._templates_by_document_type(settings=settings)
+            template = self._resolve_template(
+                document_type=document_id,
+                template_id=selected_templates.get(document_id, ""),
+                settings=settings,
+                templates=template_map.get(document_id, []) if template_map is not None else None,
+            )
+            if inspection_form is None:
+                inspection_form = self._load_inspection_sheet_form(card, order)
+            documents.append(
                 self._rendered_document_payload(
                     card,
                     order,
-                    self._document_definition(document_id),
-                    self._resolve_template(
-                        document_type=document_id,
-                        template_id=selected_templates.get(document_id, ""),
-                        settings=settings,
-                    ),
+                    document,
+                    template,
                     client=client,
                     settings=settings,
+                    inspection_form=inspection_form,
                     template_overrides=normalized_overrides,
                     document_overrides=document_overrides,
                 )
-                for document_id in selected_ids
-            ]
-        )
+            )
+        return validate_document_batch(documents)
 
     def _rendered_document_payload(
         self,
@@ -1867,6 +1878,7 @@ class PrintModuleService(CompletionActCalculationMixin):
         *,
         client: ClientProfile | None,
         settings: PrintModuleSettings,
+        inspection_form: InspectionSheetFormData,
         template_overrides: dict[str, str] | None,
         document_overrides: dict[str, Any] | None,
     ) -> dict[str, Any]:
@@ -1891,6 +1903,7 @@ class PrintModuleService(CompletionActCalculationMixin):
             document=document,
             settings=settings,
             client=client,
+            inspection_form=inspection_form,
             document_overrides=document_overrides,
         )
         context["rounding_notes_html"] = rounding_notes_html(document, context)
@@ -3584,6 +3597,7 @@ class PrintModuleService(CompletionActCalculationMixin):
         document: PrintDocumentDefinition,
         settings: PrintModuleSettings,
         client: ClientProfile | None = None,
+        inspection_form: InspectionSheetFormData | None = None,
         document_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         works = [
@@ -3598,7 +3612,8 @@ class PrintModuleService(CompletionActCalculationMixin):
         base_line_items = [
             {**item, "index": index + 1} for index, item in enumerate(works + materials)
         ]
-        inspection_form = self._load_inspection_sheet_form(card, order)
+        if inspection_form is None:
+            inspection_form = self._load_inspection_sheet_form(card, order)
         findings = self._bullet_points(order.note, fallback_source=order.comment)
         recommendations = self._bullet_points(order.comment)
         issue_points = self._bullet_points(order.reason)

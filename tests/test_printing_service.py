@@ -629,6 +629,49 @@ class PrintingServiceTests(unittest.TestCase):
             ):
                 self.assertEqual(printing_service_module._brand_logo_data_uri(), "")
 
+    def test_document_batch_reads_one_form_and_template_set_per_request(self) -> None:
+        ids = ["technical_repair_order", "repair_order", "inspection_sheet", "invoice"]
+        for client in ("First inspection", "Next inspection"):
+            template = self.service.save_template(
+                document_type="inspection_sheet",
+                name=client,
+                content="<p>{{inspection_sheet.client_display}}</p>",
+            )["template"]
+            self.service.save_inspection_sheet_form(self.card, form_data={"client": client})
+            with (
+                patch.object(
+                    self.service,
+                    "_read_custom_templates",
+                    wraps=self.service._read_custom_templates,
+                ) as templates,
+                patch.object(
+                    self.service,
+                    "_read_inspection_sheet_form_map",
+                    wraps=self.service._read_inspection_sheet_form_map,
+                ) as forms,
+            ):
+                preview = self.service.preview_documents(
+                    self.card,
+                    selected_document_ids=ids,
+                    selected_template_ids={"inspection_sheet": template["id"]},
+                )
+
+            self.assertEqual([item["id"] for item in preview["documents"]], ids)
+            self.assertEqual(preview["documents"][2]["template"]["id"], template["id"])
+            self.assertIn(client, preview["documents"][2]["pages"][0]["html"])
+            templates.assert_called_once()
+            forms.assert_called_once()
+
+    def test_locked_batch_skips_unusable_custom_templates_until_needed(self) -> None:
+        self.service._templates_path.write_bytes(b"[")
+        ids = ["technical_repair_order", "completion_act"]
+        preview = self.service.preview_documents(self.card, selected_document_ids=ids)
+        self.assertEqual([item["id"] for item in preview["documents"]], ids)
+        with self.assertRaises(PrintModuleError) as caught:
+            self.service.preview_documents(self.card, selected_document_ids=[*ids, "invoice"])
+        self.assertEqual(caught.exception.code, "print_store_unavailable")
+        self.assertEqual(self.service._templates_path.read_bytes(), b"[")
+
     def test_preview_returns_selected_documents_and_missing_fields(self) -> None:
         preview = self.service.preview_documents(
             self.card,
