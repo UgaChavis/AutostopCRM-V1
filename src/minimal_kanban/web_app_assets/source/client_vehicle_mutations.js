@@ -115,25 +115,35 @@
         return;
       }
       const normalizedKey = String(key || '').trim();
+      const feedback = Array.from(els.clientVehiclesList?.querySelectorAll('[data-client-vehicle-editor]') || [])
+        .find((form) => form.getAttribute('data-client-vehicle-editor') === normalizedKey)
+        ?.querySelector('[data-client-vehicle-feedback]');
+      function showVehicleError(message) {
+        setStatus(message, true);
+        if (feedback?.isConnected) {
+          feedback.textContent = message;
+          feedback.hidden = false;
+        }
+      }
       const currentVehicle = normalizedKey === '__new__' ? null : findActiveClientVehicle(normalizedKey);
       if (normalizedKey !== '__new__' && !currentVehicle) {
-        setStatus('АВТОМОБИЛЬ НЕ НАЙДЕН В ПРОФИЛЕ. ПРОВЕРЬТЕ ДАННЫЕ; ЧЕРНОВИК СОХРАНЁН.', true);
+        showVehicleError('АВТОМОБИЛЬ НЕ НАЙДЕН В ПРОФИЛЕ. ПРОВЕРЬТЕ ДАННЫЕ; ЧЕРНОВИК СОХРАНЁН.');
         return;
       }
       const payload = readClientVehicleEditorPayload(normalizedKey);
       const checkpoint = state.clientVehicleMutationCheckpoint;
       const pending = Boolean(checkpoint?.uncertain || checkpoint?.confirmedResult);
       if (currentVehicle?.card_id && !pending) {
-        setStatus('ИЗМЕНИТЕ АВТОМОБИЛЬ В СВЯЗАННОЙ КАРТОЧКЕ. ЧЕРНОВИК СОХРАНЁН.', true);
+        showVehicleError('ИЗМЕНИТЕ АВТОМОБИЛЬ В СВЯЗАННОЙ КАРТОЧКЕ. ЧЕРНОВИК СОХРАНЁН.');
         return;
       }
       if (currentVehicle && !currentVehicle.card_id && !pending
           && ['vehicle', 'vin', 'license_plate'].some((field) => String(currentVehicle[field] || '').trim() && !payload[field])) {
-        setStatus('ОЧИСТКА ПОЛЕЙ АВТОМОБИЛЯ ПОКА НЕДОСТУПНА. ИЗМЕНЕНИЯ НЕ СОХРАНЕНЫ.', true);
+        showVehicleError('ОЧИСТКА ПОЛЕЙ АВТОМОБИЛЯ ПОКА НЕДОСТУПНА. ИЗМЕНЕНИЯ НЕ СОХРАНЕНЫ.');
         return;
       }
       if (!pending && !payload.vehicle && !payload.vin && !payload.license_plate) {
-        setStatus('ЗАПОЛНИТЕ МОДЕЛЬ, VIN ИЛИ ГОСНОМЕР АВТОМОБИЛЯ.', true);
+        showVehicleError('ЗАПОЛНИТЕ МОДЕЛЬ, VIN ИЛИ ГОСНОМЕР АВТОМОБИЛЯ.');
         return;
       }
       const body = {
@@ -144,9 +154,6 @@
       if (currentVehicle?.id && !currentVehicle?.card_id) body.client_vehicle_id = currentVehicle.id;
       const context = beginClientMutation();
       if (!context) return;
-      const feedback = Array.from(els.clientVehiclesList?.querySelectorAll('[data-client-vehicle-editor]') || [])
-        .find((form) => form.getAttribute('data-client-vehicle-editor') === normalizedKey)
-        ?.querySelector('[data-client-vehicle-feedback]');
       if (context.isCurrent() && feedback) {
         feedback.textContent = '';
         feedback.hidden = true;
@@ -179,13 +186,7 @@
           if (effect && state.clientCandidateVehicleEffects.get(effect.key) === effect
               && state.clientVehicleMutationCheckpoint?.effect === effect) state.clientVehicleMutationCheckpoint.uncertain = true;
         }
-        if (context.isCurrent()) {
-          setStatus(error.message, true);
-          if (feedback?.isConnected) {
-            feedback.textContent = error.message;
-            feedback.hidden = false;
-          }
-        }
+        if (context.isCurrent()) showVehicleError(error.message);
       } finally {
         finishClientMutation(context);
       }

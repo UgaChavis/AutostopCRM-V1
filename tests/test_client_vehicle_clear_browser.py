@@ -1,7 +1,10 @@
 """Unsupported vehicle field clearing must not be reported as saved."""
 
 from tests.browser_ui_support import UiBrowserTestCase
-from tests.client_vehicle_browser_support import await_client_vehicle_action
+from tests.client_vehicle_browser_support import (
+    await_client_vehicle_action,
+    vehicle_warning_after_board_refresh,
+)
 
 
 class ClientVehicleClearBrowserTests(UiBrowserTestCase):
@@ -40,7 +43,7 @@ class ClientVehicleClearBrowserTests(UiBrowserTestCase):
                 self.assertEqual(self.page.locator(selector).input_value(), "")
                 self.assertIn(
                     "ОЧИСТКА ПОЛЕЙ АВТОМОБИЛЯ ПОКА НЕДОСТУПНА",
-                    self.page.locator("#statusLine").inner_text(),
+                    vehicle_warning_after_board_refresh(self.page),
                 )
                 self.assertEqual(self.writes.count("upsert_client_vehicle"), 0)
                 self.page.locator(selector).fill(original)
@@ -60,6 +63,9 @@ class ClientVehicleClearBrowserTests(UiBrowserTestCase):
         self.assertEqual(current[0]["id"], vehicle["id"])
         self.assertNotEqual(current[0]["license_plate"], vehicle["license_plate"])
         self.page.click("#clientVehicleAddButton")
+        await_client_vehicle_action(self.page)
+        self.assertIn("ЗАПОЛНИТЕ МОДЕЛЬ", vehicle_warning_after_board_refresh(self.page))
+        self.assertEqual(self.writes.count("upsert_client_vehicle"), 1)
         self.page.locator('[data-client-vehicle-field="vehicle"]').fill("SYNTHETIC NEW CAR")
         with self.page.expect_response("**/api/upsert_client_vehicle") as response:
             await_client_vehicle_action(self.page)
@@ -102,7 +108,7 @@ class ClientVehicleClearBrowserTests(UiBrowserTestCase):
                 self.page.locator(f'[data-client-vehicle-field="{field}"]').input_value(), ""
             )
         self.assertIn(
-            "ПРЕДЫДУЩАЯ ЗАПИСЬ ПОДТВЕРЖДЕНА", self.page.locator("#statusLine").inner_text()
+            "ПРЕДЫДУЩАЯ ЗАПИСЬ ПОДТВЕРЖДЕНА", vehicle_warning_after_board_refresh(self.page)
         )
         current = self.runtime.service.get_client({"client_id": client["id"]})["client"][
             "vehicles"

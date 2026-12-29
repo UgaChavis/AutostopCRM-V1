@@ -1,7 +1,10 @@
 """Editing a card-derived vehicle must not silently create a separate copy."""
 
 from tests.browser_ui_support import UiBrowserTestCase
-from tests.client_vehicle_browser_support import await_client_vehicle_action
+from tests.client_vehicle_browser_support import (
+    await_client_vehicle_action,
+    vehicle_warning_after_board_refresh,
+)
 
 
 class ClientVehicleCardSourceBrowserTests(UiBrowserTestCase):
@@ -74,7 +77,7 @@ class ClientVehicleCardSourceBrowserTests(UiBrowserTestCase):
         )
         self.assertIn(
             "ИЗМЕНИТЕ АВТОМОБИЛЬ В СВЯЗАННОЙ КАРТОЧКЕ",
-            self.page.locator("#statusLine").inner_text(),
+            vehicle_warning_after_board_refresh(self.page),
         )
         self.assertEqual(
             self.runtime.service.get_client({"client_id": client["id"]})["client"]["vehicles"], []
@@ -95,7 +98,7 @@ class ClientVehicleCardSourceBrowserTests(UiBrowserTestCase):
             self.page.locator('[data-client-vehicle-field="license_plate"]').input_value(),
             "B234BB77",
         )
-        self.assertIn("НЕ ПОДТВЕРЖДЁН", self.page.locator("#statusLine").inner_text())
+        self.assertIn("НЕ ПОДТВЕРЖДЁН", vehicle_warning_after_board_refresh(self.page))
 
     def test_confirmed_candidate_can_be_refreshed_without_second_post(self):
         client, card, _ = self.open_candidate()
@@ -133,7 +136,7 @@ class ClientVehicleCardSourceBrowserTests(UiBrowserTestCase):
             self.page.locator('[data-client-vehicle-field="license_plate"]').input_value(),
             "B234BB77",
         )
-        self.assertIn("ДРУГОМУ АВТОМОБИЛЮ", self.page.locator("#statusLine").inner_text())
+        self.assertIn("ДРУГОМУ АВТОМОБИЛЮ", vehicle_warning_after_board_refresh(self.page))
         self.assertTrue(
             self.page.evaluate("Boolean(state.clientVehicleMutationCheckpoint.confirmedResult)")
         )
