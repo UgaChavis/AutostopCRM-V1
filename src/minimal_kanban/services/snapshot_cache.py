@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..storage.json_store import StateFileSignature
 
 SNAPSHOT_CACHE_MAX_ENTRIES = 32
+_REVISION_CARD_BATCH = 32
 COMPACT_SNAPSHOT_CACHE_TTL_SECONDS = 1.5
 _SNAPSHOT_HEAVY_KEYS = ("columns", "cards", "archive", "stickies", "settings")
 
@@ -184,10 +185,10 @@ def build_snapshot_revision(
             "has_unseen_update": card.has_unseen_update_for(viewer_username),
         }
 
-    revision_payload = {
+    fields: dict[str, Any] = {
         "columns": [column.to_dict() for column in columns],
-        "cards": [card_signature(card) for card in cards],
-        "archive": [card_signature(card) for card in archive],
+        "cards": cards,
+        "archive": archive,
         "stickies": [sticky.to_storage_dict() for sticky in stickies],
         "settings": dict(settings),
         "viewer_username": str(viewer_username or ""),
@@ -195,5 +196,31 @@ def build_snapshot_revision(
         "include_archive": include_archive,
         "archive_limit": archive_limit,
     }
-    serialized = json_dumps(revision_payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha1(serialized.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+    def encode(value: Any) -> bytes:
+        # The top-level object already occupies one of the eight JSON levels.
+        return json_dumps(value, sort_keys=True, separators=(",", ":"), safe_depth=7).encode(
+            "utf-8"
+        )
+
+    # Keep the exact sorted JSON byte stream used by all existing tabs.
+    digest = hashlib.sha1(b"{", usedforsecurity=False)
+    for index, key in enumerate(sorted(fields)):
+        if index:
+            digest.update(b",")
+        digest.update(encode(key))
+        digest.update(b":")
+        if key not in ("cards", "archive"):
+            digest.update(encode(fields[key]))
+            continue
+        digest.update(b"[")
+        items = fields[key]
+        for start in range(0, len(items), _REVISION_CARD_BATCH):
+            if start:
+                digest.update(b",")
+            # Retain only one batch of storage projections and sanitized rows.
+            group = items[start : start + _REVISION_CARD_BATCH]
+            digest.update(encode([card_signature(card) for card in group])[1:-1])
+        digest.update(b"]")
+    digest.update(b"}")
+    return digest.hexdigest()

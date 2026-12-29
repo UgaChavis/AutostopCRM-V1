@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -9,6 +10,7 @@ import unittest
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from copy import copy
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -26,6 +28,7 @@ from minimal_kanban.services.snapshot_cache import (  # noqa: E402
     SNAPSHOT_CACHE_MAX_ENTRIES,
     PreparedSnapshotData,
     SnapshotResponseCache,
+    build_snapshot_revision,
 )
 from minimal_kanban.storage import json_store  # noqa: E402
 from minimal_kanban.storage.json_store import JsonStore, StateWriteConflictError  # noqa: E402
@@ -130,6 +133,69 @@ class SnapshotCacheTests(unittest.TestCase):
             {"employee_id": employee["id"], "month": "2026-11"}
         )
         self.assertEqual(report["totals"]["shift_accrual_total_minor"], 12345)
+
+    def test_revision_encodes_large_views_in_batches_without_changing_the_digest(self):
+        self._create_card()
+        template = self.store.read_bundle()["cards"][0]
+        viewer = "  ALICE "
+        rows = []
+        for i in range(131):
+            card = copy(template)
+            card.id = f"тест-{i}"
+            card.seen_by_users = {"ALICE": card.updated_at} if i % 2 else {}
+            rows.append(card)
+
+        def project(row):
+            return {"id": row["id"], "nested": [[[{"flag": True}]]], "amount": float("nan")}
+
+        counts = {card.id: i for i, card in enumerate(rows)}
+
+        def signature(card):
+            return {
+                "card": project(card.to_storage_dict()),
+                "events_count": counts[card.id],
+                "viewer_seen_at": card.seen_by_users.get("ALICE", ""),
+                "has_unseen_update": card.has_unseen_update_for(viewer),
+            }
+
+        options = dict(
+            columns=[],
+            stickies=[],
+            settings={"note": 'Проверка "}],[', "values": [1, float("inf")]},
+            viewer_username=viewer,
+            compact_cards=True,
+            include_archive=True,
+            archive_limit=150,
+        )
+        for split in (0, 32, 65, len(rows)):
+            cards, archive = rows[:split], rows[split:]
+            whole = snapshot_service_module._json_dumps(
+                dict(
+                    options,
+                    cards=list(map(signature, cards)),
+                    archive=list(map(signature, archive)),
+                ),
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            lengths = []
+
+            def dumps(value, **kwargs):
+                part = snapshot_service_module._json_dumps(value, **kwargs)
+                lengths.append(len(part))
+                return part
+
+            actual = build_snapshot_revision(
+                **options,
+                cards=cards,
+                archive=archive,
+                event_counts=counts,
+                card_projection=project,
+                json_dumps=dumps,
+            )
+            expected = hashlib.sha1(whole.encode(), usedforsecurity=False).hexdigest()
+            self.assertEqual(actual, expected)
+            self.assertLess(max(lengths), len(whole) // 2)
 
     def test_repeated_revision_uses_cached_revision(self) -> None:
         view = self._compact_view()
