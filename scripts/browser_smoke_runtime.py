@@ -10,6 +10,7 @@ import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -152,6 +153,29 @@ def _start_api_transactionally(api: ApiServer) -> None:
         raise
 
 
+def _seed_journal(service: CardService, cashbox_id: str) -> None:
+    # This disposable service has no readers until the API starts. Run the real
+    # commands against one draft and persist the synthetic history once.
+    draft = service._read_bundle_for_update("cashboxes")
+    with (
+        patch.object(service, "_read_bundle_for_update", return_value=draft),
+        patch.object(service, "_save_bundle", return_value=None),
+    ):
+        for index in range(260):
+            service.create_cash_transaction(
+                {
+                    "cashbox_id": cashbox_id,
+                    "direction": "income" if index % 3 else "expense",
+                    "amount": str(10 + index),
+                    "note": f"Smoke journal batch {index:03d}",
+                    "actor_name": "SMOKE",
+                }
+            )
+    service._save_bundle(
+        draft, columns=draft["columns"], cards=draft["cards"], events=draft["events"]
+    )
+
+
 def _build_temp_runtime(
     temp_dir: tempfile.TemporaryDirectory[str],
     *,
@@ -183,16 +207,7 @@ def _build_temp_runtime(
             "actor_name": "SMOKE",
         }
     )
-    for index in range(260):
-        service.create_cash_transaction(
-            {
-                "cashbox_id": cashbox["id"],
-                "direction": "income" if index % 3 else "expense",
-                "amount": str(10 + index),
-                "note": f"Smoke journal batch {index:03d}",
-                "actor_name": "SMOKE",
-            }
-        )
+    _seed_journal(service, cashbox["id"])
     card = service.create_card(
         {
             "vehicle": "Toyota Smoke",

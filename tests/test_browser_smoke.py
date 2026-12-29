@@ -5,8 +5,9 @@ import io
 import json
 import sys
 import unittest
-from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
+from contextlib import asynccontextmanager, closing, redirect_stderr, redirect_stdout
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock, call, patch
 
@@ -511,6 +512,43 @@ class BrowserSmokeScriptTests(unittest.TestCase):
                     with self.assertRaises(AssertionError):
                         asyncio.run(module.run_temp_smoke(profile=module.PROFILE_CORE))
             self.assertTrue(runtime.closed)
+
+    def test_journal_fixture_persists_all_commands_and_audit_in_one_write(self) -> None:
+        load_browser_smoke_module()
+        module = sys.modules["browser_smoke_runtime"]
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            logger = module._logger()
+            with closing(module.JsonStore(path, logger)) as store:
+                service = module.CardService(store, logger)
+                box = service.create_cashbox({"name": "Synthetic journal"})["cashbox"]["id"]
+                with patch.object(store, "_write_state", wraps=store._write_state) as write:
+                    module._seed_journal(service, box)
+                    write.assert_called_once()
+                service.create_cash_transaction(
+                    {"cashbox_id": box, "amount": "1", "direction": "income", "note": "After seed"}
+                )
+            with closing(module.JsonStore(path, logger)) as fresh:
+                bundle = fresh.read_bundle()
+
+        rows = sorted(bundle["cash_transactions"], key=lambda row: row.registration_seq)
+        self.assertEqual(len(rows), 261)
+        self.assertEqual(rows[-1].note, "After seed")
+        self.assertEqual(len({row.registration_seq for row in rows}), len(rows))
+        expected = {
+            f"Smoke journal batch {i:03d}": ("income" if i % 3 else "expense", (10 + i) * 100)
+            for i in range(260)
+        }
+        self.assertEqual(
+            {row.note: (row.direction, row.amount_minor) for row in rows[:-1]}, expected
+        )
+        audit = [
+            e.details
+            for e in bundle["events"]
+            if e.action == "cash_transaction_created" and e.actor_name == "SMOKE"
+        ]
+        self.assertEqual(len(audit), 260)
+        self.assertEqual({d["note"]: (d["direction"], d["amount_minor"]) for d in audit}, expected)
 
     def test_temp_runtime_builder_failure_cleans_temporary_directory(self) -> None:
         load_browser_smoke_module()
