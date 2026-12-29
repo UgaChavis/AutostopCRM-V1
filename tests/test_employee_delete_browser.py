@@ -217,3 +217,81 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function("!state.employeeEditOperation")
         self.assertFalse(self.page.evaluate("id=>state.employees.some(e=>e.id===id)", employee_id))
         self.assertEqual(self.writes.count("delete_employee"), 1)
+
+    def test_delete_receipt_for_another_employee_cannot_confirm_the_action(self):
+        employee_id = self.open_target()
+        self.page.route(
+            "**/api/delete_employee",
+            lambda route: route.fulfill(
+                json={
+                    "ok": True,
+                    "data": {"deleted": True, "employee_id": "other", "employees": []},
+                }
+            ),
+        )
+        self.page.locator("#employeeDeleteButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(self.page.evaluate("state.activeEmployeeId"), employee_id)
+        self.assertTrue(self.page.evaluate("id=>state.employees.some(e=>e.id===id)", employee_id))
+        self.assertEqual(self.writes.count("delete_employee"), 1)
+
+    def test_incomplete_delete_reply_recovers_only_by_reading_the_full_list(self):
+        other = self.runtime.service.save_employee(
+            {"name": "Synthetic remaining employee", "salary_mode": "none"}
+        )["employee"]
+        employee_id = self.open_target()
+
+        def truncate(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            receipt = response.json()
+            del receipt["data"]["employees"]
+            route.fulfill(json=receipt)
+
+        self.page.route("**/api/delete_employee", truncate)
+        self.page.locator("#employeeDeleteButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        ids = self.page.evaluate("state.employees.map(e => e.id)")
+        self.assertIn(other["id"], ids)
+        self.assertNotIn(employee_id, ids)
+        self.assertEqual(self.writes.count("delete_employee"), 1)
+
+    def test_another_month_cannot_confirm_a_lost_delete_reply(self):
+        employee_id = self.open_target()
+        self.page.route("**/api/delete_employee", lambda route: route.abort("failed"))
+
+        def wrong_month(route):
+            payload = route.fetch().json()
+            payload["data"].update(employees=[], month="1998-02", summary=[], detail_rows=[])
+            route.fulfill(json=payload)
+
+        self.page.route("**/api/list_employees?**", wrong_month)
+        self.page.locator("#employeeDeleteButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(self.page.evaluate("state.activeEmployeeId"), employee_id)
+        self.assertTrue(self.page.evaluate("id=>state.employees.some(e=>e.id===id)", employee_id))
+        self.assertEqual(self.writes.count("delete_employee"), 1)
+
+    def test_references_only_read_cannot_confirm_a_lost_delete_reply(self):
+        self.open_target()
+        held = []
+        self.page.route("**/api/get_operator_profile*", lambda route: held.append(route))
+        self.page.route("**/api/delete_employee", lambda route: route.abort("failed"))
+
+        def abbreviated(route):
+            payload = route.fetch().json()
+            payload["data"].update(employees=[], meta={"references_only": True})
+            route.fulfill(json=payload)
+
+        self.page.route("**/api/list_employees?**", abbreviated)
+        try:
+            with self.page.expect_request("**/api/get_operator_profile*"):
+                self.page.locator("#employeeDeleteButton").click()
+            self.page.wait_for_function(
+                "!operatorCanViewEmployees() && !state.activeEmployeeId && !state.employees.length"
+            )
+            self.assertTrue(self.page.locator("#employeesModal").is_hidden())
+            self.assertEqual(self.writes.count("delete_employee"), 1)
+        finally:
+            for request in held:
+                request.continue_()

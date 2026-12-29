@@ -63,6 +63,8 @@ function fixture() {
   return {context,state,els,requests,statuses,renders,timers};
 }
 const reply = {transaction:{id:'receipt-a'},accrual:{id:'accrual-a'},employee:{id:'a'},employees:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],ledger:{balance_minor:0,balance_revision:'r2'}};
+const deleteReply = {deleted:true,employee_id:'a',employees:[{id:'b',name:'Bob',updated_at:'v2'}]};
+const resolveCurrent = request=>request.resolve(request.path==='/api/delete_employee' ? deleteReply : reply);
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function switchViewer(f) {
   f.state.viewerStateGeneration++; f.state.operatorSessionToken='B';
@@ -111,10 +113,10 @@ const handlers = {handleEmployeeSalaryReset:3,handleEmployeeSalaryActionConfirm:
 for (const [name,steps] of Object.entries(handlers)) {
   for (let staleAt=0;staleAt<steps;staleAt++) for (const reject of [false,true]) {
     const f=fixture(), pending=f.context[name]();
-    for(let index=0;index<staleAt;index++){assert.ok(f.requests[index],name+': missing read '+index); f.requests[index].resolve(reply); await tick();}
+    for(let index=0;index<staleAt;index++){assert.ok(f.requests[index],name+': missing read '+index); resolveCurrent(f.requests[index]); await tick();}
     assert.ok(f.requests[staleAt],name+': missing pending '+staleAt);
     switchViewer(f);
-    if(reject) f.requests[staleAt].reject(new Error('old A error')); else f.requests[staleAt].resolve(reply);
+    if(reject) f.requests[staleAt].reject(new Error('old A error')); else resolveCurrent(f.requests[staleAt]);
     await tick();
     assert.equal(f.requests.length,staleAt+1,name+': continued a stale request chain');
     await pending;
@@ -191,7 +193,7 @@ for(const name of ['handleEmployeeSalaryReset','handleEmployeeSalaryActionConfir
   const f=fixture(); let completed=false; const pending=f.context[name]().then(()=>completed=true);
   let resolved=0;
   for(let step=0;step<10 && !completed;step++) {
-    while(resolved<f.requests.length) f.requests[resolved++].resolve(reply);
+    while(resolved<f.requests.length) resolveCurrent(f.requests[resolved++]);
     await tick();
   }
   assert.equal(completed,true,name+': did not complete'); await pending;
@@ -204,6 +206,32 @@ for(const name of ['handleEmployeeSalaryReset','handleEmployeeSalaryActionConfir
   const f=fixture(), pending=f.context[name](); f.requests[0].reject(Object.assign(new Error('current failure'), {status:422})); await pending;
   assert.deepEqual(f.statuses,['current failure']); assert.equal(f.state.employeeSalaryResetPending,false);
   for(const key of ['employeeSalaryActionConfirmButton','employeeSalaryAdvanceConfirmButton','employeeShiftAccrualConfirmButton']) assert.equal(f.els[key].disabled,false);
+}
+""")
+
+    def test_bad_delete_receipt_and_incomplete_read_leave_the_employee_selected(self) -> None:
+        self.run_node(r"""
+const keep = deleteReply.employees[0];
+const full = {employees:[keep],month:'2026-09',summary:[{employee_id:'b'}],detail_rows:[]};
+for (const [receipt,readback] of [
+  [{...deleteReply,deleted:false},{...full,month:'2026-08'}],
+  [{...deleteReply,employee_id:'b'},{...full,meta:{references_only:true}}],
+  [{...deleteReply,employees:[]},{...full,summary:[{employee_id:'a'}]}],
+  [{...deleteReply,employees:[keep,keep]},{...full,employees:[keep,keep]}],
+  [{...deleteReply,employees:[{id:'b'}]},{...full,employees:[null]}],
+  [{...deleteReply,employees:[keep,{...keep,id:'a'}]},{...full,detail_rows:null}],
+]) {
+  const f=fixture(), pending=f.context.deleteEmployee();
+  f.requests[0].resolve(receipt);
+  await tick();
+  assert.equal(f.requests[1].path,'/api/list_employees?month=2026-09');
+  f.requests[1].resolve(readback);
+  await pending;
+  assert.equal(f.state.activeEmployeeId,'a');
+  assert.deepEqual(f.state.employees.map(row=>row.id),['a','b']);
+  assert.equal(f.requests.length,2);
+  assert.equal(f.requests.filter(row=>row.options.method==='POST').length,1);
+  assert.match(f.statuses.at(-1),/НЕ ПОДТВЕРЖДЕНО/);
 }
 """)
 

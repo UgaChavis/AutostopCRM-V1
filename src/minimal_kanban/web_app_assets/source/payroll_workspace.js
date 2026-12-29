@@ -1745,6 +1745,18 @@
       }
     }
 
+    function employeeRosterIds(data) {
+      if (!Array.isArray(data?.employees)) return null;
+      const ids = new Set();
+      for (const item of data.employees) {
+        if (typeof item?.id !== 'string' || !item.id.trim() || ids.has(item.id)
+          || typeof item.name !== 'string' || !item.name.trim()
+          || typeof item.updated_at !== 'string' || !item.updated_at.trim()) return null;
+        ids.add(item.id);
+      }
+      return ids;
+    }
+
     async function deleteEmployee() {
       if (state.employeeMoneyMutationOperation || state.employeeSalaryResetPending) return false;
       if (!requireEmployeesCashboxesAccess()) return;
@@ -1787,24 +1799,34 @@
               source: 'ui',
             },
           });
+          if (!isCurrent()) return;
+          const ids = employeeRosterIds(data);
+          if (data?.deleted !== true || data.employee_id !== employee.id || !ids || ids.has(employee.id)
+            || state.employees.some((item) => item.id !== employee.id && !ids.has(item.id))) {
+            // An incomplete receipt must take the same read-only recovery path as a lost reply.
+            throw new Error('УДАЛЕНИЕ СОТРУДНИКА НЕ ПОДТВЕРЖДЕНО. ПРОВЕРЬТЕ СПИСОК СОТРУДНИКОВ.');
+          }
         } catch (error) {
           if (!isCurrent()) return;
           if (error?.status !== 409 && error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json') throw error;
           invalidateEmployeesReference();
           const fresh = await loadEmployeesReference({ month: isCurrent.month, apply: false, force: true });
           if (!isCurrent()) return;
-          if (!Array.isArray(fresh?.employees)) throw error;
-          if (fresh.employees.some((item) => item.id === employee.id)) {
+          const ids = employeeRosterIds(fresh);
+          const report = payrollReportFromEmployeesData(fresh, isCurrent.month);
+          if (!ids || !Array.isArray(report?.summary)) throw error;
+          if (ids.has(employee.id)) {
             if (error?.status === 409) state.employees = fresh.employees;
             throw error;
           }
+          if (report.summary.some((row) => row?.employee_id === employee.id)) throw error;
           data = fresh;
         }
         if (!isCurrent()) return;
         confirmed = true;
         invalidateEmployeesReference();
         state.payrollReportMonth = '';
-        state.employees = Array.isArray(data?.employees) ? data.employees : [];
+        state.employees = data.employees;
         state.employeesLoadedMonth = state.payrollMonth || currentPayrollMonthValue();
         if (String(state.activeEmployeeId || '') === String(employee.id || '')) {
           state.activeEmployeeId = '';
