@@ -39,6 +39,9 @@ the host budget requires different limits; the combined limit must cover RAM.
 These Compose settings take effect when the container is recreated. Check
 actual cgroup memory, swap, pressure and host headroom separately; a historical
 swap allocation alone does not establish current memory pressure.
+The Linux image sets `MALLOC_ARENA_MAX=2` to limit memory retained across
+short-lived HTTP threads. Check peak RSS and request latency together on
+mixed reads and writes when changing the allocator setting or base image.
 
 Store access uses a separate precreated external network named
 `autostop-store-agent`, created with `internal=true`. Its only allowed members

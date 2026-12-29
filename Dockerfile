@@ -109,6 +109,9 @@ RUN test -s /app/src/minimal_kanban/static/favicon.png && \
 
 RUN chown -R autostop:autostop /app /home/autostop
 
+# Limit glibc heap retention across short-lived HTTP request threads.
+ENV MALLOC_ARENA_MAX=2
+
 USER 10001:10001
 
 EXPOSE 41731 41831
