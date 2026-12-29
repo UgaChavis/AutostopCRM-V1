@@ -13150,7 +13150,7 @@
             if (!context.isCurrent()) return;
           }
           if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || currentOrder);
-          await loadRepairOrders(false);
+          await refreshRepairOrdersListAfterMutation();
           if (!context.isCurrent()) return;
           const reopenConfirmed = Boolean(updatedCard)
             && normalizeRepairOrderStatus(updatedCard.repair_order?.status) !== 'closed';
@@ -13197,7 +13197,7 @@
           if (!persisted.context.isCurrent()) return;
         }
         if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || persisted.repairOrder);
-        await loadRepairOrders(false);
+        await refreshRepairOrdersListAfterMutation();
         if (!persisted.context.isCurrent()) return;
         const statusConfirmed = Boolean(updatedCard)
           && normalizeRepairOrderStatus(updatedCard.repair_order?.status) === nextStatus;

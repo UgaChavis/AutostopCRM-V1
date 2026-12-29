@@ -1,0 +1,78 @@
+"""A status change refreshes the orders list only when it is open."""
+
+from tests.browser_ui_support import UiBrowserTestCase
+
+
+class DesktopRepairOrderStatusBrowserTests(UiBrowserTestCase):
+    def setUp(self):
+        super().setUp()
+        self.card = self.create_card("SYNTHETIC STATUS")
+        self.runtime.service.get_repair_order({"card_id": self.card, "create_if_missing": True})
+        self.load_board()
+        self.row = self.page.locator(
+            f'#repairOrdersList [data-open-repair-order-card="{self.card}"]'
+        )
+        self.loads = []
+        self.page.on(
+            "request",
+            lambda request: (
+                self.loads.append(request.url)
+                if "/api/list_repair_orders?" in request.url
+                else None
+            ),
+        )
+
+    def change_status(self, status, expected_http=200):
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        action = "set_repair_order_status" if status == "closed" else "reopen_repair_order"
+        with self.page.expect_response("**/api/" + action) as response:
+            self.page.locator("#repairOrderCloseButton").click()
+        self.assertEqual(response.value.status, expected_http)
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assertEqual(self.stored_card(self.card)["repair_order"]["status"], status)
+        self.assertEqual(self.page.evaluate("state.activeCard.repair_order.status"), status)
+        self.assertEqual(self.writes.count(action), 1)
+
+    def test_card_does_not_fetch_hidden_list_on_close_or_reopen(self):
+        self.open_card(self.card)
+        self.page.click("#repairOrderButton")
+        self.change_status("closed")
+        self.assertEqual(self.loads, [])
+        answers = iter(["other", "SYNTHETIC CORRECTION"])
+        self.page.on(
+            "dialog",
+            lambda dialog: (
+                dialog.accept(next(answers)) if dialog.type == "prompt" else dialog.accept()
+            ),
+        )
+
+        def lose_reply(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(status=503, json={"ok": False, "error": {"message": "SYNTHETIC"}})
+
+        self.page.route("**/api/reopen_repair_order", lose_reply)
+        with self.page.expect_request("**/api/get_repair_order") as verification:
+            self.change_status("open", expected_http=503)
+        self.assertEqual(verification.value.post_data_json["card_id"], self.card)
+        self.assertFalse(verification.value.post_data_json["create_if_missing"])
+        self.assertIn(
+            "подтвержден повторным чтением", self.page.locator("#statusLine").inner_text()
+        )
+        self.assertEqual(self.loads, [])
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').click()
+        self.page.evaluate("closeCardModal()")
+        self.page.click("#repairOrdersButton")
+        self.row.wait_for()
+        self.assertEqual(len(self.loads), 1)
+
+    def test_order_closed_from_open_list_disappears_from_that_list(self):
+        self.page.click("#repairOrdersButton")
+        self.row.click()
+        self.loads.clear()
+        self.change_status("closed")
+        self.assertTrue(self.loads)
+        self.page.locator('#repairOrderModal [data-close="repair-order"]').click()
+        self.assertTrue(self.page.locator("#repairOrdersModal").is_visible())
+        self.assertEqual(self.row.count(), 0)
+        self.page.click("#repairOrdersClosedTab")
+        self.row.wait_for()
