@@ -92,7 +92,25 @@ def json_safe_storage_value(value: Any, *, depth: int = 8) -> Any:
 
 
 def json_safe_api_value(value: Any, *, depth: int = 8) -> Any:
-    return json_safe_value(value, depth=depth, drop_none_keys=False)
+    # HTTP responses and board revisions use at most eight levels. Keep deeper
+    # requests on the explicit stack used by full-state conversions.
+    if depth > 8:
+        return json_safe_value(value, depth=depth, drop_none_keys=False)
+    return _api_value(value, depth)
+
+
+def _api_value(value: Any, depth: int) -> Any:
+    if depth <= 0:
+        return str(value)
+    if value is None or isinstance(value, (str, bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {str(key): _api_value(item, depth - 1) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set)):
+        return [_api_value(item, depth - 1) for item in value]
+    return str(value)
 
 
 def reject_deeply_nested_json(

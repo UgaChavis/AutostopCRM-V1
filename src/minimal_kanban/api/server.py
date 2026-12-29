@@ -36,6 +36,7 @@ from ..deployment_security import (
     reject_retired_release_configuration,
     release_smoke_proof_matches,
 )
+from ..json_safety import json_safe_api_value as _json_safe_value
 from ..json_safety import reject_deeply_nested_json
 from ..mcp.oauth_provider import (
     OAUTH_AUDIT_ACTOR_HEADER,
@@ -128,20 +129,6 @@ ACTIVE_INLINE_MIME_TYPES = frozenset(
 
 def _reject_json_constant(value: str) -> None:
     raise ValueError(f"Non-standard JSON numeric constant: {value}")
-
-
-def _json_safe_value(value: object, *, depth: int = 8) -> object:
-    if depth <= 0:
-        return str(value)
-    if value is None or isinstance(value, str | bool | int):
-        return value
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, dict):
-        return {str(key): _json_safe_value(item, depth=depth - 1) for key, item in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [_json_safe_value(item, depth=depth - 1) for item in value]
-    return str(value)
 
 
 def _json_response(

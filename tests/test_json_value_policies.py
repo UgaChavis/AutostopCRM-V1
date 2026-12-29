@@ -112,6 +112,11 @@ class JsonValuePolicyTests(unittest.TestCase):
                             value, depth=depth, nonfinite=nonfinite, drop_none_keys=drop_none_keys
                         )
                         self.assertEqual(actual, expected)
+                        if not drop_none_keys and nonfinite is None:
+                            api_value = json_safe_api_value(value, depth=depth)
+                            self.assertEqual(api_value, expected)
+                            if isinstance(expected, dict):
+                                self.assertEqual(list(api_value), list(expected))
                         if isinstance(expected, dict):
                             self.assertEqual(list(actual), list(expected))
 
@@ -119,11 +124,13 @@ class JsonValuePolicyTests(unittest.TestCase):
         value = 17
         for _ in range(512):
             value = {"child": value}
-        converted = json_safe_storage_value(value, depth=513)
-        for _ in range(512):
-            converted = converted["child"]
-        self.assertEqual(converted, 17)
-        self.assertIs(type(converted), int)
+        for convert in (json_safe_storage_value, json_safe_api_value):
+            with self.subTest(convert=convert.__name__):
+                converted = convert(value, depth=513)
+                for _ in range(512):
+                    converted = converted["child"]
+                self.assertEqual(converted, 17)
+                self.assertIs(type(converted), int)
 
 
 if __name__ == "__main__":
