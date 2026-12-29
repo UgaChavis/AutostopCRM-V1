@@ -96,6 +96,11 @@ COPY --from=sqlite-build /sqlite-runtime/libsqlite3.so.0 /usr/local/lib/libsqlit
 RUN ldconfig && \
     python -c "import sqlite3; assert sqlite3.sqlite_version == '3.51.3', sqlite3.sqlite_version; source = sqlite3.connect(':memory:').execute('select sqlite_source_id()').fetchone()[0]; assert source == '2026-03-13 10:38:09 737ae4a34738ffa0c3ff7f9bb18df914dd1cad163f28fd6b6e114a344fe6d618', source; print('SQLite runtime:', sqlite3.sqlite_version, source)"
 
+# Cache the standard library used by the 20-second health check at build time.
+# -I ignores PYTHONDONTWRITEBYTECODE here and -S skips site packages.
+RUN python -IS -c "import dataclasses, encodings.idna, hashlib, hmac, ipaddress, json, pathlib, typing, urllib.request; \
+    assert pathlib.Path(urllib.request.__cached__).is_file()"
+
 COPY . .
 
 RUN test -s /app/src/minimal_kanban/static/favicon.png && \
