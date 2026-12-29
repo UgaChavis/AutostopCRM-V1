@@ -119,7 +119,12 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             const assert = require('node:assert/strict');
             const initial = {{ number: 'initial' }};
             const latest = {{ number: 'server' }};
-            const state = {{ activeCard: {{ id: 'card', repair_order: initial }}, editingId: 'card' }};
+            const state = {{
+              activeCard: {{ id: 'card', repair_order: initial }}, editingId: 'card',
+              unreadSeenDeferredTimers: new Map([['card', 1]]),
+            }};
+            const acknowledgements = [];
+            function deferCardSeen(...args) {{ acknowledgements.push(args); }}
             const els = {{ cardModal: {{ classList: {{ contains() {{ return false; }} }} }}, repairOrderModal: {{}} }};
             const forms = [];
             function repairOrderCardDraft(_card, order) {{ return order; }}
@@ -130,7 +135,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             async function loadEmployeesReference() {{ return {{ employees: [] }}; }}
             async function api() {{ return {{ card_id: 'card', card: {{ id: 'card', repair_order: latest }}, repair_order: latest }}; }}
             function repairOrderOpenResponseValid(data, id) {{ return data.card_id === id && data.card.id === id; }}
-            function repairOrderResponseCard(data) {{ return {{ id: 'card', repair_order: data.repair_order }}; }}
+            function repairOrderResponseCard(data) {{ return {{ id: 'card', updated_at: 'opened', repair_order: data.repair_order }}; }}
             function clearRepairOrderVerificationPending() {{}}
             function applyRepairOrderCardUpdate(card) {{
               state.activeCard = card;
@@ -142,6 +147,11 @@ class WebAssetsRuntimeTests(unittest.TestCase):
               await openRepairOrderModal();
               assert.deepEqual(forms, ['initial', 'server']);
               assert.equal(state.activeCard.repair_order, latest);
+              assert.deepEqual(acknowledgements, [['card', {{force: true, expectedUpdatedAt: 'opened'}}]]);
+              state.cardFormStale = true;
+              await openRepairOrderModal();
+              assert.equal(acknowledgements.length, 1, 'do not acknowledge a stale form');
+              state.cardFormStale = false;
               forms.length = 0;
               state.activeCard = null;
               state.editingId = '';
@@ -336,7 +346,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
         seen_timer_helpers = _source_section(
             self.source,
             "function cancelDeferredCardSeen(cardId)",
-            "async function markCardSeen(cardId, { force = false } = {})",
+            "async function markCardSeen(cardId, { force = false, expectedUpdatedAt } = {})",
         )
         save_card = _source_section(
             self.after_source,
@@ -371,7 +381,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             }};
             let failSave = false;
             let changed = true;
-            function currentCardPayload() {{ return {{ title: 'Card' }}; }}
+            function currentCardPayload() {{ return {{ title: 'Card', expected_updated_at: 'visible' }}; }}
             function cardVehicleNumbersCanSave() {{ return true; }}
             function cardVehicleTextCanSave() {{ return true; }}
             function cardDescriptionCanSave() {{ return true; }}
@@ -393,7 +403,8 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             {seen_timer_helpers}
             {editing_context}
             {save_workspace}
-            async function markCardSeen() {{}}
+            const acknowledgements = [];
+            async function markCardSeen(...args) {{ acknowledgements.push(args); }}
             {save_card}
 
             (async () => {{
@@ -409,6 +420,9 @@ class WebAssetsRuntimeTests(unittest.TestCase):
               assert.equal(scheduledTimers.length, 1);
               assert.equal(scheduledTimers[0].delayMs, 500);
               assert.equal(state.unreadSeenDeferredTimers.has('card-1'), true);
+              scheduledTimers[0].callback();
+              assert.deepEqual(acknowledgements, [['card-1', {{force: true, expectedUpdatedAt: 'visible'}}]]);
+              assert.equal(state.unreadSeenDeferredTimers.size, 0);
             }})().catch((error) => {{
               console.error(error);
               process.exitCode = 1;

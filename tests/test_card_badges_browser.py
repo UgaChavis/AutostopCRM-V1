@@ -99,6 +99,55 @@ class CardBadgesBrowserTests(UiBrowserTestCase):
         self.assertFalse(self.page.evaluate("id => state.unreadSeenInFlight.has(id)", card_id))
         held.pop().abort("failed")
 
+    def test_delayed_seen_after_close_only_marks_the_version_that_was_opened(self) -> None:
+        for changed in (False, True):
+            with self.subTest(changed=changed):
+                card_id = self.create_card("Synthetic delayed view", source="mcp")
+                self.load_board()
+                self.page.evaluate(
+                    """async () => {
+                      await ensureBoardModule('card_save');
+                      const schedule = window.setTimeout.bind(window);
+                      const pending = new Map();
+                      window.setTimeout = (fn, ms, ...args) => {
+                        if (ms !== CARD_OPEN_SIDE_EFFECT_DELAY_MS) return schedule(fn, ms, ...args);
+                        const timer = schedule(() => {}, 60000);
+                        pending.set(timer, () => fn(...args));
+                        return timer;
+                      };
+                      window.finishSeen = id => {
+                        const timer = state.unreadSeenDeferredTimers.get(id);
+                        clearTimeout(timer);
+                        pending.get(timer)();
+                      };
+                    }"""
+                )
+                tile = self.page.locator(f'.card[data-card-id="{card_id}"]')
+                tile.evaluate("element => element.click()")
+                self.page.wait_for_function(
+                    "id => state.activeCardIsFull && state.unreadSeenDeferredTimers.has(id)",
+                    arg=card_id,
+                )
+                shown = self.page.evaluate("state.activeCard.updated_at")
+                self.page.locator("#cardModalCloseButtonTop").click()
+                self.assertIsNone(self.page.evaluate("state.activeCard"))
+                if changed:
+                    self.runtime.service.update_card(
+                        {"card_id": card_id, "title": "New unseen revision", "source": "mcp"}
+                    )
+                    self.page.evaluate("refreshSnapshot(true)")
+                    observed = self.page.evaluate("id => snapshotCardById(id).updated_at", card_id)
+                    self.assertNotEqual(observed, shown)
+                before = self.writes.count("mark_card_seen")
+                self.page.evaluate("id => window.finishSeen(id)", card_id)
+                self.page.wait_for_function(
+                    "id => !state.unreadSeenDeferredTimers.has(id) && !state.unreadSeenInFlight.has(id)",
+                    arg=card_id,
+                )
+                self.assertEqual(self.stored_card(card_id)["is_unread"], changed)
+                self.assertEqual(self.writes.count("mark_card_seen") - before, int(not changed))
+                self.assertEqual(tile.locator(".card__unread-badge").count(), int(changed))
+
     def test_opening_new_card_acknowledges_seen_once_and_survives_reload(self) -> None:
         card_id = self.create_card("Unread opening must be durable", source="mcp")
         self.load_board()

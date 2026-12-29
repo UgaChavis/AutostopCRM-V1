@@ -913,7 +913,7 @@
             syncCardSaveDirtyState();
             if (shouldCloseAfterSave) closeCardModal();
             if (current && deferredSeenCardId && (!saveSucceeded || !saveChanged)) {
-              deferCardSeen(deferredSeenCardId, { force: true });
+              deferCardSeen(deferredSeenCardId, { force: true, expectedUpdatedAt: payload.expected_updated_at });
             }
           }
         }

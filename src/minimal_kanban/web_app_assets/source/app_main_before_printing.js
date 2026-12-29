@@ -12929,6 +12929,10 @@
           state.repairOrderWriteReady = true;
           clearRepairOrderVerificationPending(cardId);
           order = applyRepairOrderCardUpdate(updatedCard, data.card.repair_order);
+          // Opening an order can advance the displayed card's revision.
+          if (!state.cardFormStale && state.unreadSeenDeferredTimers.has(cardId)) {
+            deferCardSeen(cardId, { force: true, expectedUpdatedAt: updatedCard.updated_at });
+          }
         } else {
           state.repairOrderWriteReady = true;
           applyRepairOrderToForm(order);
@@ -14432,6 +14436,7 @@
         deferCardSeen(normalizedCardId, {
           force: true,
           delayMs: CARD_OPEN_SIDE_EFFECT_DELAY_MS,
+          expectedUpdatedAt: currentCard?.updated_at || '',
         });
       }
       state.cardOpenSideEffectCardId = normalizedCardId;
@@ -15717,14 +15722,15 @@
       return true;
     }
 
-    function deferCardSeen(cardId, { force = false, delayMs = 500 } = {}) {
+    function deferCardSeen(cardId, { force = false, delayMs = 500, expectedUpdatedAt = '' } = {}) {
       const normalizedCardId = String(cardId || '').trim();
       if (!normalizedCardId) return;
       cancelDeferredCardSeen(normalizedCardId);
       const safeDelayMs = Number.isFinite(delayMs) ? Math.max(0, Math.round(delayMs)) : 500;
       const timerId = window.setTimeout(() => {
+        if (state.unreadSeenDeferredTimers.get(normalizedCardId) !== timerId) return;
         state.unreadSeenDeferredTimers.delete(normalizedCardId);
-        markCardSeen(normalizedCardId, { force });
+        markCardSeen(normalizedCardId, { force, expectedUpdatedAt });
       }, safeDelayMs);
       state.unreadSeenDeferredTimers.set(normalizedCardId, timerId);
     }
@@ -15738,9 +15744,10 @@
       if (state.unreadSeenInFlight.has(cardId)) return;
       clearUnreadHoverTimer(cardId);
       const delayMs = currentCard.has_unseen_update && !currentCard.is_unread ? CARD_UPDATED_HOVER_DELAY_MS : CARD_UNREAD_HOVER_DELAY_MS;
+      const expectedUpdatedAt = currentCard.updated_at;
       const timerId = setTimeout(() => {
         state.unreadHoverTimers.delete(cardId);
-        markCardSeen(cardId);
+        markCardSeen(cardId, { expectedUpdatedAt });
       }, delayMs);
       state.unreadHoverTimers.set(cardId, timerId);
     }

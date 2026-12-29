@@ -25,20 +25,21 @@
         && views.every(card => card.updated_at === receipt.updated_at && !card.is_unread && !card.has_unseen_update);
     }
 
-    async function markCardSeen(cardId, { force = false } = {}) {
+    async function markCardSeen(cardId, { force = false, expectedUpdatedAt } = {}) {
       const normalizedCardId = String(cardId || '').trim();
       if (!normalizedCardId) return;
       const viewerStateGeneration = state.viewerStateGeneration;
       const operatorSessionToken = state.operatorSessionToken;
       const isCurrent = () => viewerStateGeneration === state.viewerStateGeneration && operatorSessionToken === state.operatorSessionToken;
-      // Opening an order can create or sync it and advance this card's revision.
-      if (state.cardSaveInFlight || (state.repairOrderOpenRequest && state.activeCard?.id === normalizedCardId)) {
-        deferCardSeen(normalizedCardId, { force });
-        return;
-      }
       const opened = state.activeCard?.id === normalizedCardId ? state.activeCard
         : state.mobileCard?.id === normalizedCardId ? state.mobileCard : null;
       const currentCard = (force && opened) || snapshotCardById(normalizedCardId) || opened;
+      // A timer belongs to the revision the viewer actually saw, even after closing the editor.
+      if (!currentCard?.updated_at || (expectedUpdatedAt !== undefined && expectedUpdatedAt !== currentCard.updated_at)) return;
+      if (state.cardSaveInFlight || (state.repairOrderOpenRequest && state.activeCard?.id === normalizedCardId)) {
+        deferCardSeen(normalizedCardId, { force, expectedUpdatedAt: currentCard.updated_at });
+        return;
+      }
       if (!force && currentCard && !currentCard.is_unread && !currentCard.has_unseen_update) return;
       if (state.unreadSeenInFlight.has(normalizedCardId)) return;
       if (force && hasConfirmedCardSeenReceipt(normalizedCardId)) return;
