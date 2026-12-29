@@ -538,6 +538,42 @@ class ChangeFeedProducerContractTests(unittest.TestCase):
         )
         self.assertEqual("card_restored", restored["action"])
 
+    def test_repeated_shared_file_moves_survive_deferred_reconciliation(self) -> None:
+        shared = SharedFilesService(
+            storage_dir=self.base_dir / "shared-files",
+            index_file=self.base_dir / "shared_files_index.json",
+            logger=self.logger,
+            change_feed_store=self.store.change_feed_store,
+        )
+        uploaded = shared.upload_shared_file(
+            {"file_name": "cycle.txt", "content_base64": "YQ==", "x": 10, "y": 20}
+        )["file"]
+        before = self.high_water()
+        for x in (30, 10, 30, 10):
+            with patch.object(
+                self.store.change_feed_store,
+                "reconcile_external_projection",
+                side_effect=OSError("interrupted projection"),
+            ):
+                shared.update_shared_file_position({"file_id": uploaded["id"], "x": x, "y": 20})
+            shared.reconcile_change_feed()
+            shared.reconcile_change_feed()
+        rows = self.events_after(before)
+        self.assertEqual(["move"] * 4, [r["change_type"] for r in rows])
+        self.assertEqual(4, len({r["idempotency_ref"] for r in rows}))
+
+    def test_repeated_inspection_draft_edits_publish_each_change_once(self) -> None:
+        card_id = self.service.create_card({"title": "Draft"})["card"]["id"]
+        before = self.high_water()
+        for value in ("PRIVATE-DRAFT-A", "PRIVATE-DRAFT-B") * 3:
+            payload = {"card_id": card_id, "form_data": {"client": value}}
+            self.service.save_inspection_sheet_form(payload)
+            self.service.save_inspection_sheet_form(payload)
+        rows = self.events_after(before)
+        self.assertEqual(["create"] + ["update"] * 5, [r["change_type"] for r in rows])
+        self.assertEqual(6, len({r["idempotency_ref"] for r in rows}))
+        self.assertNotIn(b"PRIVATE-DRAFT-", self.feed_database_bytes())
+
     def test_shared_file_projection_covers_create_update_move_delete_and_deferred_recovery(
         self,
     ) -> None:

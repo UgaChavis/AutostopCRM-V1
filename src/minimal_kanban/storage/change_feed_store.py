@@ -848,7 +848,7 @@ class ChangeFeedStore:
     @staticmethod
     def _structural_event(
         *,
-        state_fingerprint: str,
+        transition_id: str,
         entity_type: str,
         entity_id: str,
         action: str,
@@ -856,7 +856,9 @@ class ChangeFeedStore:
         tombstone: bool,
         producer: str = "state_projection",
     ) -> dict[str, Any]:
-        identity = "|".join((state_fingerprint, entity_type, entity_id, action, change_type))
+        # A move back to an earlier position is a new event. Replays reuse the
+        # stored batch, or see an unchanged projection in the same transaction.
+        identity = "|".join((transition_id, entity_type, entity_id, action, change_type))
         source_event_id = f"state-{hashlib.sha256(identity.encode('utf-8')).hexdigest()}"
         return {
             "source_event_id": source_event_id,
@@ -866,8 +868,8 @@ class ChangeFeedStore:
             "entity_id": entity_id,
             "change_type": change_type,
             "tombstone": tombstone,
-            "correlation_ref": _opaque_ref("corr", state_fingerprint),
-            "idempotency_ref": _opaque_ref("idem", state_fingerprint),
+            "correlation_ref": _opaque_ref("corr", transition_id),
+            "idempotency_ref": _opaque_ref("idem", transition_id),
             "producer": producer,
             "summary_json": "{}",
         }
@@ -877,6 +879,7 @@ class ChangeFeedStore:
         connection: sqlite3.Connection,
         *,
         state_fingerprint: str,
+        transition_id: str,
         state: object,
         audit_covered_entities: Mapping[tuple[str, str], set[str]],
         ordinal: int,
@@ -948,23 +951,18 @@ class ChangeFeedStore:
             ):
                 continue
             event = self._structural_event(
-                state_fingerprint=state_fingerprint,
+                transition_id=transition_id,
                 entity_type=change.entity_type,
                 entity_id=change.entity_id,
                 action=change.action,
                 change_type=change.change_type,
                 tombstone=change.tombstone,
             )
-            staged_event = {
-                **event,
-                "correlation_ref": _opaque_ref("corr", state_fingerprint),
-                "idempotency_ref": _opaque_ref("idem", state_fingerprint),
-            }
             self._insert_pending_event(
                 connection,
                 ordinal=ordinal,
                 state_fingerprint=state_fingerprint,
-                event=staged_event,
+                event=event,
             )
             ordinal += 1
         return ordinal
@@ -1045,28 +1043,31 @@ class ChangeFeedStore:
             ),
         )
 
-    @staticmethod
-    def _projection_fingerprint(
-        producer: str, projected: Mapping[tuple[str, str], ProjectedEntity]
-    ) -> str:
-        rows = [
-            (
-                item.entity_type,
-                item.entity_id,
-                item.digest,
-                item.routing_digest,
-                item.lifecycle,
+    def _publish_external_changes(
+        self,
+        connection: sqlite3.Connection,
+        source: str,
+        previous: Mapping[tuple[str, str], ProjectedEntity],
+        current: Mapping[tuple[str, str], ProjectedEntity],
+    ) -> int:
+        changes = diff_projected_entities(previous, current)
+        if not changes:
+            return 0
+        transition_id = uuid4().hex
+        published = 0
+        for change in changes:
+            event = self._structural_event(
+                transition_id=transition_id,
+                entity_type=change.entity_type,
+                entity_id=change.entity_id,
+                action=change.action,
+                change_type=change.change_type,
+                tombstone=change.tombstone,
+                producer=source,
             )
-            for item in sorted(
-                projected.values(), key=lambda item: (item.entity_type, item.entity_id)
-            )
-        ]
-        raw = json.dumps(
-            {"producer": producer, "entities": rows},
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode("utf-8")
-        return hashlib.sha256(raw).hexdigest()
+            if self._publish_event(connection, event) is not None:
+                published += 1
+        return published
 
     def initialize_external_projection(
         self,
@@ -1120,20 +1121,7 @@ class ChangeFeedStore:
                 self._set_metadata(connection, initialized_key, "1")
                 return {**self._status(connection), "published": 0}
             previous = self._external_entity_state(connection, source)
-            fingerprint = self._projection_fingerprint(source, projected)
-            published = 0
-            for change in diff_projected_entities(previous, projected):
-                event = self._structural_event(
-                    state_fingerprint=fingerprint,
-                    entity_type=change.entity_type,
-                    entity_id=change.entity_id,
-                    action=change.action,
-                    change_type=change.change_type,
-                    tombstone=change.tombstone,
-                    producer=source,
-                )
-                if self._publish_event(connection, event) is not None:
-                    published += 1
+            published = self._publish_external_changes(connection, source, previous, projected)
             self._replace_external_entity_state(connection, source, projected)
             return {**self._status(connection), "published": published}
 
@@ -1208,19 +1196,7 @@ class ChangeFeedStore:
 
             published = 0
             if row is not None and str(row["value"]) == "1":
-                fingerprint = self._projection_fingerprint(source, current)
-                for change in diff_projected_entities(previous, current):
-                    event = self._structural_event(
-                        state_fingerprint=fingerprint,
-                        entity_type=change.entity_type,
-                        entity_id=change.entity_id,
-                        action=change.action,
-                        change_type=change.change_type,
-                        tombstone=change.tombstone,
-                        producer=source,
-                    )
-                    if self._publish_event(connection, event) is not None:
-                        published += 1
+                published = self._publish_external_changes(connection, source, previous, current)
 
             for key in set(previous) - set(current):
                 connection.execute(
@@ -1278,6 +1254,7 @@ class ChangeFeedStore:
         connection: sqlite3.Connection,
         *,
         state_fingerprint: str,
+        transition_id: str,
         compacted: list[dict[str, Any]],
     ) -> tuple[int, dict[tuple[str, str], set[str]]]:
         ordinal = 0
@@ -1285,8 +1262,8 @@ class ChangeFeedStore:
         for event in compacted:
             committed_event = {
                 **event,
-                "correlation_ref": _opaque_ref("corr", state_fingerprint),
-                "idempotency_ref": _opaque_ref("idem", state_fingerprint),
+                "correlation_ref": _opaque_ref("corr", transition_id),
+                "idempotency_ref": _opaque_ref("idem", transition_id),
             }
             self._insert_pending_event(
                 connection,
@@ -1338,9 +1315,11 @@ class ChangeFeedStore:
                 return 0
             compacted = self._compact_unseen_events(connection, events)
             connection.execute("DELETE FROM pending_events")
+            transition_id = uuid4().hex
             ordinal, covered = self._stage_unseen_audit_events(
                 connection,
                 state_fingerprint=fingerprint,
+                transition_id=transition_id,
                 compacted=compacted,
             )
             if state is not None:
@@ -1349,6 +1328,7 @@ class ChangeFeedStore:
                 ordinal = self._stage_entity_changes(
                     connection,
                     state_fingerprint=fingerprint,
+                    transition_id=transition_id,
                     state=state,
                     audit_covered_entities=covered,
                     ordinal=ordinal,
@@ -1526,15 +1506,18 @@ class ChangeFeedStore:
                 self._set_metadata(connection, "pending_fingerprint", "")
             compacted = self._compact_unseen_events(connection, events)
             connection.execute("DELETE FROM pending_events")
+            transition_id = uuid4().hex
             ordinal, covered = self._stage_unseen_audit_events(
                 connection,
                 state_fingerprint=fingerprint,
+                transition_id=transition_id,
                 compacted=compacted,
             )
             if state is not None:
                 self._stage_entity_changes(
                     connection,
                     state_fingerprint=fingerprint,
+                    transition_id=transition_id,
                     state=state,
                     audit_covered_entities=covered,
                     ordinal=ordinal,
@@ -1677,7 +1660,7 @@ class ChangeFeedStore:
             if current is not None and current[0] == seen_at:
                 return False
             event = self._structural_event(
-                state_fingerprint=uuid4().hex,
+                transition_id=uuid4().hex,
                 entity_type="card",
                 entity_id=card_id,
                 action="card_updated",

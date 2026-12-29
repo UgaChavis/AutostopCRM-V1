@@ -170,6 +170,27 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot(self.feed))
         self.assertEqual(caches, (self.feed._source_baseline_cache, self.feed._seen_baseline_cache))
 
+    def test_repeated_state_cycle_survives_recovery_without_republishing_audit(self) -> None:
+        events = [{"id": "once", "entity_type": "card", "entity_id": "other"}]
+        for step, key in enumerate(("a", "b", "a", "b", "a", "b")):
+            state = {"cards": [{"id": "cycle", "title": key, "updated_at": key}]}
+            if step < 4:
+                self.feed.prepare_state_write(key, events, state=state)
+                if step != 2:
+                    self.feed.commit_state_write(key)
+                else:
+                    self.feed.close()
+                    self.feed = ChangeFeedStore(self.feed.path)
+                    self.addCleanup(self.feed.close)
+            self.feed.reconcile_state(key, events, state=state)
+            self.feed.reconcile_state(key, events, state=state)
+        rows = self.feed.raw_events_for_test()
+        self.assertEqual(1, sum(row["event_id"] == "once" for row in rows))
+        changes = [row for row in rows if row["entity_id"] == "cycle"]
+        self.assertEqual(["create"] + ["update"] * 5, [r["change_type"] for r in changes])
+        for field in ("event_id", "correlation_ref", "idempotency_ref"):
+            self.assertEqual(6, len({r[field] for r in changes}), field)
+
     def test_external_producer_between_prepare_and_commit_preserves_all_sequences(self) -> None:
         self.stage(("new-z", "new-a"))
         external = ChangeFeedStore(self.feed.path)
