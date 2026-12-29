@@ -197,6 +197,30 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertTrue(all("statistics" not in item for item in data["cashboxes"]))
         self.assertTrue(self.page.locator("#cashboxesButton").is_hidden())
 
+    def test_hidden_board_pauses_reads_and_catches_up_on_return(self):
+        self.page.clock.install()
+        self.load_board()
+        self.page.evaluate("""() => {
+            window.setHidden = hidden => {
+                Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
+                document.dispatchEvent(new Event('visibilitychange'));
+            };
+            setHidden(true);
+        }""")
+        card_id = self.create_card("Пока доска скрыта")
+        self.page.clock.fast_forward(120001)
+        self.assertTrue(
+            self.page.evaluate("state.pollHandle === null && !state.snapshotRevisionRequest")
+        )
+        self.assertFalse(self.page.evaluate("id => !!snapshotCardById(id)", card_id))
+        with self.page.expect_request("**/api/get_board_revision?**") as request:
+            self.page.evaluate("setHidden(false)")
+        self.assertNotIn("wait_revision=", request.value.url)
+        self.page.wait_for_function("id => !!snapshotCardById(id)", arg=card_id)
+        self.assertTrue(
+            self.page.evaluate("state.pollHandle !== null || !!state.snapshotRevisionRequest")
+        )
+
     def test_open_card_switches_pending_board_timer_to_modal_interval(self):
         self.page.clock.install()
         self.load_board()

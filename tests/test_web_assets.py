@@ -1251,7 +1251,6 @@ class WebAssetsTests(unittest.TestCase):
     def test_board_snapshot_polling_is_throttled_and_visibility_aware(self) -> None:
         self.assertIn("refreshInFlight: null", BOARD_WEB_APP_HTML)
         self.assertIn("const SNAPSHOT_POLL_INTERVAL_MS = 8000;", BOARD_WEB_APP_HTML)
-        self.assertIn("const SNAPSHOT_POLL_HIDDEN_INTERVAL_MS = 120000;", BOARD_WEB_APP_HTML)
         self.assertIn("function snapshotPollIntervalMs()", BOARD_WEB_APP_HTML)
         self.assertIn("function scheduleNextSnapshotPoll(generation, viewer)", BOARD_WEB_APP_HTML)
         self.assertIn(
@@ -1271,8 +1270,11 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("scheduleNextSnapshotPoll(generation, viewer);", BOARD_WEB_APP_HTML)
         self.assertIn("const SNAPSHOT_POLL_MODAL_INTERVAL_MS = 15000;", BOARD_WEB_APP_HTML)
         self.assertIn("function hasOpenWorkspaceModal()", BOARD_WEB_APP_HTML)
+        start = BOARD_WEB_APP_HTML.split("function startSnapshotPolling()", 1)[1].split(
+            "function handleSnapshotVisibilityChange()", 1
+        )[0]
         self.assertIn(
-            "if (perfEnabled() || !state.operatorSessionToken) return;", BOARD_WEB_APP_HTML
+            "if (perfEnabled() || document.hidden || !state.operatorSessionToken) return;", start
         )
 
     def test_perf_instrumentation_is_wired_for_slow_paths(self) -> None:

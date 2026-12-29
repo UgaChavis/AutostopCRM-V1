@@ -477,7 +477,6 @@
     const SNAPSHOT_POLL_INTERVAL_MS = 8000;
     const SNAPSHOT_WATCH_DELAY_MS = 500;
     const SNAPSHOT_POLL_MODAL_INTERVAL_MS = 15000;
-    const SNAPSHOT_POLL_HIDDEN_INTERVAL_MS = 120000;
     const API_READ_RETRY_LIMIT = 1;
     const API_READ_RETRY_BASE_DELAY_MS = 150;
     const API_READ_TIMEOUT_MS = 10000;
@@ -15730,7 +15729,6 @@
     }
 
     function snapshotPollIntervalMs() {
-      if (document.hidden) return SNAPSHOT_POLL_HIDDEN_INTERVAL_MS;
       if (hasOpenWorkspaceModal()) return SNAPSHOT_POLL_MODAL_INTERVAL_MS;
       return SNAPSHOT_POLL_INTERVAL_MS;
     }
@@ -15784,7 +15782,7 @@
 
     function startSnapshotPolling() {
       stopSnapshotPolling();
-      if (perfEnabled() || !state.operatorSessionToken) return;
+      if (perfEnabled() || document.hidden || !state.operatorSessionToken) return;
       const generation = state.snapshotPollGeneration;
       const viewer = captureViewerRequestContext();
       scheduleNextSnapshotPoll(generation, viewer);
