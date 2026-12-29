@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
+from minimal_kanban.models import utc_now_iso
 from minimal_kanban.services.errors import ServiceError
 from minimal_kanban.storage.json_store import StateFileCorruptedError
 
@@ -150,7 +151,7 @@ class EntityContextReadSafetyTests(CardServiceCase):
                 state = json.loads(json.dumps(original))
                 event = {
                     "id": "synthetic-event-1",
-                    "timestamp": "2026-10-28T10:00:00+00:00",
+                    "timestamp": utc_now_iso(),
                     "actor_name": "synthetic",
                     "source": "ui",
                     "action": "card_created",

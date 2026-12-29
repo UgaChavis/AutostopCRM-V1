@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
+from minimal_kanban.models import utc_now_iso
 from minimal_kanban.storage.json_store import StateFileCorruptedError
 from tests.snapshot_lock_helpers import (
     assert_fresh_under_file_lock,
@@ -57,7 +58,7 @@ class ContextSnapshotCacheTests(CardServiceCase):
             0,
             {
                 "id": "synthetic-event-cache",
-                "timestamp": "2026-10-28T10:00:00+00:00",
+                "timestamp": utc_now_iso(),
                 "card_id": self.card_id,
                 "action": "card_updated",
                 "details": {"nested": {"value": "ORIGINAL"}},
