@@ -57,7 +57,8 @@ class AsyncOwnershipContextRegressionTests(unittest.TestCase):
                 "clearClientSuggestionResults",
                 "cancelObsoleteClientSuggestionRequests",
                 "clientSuggestionContextSignature",
-                "requestClientSuggestionGroup",
+                "requestClientSuggestionGroups",
+                "captureViewerRequestContext",
             )
             + """
 const assert = require('node:assert/strict');
@@ -75,10 +76,12 @@ function clientSuggestionQueryCandidates(value) { return [{query: value}, {query
 function mergeClientSuggestionResults(groups) { return groups.flat(); }
 function renderClientSuggestions(clients) { rendered.push(...clients.map(c => c.id)); }
 function apiReadTimeoutMs() { return 10000; }
-function api(path, {signal, retryRead}) {
+function api(path, {signal, retryRead, body}) {
   assert.equal(retryRead, false);
-  const query = new URL(path, 'https://local.test').searchParams.get('query');
-  return new Promise(resolve => pending.push({query, signal, resolve}));
+  assert.equal(path, '/api/search_clients');
+  assert.equal(body.limit, CARD_CLIENT_SUGGESTION_LIMIT);
+  const queries = body.suggestion_queries || [body.query];
+  return new Promise(resolve => pending.push({queries, signal, resolve}));
 }
 function type(value) { query = value; scheduleClientSuggestionsForCard(); }
 function flush() { const id = state.clientSuggestTimer; const fn = timers.get(id); timers.delete(id); return fn(); }
@@ -90,19 +93,20 @@ function flush() { const id = state.clientSuggestTimer; const fn = timers.get(id
   type('Beta');
   assert.equal(state.clientSuggestTimer, debounce);
   const current = flush();
-  assert.deepEqual(pending.map(item => item.query), ['Alpha', 'Shared', 'Beta']);
-  assert.equal(pending[0].signal.aborted, true);
+  assert.deepEqual(pending.map(item => item.queries), [['Alpha', 'Shared'], ['Beta']]);
+  assert.equal(state.clientSuggestionRequests.has('Alpha'), false);
+  assert.equal(pending[0].signal.aborted, false); // Shared still needs this batch.
   assert.equal(pending[1].signal.aborted, false);
-  pending[2].resolve({clients: [{id: 'current'}]});
-  pending[1].resolve({clients: [{id: 'shared'}]});
+  pending[1].resolve({clients: [{id: 'current'}]});
+  pending[0].resolve({groups: [[{id: 'old'}], [{id: 'shared'}]]});
   await current;
-  pending[0].resolve({clients: [{id: 'old'}]});
   await old;
   type('Delta');
   const closed = flush();
   hideClientSuggestions();
-  assert.ok(pending.slice(3).every(item => item.signal.aborted));
-  for (const item of pending.slice(3)) item.resolve({clients: [{id: 'closed'}]});
+  assert.equal(pending.length, 3);
+  assert.ok(pending[2].signal.aborted);
+  pending[2].resolve({groups: [[{id: 'closed'}], []]});
   await closed;
   assert.deepEqual(rendered, ['current', 'shared']);
   type('Gamma');
@@ -122,10 +126,32 @@ function flush() { const id = state.clientSuggestTimer; const fn = timers.get(id
     state.cardSavePromise = null;
     await Promise.resolve();
     const requests = pending.slice(before);
-    assert.deepEqual(requests.map(item => item.query), outcome === 'failed' ? ['failed', 'Shared'] : []);
-    for (const item of requests) item.resolve({clients: []});
+    assert.deepEqual(requests.map(item => item.queries), outcome === 'failed' ? [['failed', 'Shared']] : []);
+    for (const item of requests) item.resolve({groups: [[], []]});
     await delayed;
   }
+
+  const legacy = {clients: [{id: 'unfiltered'}], meta: {query: ''}};
+  const candidates = [{query: 'Aero'}, {query: 'Solar'}];
+  const fallback = requestClientSuggestionGroups(candidates);
+  const batch = pending.at(-1);
+  cancelObsoleteClientSuggestionRequests(candidates.slice(1));
+  const before = pending.length;
+  batch.resolve(legacy);
+  await Promise.resolve();
+  assert.deepEqual(pending.slice(before).map(item => item.queries), [['Solar']]);
+  pending.at(-1).resolve({clients: [{id: 'checked'}]});
+  const groups = await fallback;
+  assert.equal(groups[0].status, 'rejected');
+  assert.deepEqual(groups[1].value, [{id: 'checked'}]);
+
+  const switched = requestClientSuggestionGroups(candidates);
+  const prior = pending.length;
+  state.viewerStateGeneration++;
+  pending.at(-1).resolve(legacy);
+  assert.ok((await switched).every(item => item.status === 'rejected'));
+  assert.equal(pending.length, prior, 'no stale query may be sent to a new viewer');
+  assert.equal(timers.size, 0);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
         )

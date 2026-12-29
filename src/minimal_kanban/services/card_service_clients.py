@@ -124,12 +124,47 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
 
     def search_clients(self, payload: dict | None = None) -> dict:
         payload = payload or {}
+        if "suggestion_queries" in payload:
+            return self._search_client_suggestions(payload)
         query = normalize_text(payload.get("query"), default="", limit=240)
         limit = self._validated_limit(payload.get("limit"), default=10, maximum=100)
         bundle = self._store._read_context_bundle_snapshot(
             domains=("clients", "client_search", "client_search_cards")
         )
         return self._checked_search_clients(bundle, query, limit)
+
+    def _search_client_suggestions(self, payload: dict) -> dict:
+        queries = payload["suggestion_queries"]
+        if (
+            "query" in payload
+            or not isinstance(queries, list)
+            or not 1 <= len(queries) <= 5
+            or not all(isinstance(q, str) and q.strip() for q in queries)
+        ):
+            self._fail(
+                "validation_error",
+                "Передайте от одной до пяти непустых строк для подсказок клиента.",
+                details={"field": "suggestion_queries"},
+            )
+        limit = self._validated_limit(payload.get("limit"), default=6, maximum=6)
+        bundle = self._store._read_context_bundle_snapshot(
+            domains=("clients", "client_search", "client_search_cards")
+        )
+        groups = []
+        for value in queries:
+            query = normalize_text(value, default="", limit=240)
+            try:
+                result = self._checked_search_clients(bundle, query, limit)
+            except StateFileCorruptedError:
+                # A shared index failure invalidates the whole request. A bad
+                # match must not hide verified results for the other fields.
+                if "checked" not in bundle.client_search_indexes:
+                    raise
+                self._logger.warning("client_suggestion_group_unverified")
+                groups.append(None)
+            else:
+                groups.append(result["clients"])
+        return {"groups": groups}
 
     def _related_search_fields(self, clients, related):
         fields = {

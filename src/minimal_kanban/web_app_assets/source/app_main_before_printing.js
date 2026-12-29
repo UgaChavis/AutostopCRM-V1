@@ -4756,10 +4756,11 @@
 
     function cancelObsoleteClientSuggestionRequests(candidates = []) {
       const queries = new Set(candidates.map(candidate => candidate.query));
+      const needed = new Set(candidates.map(({query}) => state.clientSuggestionRequests.get(query)?.controller));
       for (const [query, request] of state.clientSuggestionRequests) {
         if (queries.has(query)) continue;
         state.clientSuggestionRequests.delete(query);
-        request.controller.abort();
+        if (!needed.has(request.controller)) request.controller.abort();
       }
     }
 
@@ -5059,23 +5060,44 @@
       }).join('');
     }
 
-    function requestClientSuggestionGroup(query) {
-      const existing = state.clientSuggestionRequests.get(query);
-      if (existing) return existing.promise;
-      const controller = new AbortController();
-      const timer = window.setTimeout(() => controller.abort(), apiReadTimeoutMs());
-      const request = { controller, promise: null };
-      request.promise = api('/api/search_clients?query=' + encodeURIComponent(query) + '&limit=' + CARD_CLIENT_SUGGESTION_LIMIT, {
-        signal: controller.signal, retryRead: false,
-      }).then(data => {
-        if (!Array.isArray(data?.clients)) throw new Error('СПИСОК КЛИЕНТОВ НЕ ПОДТВЕРЖДЁН.');
-        return data.clients;
-      }).finally(() => {
-        window.clearTimeout(timer);
-        if (state.clientSuggestionRequests.get(query) === request) state.clientSuggestionRequests.delete(query);
-      });
-      state.clientSuggestionRequests.set(query, request);
-      return request.promise;
+    function requestClientSuggestionGroups(candidates) {
+      const requests = state.clientSuggestionRequests;
+      const missing = candidates.map(candidate => candidate.query).filter(query => !requests.has(query));
+      if (missing.length) {
+        const viewer = captureViewerRequestContext();
+        const controller = new AbortController();
+        const timer = window.setTimeout(() => controller.abort(), apiReadTimeoutMs());
+        const read = body => api('/api/search_clients', {
+          body: { ...body, limit: CARD_CLIENT_SUGGESTION_LIMIT }, signal: controller.signal, retryRead: false,
+        });
+        const body = missing.length === 1 ? { query: missing[0] } : { suggestion_queries: missing };
+        const response = read(body).then(data => {
+          if (missing.length === 1) return [data?.clients];
+          // After a server rollback an open tab may receive an unfiltered list.
+          // Discard it and repeat only the searches still owned by this viewer.
+          if (data?.meta?.query === '' && Array.isArray(data.clients) && !('groups' in data)
+            && viewer.isCurrent() && !controller.signal.aborted) {
+            return Promise.all(missing.map(query => requests.get(query)?.controller === controller
+              ? read({query}).then(result => result?.clients, () => null) : null));
+          }
+          return data?.groups;
+        }).finally(() => {
+          window.clearTimeout(timer);
+          for (const query of missing) {
+            if (requests.get(query)?.controller === controller) requests.delete(query);
+          }
+        });
+        missing.forEach((query, index) => {
+          const promise = response.then(groups => {
+            if (!Array.isArray(groups) || groups.length !== missing.length || !Array.isArray(groups[index])) {
+              throw new Error('СПИСОК КЛИЕНТОВ НЕ ПОДТВЕРЖДЁН.');
+            }
+            return groups[index];
+          });
+          requests.set(query, { controller, promise });
+        });
+      }
+      return Promise.allSettled(candidates.map(candidate => requests.get(candidate.query).promise));
     }
 
     async function refreshClientSuggestionsForCard() {
@@ -5101,7 +5123,7 @@
       const profileSignature = clientSuggestionProfileSignature(profile);
       const displayQuery = queryCandidates[0]?.query || '';
       state.clientSuggestionQuery = displayQuery;
-      const groups = await Promise.allSettled(queryCandidates.map(candidate => requestClientSuggestionGroup(candidate.query)));
+      const groups = await requestClientSuggestionGroups(queryCandidates);
       if (!isCurrent() || clientSuggestionProfileSignature(readVehicleProfileForm()) !== profileSignature) return;
       const successful = groups.filter(group => group.status === 'fulfilled');
       const clients = mergeClientSuggestionResults(successful.map(group => group.value));

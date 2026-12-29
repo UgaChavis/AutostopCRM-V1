@@ -566,6 +566,17 @@ validated client by exact stored ID from results, vehicle previews, statistics
 and search ranking, while retaining and warning about unverified text matches.
 The snapshots check considered card identities and links but do not guarantee
 validation of every unrelated source record or domain.
+
+For card suggestions, `POST /api/search_clients` accepts `suggestion_queries`
+in place of `query`. Send one to five nonblank strings in the JSON body.
+Each search uses the normal 240-character query limit and the same read-only
+snapshot. The per-group `limit` defaults to 6 and cannot exceed 6. The response
+contains `groups` in request order. Each group is a list of checked matches
+with the ordinary previews and warnings. An empty list means no match.
+A `null` group means its matches could not be verified. A failure to validate
+the shared index fails the entire request. The ordinary single-query response
+is unchanged.
+
 `suggest_clients_for_card` uses the same checked search index and snapshot as
 the ordinary client search. Its compact card, event count and suggestions come
 from one state version; event normalization and retention run in memory only.

@@ -9,6 +9,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
+from minimal_kanban.services.errors import ServiceError
 from minimal_kanban.storage.json_store import StateFileCorruptedError
 
 
@@ -47,6 +48,48 @@ class ClientSearchOwnerSafetyTests(CardServiceCase):
         path = self.state_file.with_name("synthetic-swap.tmp")
         path.write_text(json.dumps(state), encoding="utf-8")
         os.replace(path, self.state_file)
+
+    def test_suggestions_share_one_snapshot_and_preserve_each_checked_result(self):
+        before = self.state_file.read_bytes()
+        queries = ["SYNTHETIC SHARED", "RAREVEHICLE", "absent", "SYNTHETIC", "RAREVEHICLE"]
+        expected = [
+            self.service.search_clients({"query": query, "limit": 6})["clients"]
+            for query in queries
+        ]
+        with patch.object(
+            self.store,
+            "_read_context_bundle_snapshot",
+            wraps=self.store._read_context_bundle_snapshot,
+        ) as read:
+            result = self.service.search_clients({"suggestion_queries": queries})
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(result["groups"], expected)
+        self.assertEqual([item["id"] for item in result["groups"][1]], ["synthetic-b"])
+        self.assertEqual(before, self.state_file.read_bytes())
+
+    def test_suggestion_groups_distinguish_unverified_matches_from_empty_results(self):
+        state = deepcopy(self.original)
+        client = next(row for row in state["clients"] if row["id"] == "synthetic-a")
+        client["updated_at"] = ""
+        self.install(state)
+        before = self.state_file.read_bytes()
+        groups = self.service.search_clients(
+            {"suggestion_queries": ["SYNTHETIC SHARED", "RAREVEHICLE", "absent"]}
+        )["groups"]
+        self.assertIsNone(groups[0])
+        self.assertEqual([row["id"] for row in groups[1]], ["synthetic-b"])
+        self.assertEqual(groups[2], [])
+        self.assertEqual(before, self.state_file.read_bytes())
+
+    def test_invalid_suggestion_batches_fail_before_accessing_the_snapshot(self):
+        with patch.object(self.store, "_read_context_bundle_snapshot") as read:
+            for value in ([], None, {}, "single", [" "], ["ok", 1], ["text"] * 6):
+                with self.subTest(value=value), self.assertRaises(ServiceError):
+                    self.service.search_clients({"suggestion_queries": value})
+            for extra in ({"query": "other"}, {"limit": 7}):
+                with self.subTest(extra=extra), self.assertRaises(ServiceError):
+                    self.service.search_clients({"suggestion_queries": ["one", "two"], **extra})
+            read.assert_not_called()
 
     def test_search_and_list_exclude_confirmed_owner_outside_limit(self):
         before = self.state_file.read_bytes()
@@ -135,6 +178,7 @@ class ClientSearchOwnerSafetyTests(CardServiceCase):
                 before = self.state_file.read_bytes()
                 for operation, payload in (
                     (self.service.search_clients, {"query": "SYNTHETIC SHARED", "limit": 1}),
+                    (self.service.search_clients, {"suggestion_queries": ["SYNTHETIC", "absent"]}),
                     (self.service.list_clients, {"include_stats": True, "limit": 1}),
                 ):
                     with self.assertRaises(StateFileCorruptedError):

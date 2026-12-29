@@ -3044,9 +3044,11 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("profile.display_name,", BOARD_WEB_APP_HTML)
         self.assertIn("function mergeClientSuggestionResults(groups)", BOARD_WEB_APP_HTML)
         self.assertIn(
-            "const groups = await Promise.allSettled(queryCandidates.map(candidate => requestClientSuggestionGroup(candidate.query)));",
+            "const groups = await requestClientSuggestionGroups(queryCandidates);",
             BOARD_WEB_APP_HTML,
         )
+        self.assertIn("suggestion_queries: missing", BOARD_WEB_APP_HTML)
+        self.assertIn("return Promise.allSettled(candidates.map(", BOARD_WEB_APP_HTML)
         self.assertIn('class="client-match-panel__head"', BOARD_WEB_APP_HTML)
         self.assertIn('data-close-client-suggestions="true"', BOARD_WEB_APP_HTML)
         self.assertIn(".client-match-panel.is-visible {", BOARD_WEB_APP_HTML)

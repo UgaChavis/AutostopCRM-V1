@@ -1,16 +1,16 @@
 """Real browser checks for duplicate, aborted and failed card suggestions."""
 
 from collections import Counter
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 from tests.browser_ui_support import UiBrowserTestCase
 
 
-def query(url):
-    parts = urlsplit(url)
-    if parts.path == "/api/search_clients":
-        return parse_qs(parts.query).get("query", [None])[0]
-    return None
+def queries(request):
+    if urlsplit(request.url).path != "/api/search_clients" or request.method != "POST":
+        return []
+    body = request.post_data_json
+    return body.get("suggestion_queries", [body.get("query")])
 
 
 class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
@@ -28,9 +28,9 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
         self.handled_routes = set()
         self.requests = Counter()
         self.failed = Counter()
-        self.page.on("request", lambda request: self.requests.update([query(request.url)]))
-        self.page.on("requestfailed", lambda request: self.failed.update([query(request.url)]))
-        self.page.route("**/api/search_clients?*", lambda route: self.routes.append(route))
+        self.page.on("request", lambda request: self.requests.update(queries(request)))
+        self.page.on("requestfailed", lambda request: self.failed.update(queries(request)))
+        self.page.route("**/api/search_clients", lambda route: self.routes.append(route))
 
     def tearDown(self):
         for route in self.routes:
@@ -39,12 +39,12 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
         super().tearDown()
 
     def enter(self, value):
-        with self.page.expect_request(lambda request: query(request.url) == value):
+        with self.page.expect_request(lambda request: value in queries(request)):
             self.name.fill(value)
 
     def route(self, value):
         for _ in range(80):
-            matches = [route for route in self.routes if query(route.request.url) == value]
+            matches = [route for route in self.routes if value in queries(route.request)]
             if matches and len(matches) == self.requests[value]:
                 current = matches[-1]
                 self.handled_routes.add(current)
@@ -55,13 +55,53 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
     def reply(self, value, clients):
         self.route(value).fulfill(json={"ok": True, "data": {"clients": clients}})
 
+    def test_five_card_lookups_use_one_authenticated_read_without_query_in_url(self):
+        self.page.unroute("**/api/search_clients")
+        self.page.clock.install()
+        self.name.fill("Smoke Клиент")
+        self.page.locator('[data-vehicle-phone-input="0"]').fill("+7 900 000-00-01")
+        self.page.locator("#vehicleField_production_year").fill("2024")
+        with self.page.expect_response(
+            lambda response: "Smoke Клиент" in queries(response.request)
+        ) as pending:
+            self.page.clock.run_for(500)
+        response = pending.value
+        self.assertEqual(response.status, 200)
+        self.assertFalse(urlsplit(response.url).query)
+        self.assertEqual(len(queries(response.request)), 5)
+        self.assertEqual(len(response.json()["data"]["groups"]), 5)
+        self.page.locator(f'[data-client-suggestion="{self.runtime.client_id}"]').wait_for()
+        self.assertEqual(self.writes.count("search_clients"), 1)
+        self.assertNotIn("create_client", self.writes)
+        self.assertNotIn("link_card_to_client", self.writes)
+
+    def test_incomplete_suggestions_do_not_offer_a_duplicate_client(self):
+        self.enter("SYNTHETIC LOOKUP")
+        route = self.route("SYNTHETIC LOOKUP")
+        self.assertEqual(queries(route.request), ["SYNTHETIC LOOKUP", "SYNTHETIC"])
+        route.fulfill(json={"ok": True, "data": {"groups": [None, []]}})
+        self.page.locator("#clientMatchList [data-retry-client-suggestions]").wait_for()
+        self.assertFalse(self.page.locator("[data-client-suggest-create]").is_visible())
+
     def test_slow_suggestions_share_fallback_and_cancel_obsolete_queries(self):
         self.name.fill("SHARED DRAFT")
         self.enter("SHARED FIRST")
         self.name.blur()
         self.enter("SHARED SECOND")
         self.enter("SHARED FINAL")
-        self.reply("SHARED", [{"id": "fallback", "display_name": "Synthetic fallback"}])
+        shared = self.route("SHARED")
+        self.assertEqual(queries(shared.request), ["SHARED FIRST", "SHARED"])
+        shared.fulfill(
+            json={
+                "ok": True,
+                "data": {
+                    "groups": [
+                        [{"id": "obsolete", "display_name": "Obsolete first"}],
+                        [{"id": "fallback", "display_name": "Synthetic fallback"}],
+                    ]
+                },
+            }
+        )
         self.reply("SHARED FINAL", [{"id": "final", "display_name": "Synthetic final"}])
         suggestions = self.page.locator("#clientMatchList [data-client-suggestion]")
         suggestions.last.wait_for()
@@ -76,7 +116,8 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.requests["SHARED FIRST"], 1)
         self.assertEqual(self.requests["SHARED SECOND"], 1)
         self.assertEqual(self.requests["SHARED FINAL"], 1)
-        self.assertEqual(self.failed["SHARED FIRST"], 1)
+        # One response still owns the fallback. Its obsolete field must be ignored.
+        self.assertEqual(self.failed["SHARED FIRST"], 0)
         self.assertEqual(self.failed["SHARED SECOND"], 1)
         self.assertEqual(self.failed["SHARED"], 0)
 
@@ -90,8 +131,20 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
         self.name.fill("SYNTHETIC")
         year.fill("2024")
         self.page.clock.run_for(500)
-        self.reply("SYNTHETIC", [])
-        self.reply("2024", [{"id": "vehicle-match", "display_name": "Synthetic match"}])
+        combined = self.route("2024")
+        self.assertEqual(queries(combined.request), ["SYNTHETIC", "2024"])
+        self.assertEqual(len(self.routes), 1)
+        combined.fulfill(
+            json={
+                "ok": True,
+                "data": {
+                    "groups": [
+                        [],
+                        [{"id": "vehicle-match", "display_name": "Synthetic match"}],
+                    ]
+                },
+            }
+        )
         self.page.locator('[data-client-suggestion="vehicle-match"]').wait_for()
         self.assertEqual(self.requests["2023"], 0)
         self.assertEqual(self.requests["2024"], 1)
@@ -114,7 +167,7 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
 
         self.enter("INFLIGHT")
         with self.page.expect_event(
-            "requestfailed", predicate=lambda request: query(request.url) == "INFLIGHT"
+            "requestfailed", predicate=lambda request: "INFLIGHT" in queries(request)
         ):
             self.name.press("Escape")
         self.assert_card_open()
@@ -140,7 +193,7 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
     def test_close_then_reopen_and_retry_after_network_failure(self):
         self.enter("SYNTHETIC")
         with self.page.expect_event(
-            "requestfailed", predicate=lambda request: query(request.url) == "SYNTHETIC"
+            "requestfailed", predicate=lambda request: "SYNTHETIC" in queries(request)
         ):
             self.page.locator("#cardModalCloseButtonTop").click()
         self.page.locator("#cardModal").wait_for(state="hidden")
@@ -152,7 +205,7 @@ class CardClientSuggestionsBrowserTests(UiBrowserTestCase):
         retry.wait_for()
         self.assertFalse(create.is_visible())
         self.assertEqual(self.requests["SYNTHETIC"], 2)
-        with self.page.expect_request(lambda request: query(request.url) == "SYNTHETIC"):
+        with self.page.expect_request(lambda request: "SYNTHETIC" in queries(request)):
             retry.click()
         self.reply("SYNTHETIC", [])
         create.wait_for(timeout=4000)

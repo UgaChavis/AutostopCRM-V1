@@ -152,8 +152,9 @@ class CardLinkWarningBrowserTests(UiBrowserTestCase):
         self.assertEqual(before["client_vehicle_id"], original_id)
         self.page.evaluate(
             """async query => {
-                const clients = await requestClientSuggestionGroup(query);
-                renderClientSuggestions(clients, {query, showEmpty: true});
+                const [group] = await requestClientSuggestionGroups([{query}]);
+                if (group.status !== 'fulfilled') throw group.reason;
+                renderClientSuggestions(group.value, {query, showEmpty: true});
             }""",
             "SYNTHETIC LINK",
         )
