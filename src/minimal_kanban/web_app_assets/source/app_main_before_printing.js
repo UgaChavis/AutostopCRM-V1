@@ -3018,18 +3018,20 @@
       syncEmployeesCashboxesAccessUi();
       syncExtraBoardColumnSettingsForm();
       if (state.snapshot && previousBoardPreferences !== JSON.stringify(personalBoardPreferences())) renderBoard();
-      const stats = profile?.stats || {};
       els.operatorProfileMeta.textContent =
         'ПОЛЬЗОВАТЕЛЬ: ' + (profile?.user?.username || '-') +
         ' | РОЛЬ: ' + (profile?.user?.is_admin ? 'АДМИНИСТРАТОР' : 'ОПЕРАТОР') +
         ' | ОБНОВЛЕНО: ' + formatDate(profile?.user?.updated_at);
-      els.operatorStatsGrid.innerHTML = [
-        operatorStatHtml('ОТКРЫТО КАРТОЧЕК', stats.cards_opened ?? 0),
-        operatorStatHtml('СОЗДАНО', stats.cards_created ?? 0),
-        operatorStatHtml('ЗАКРЫТО', stats.cards_archived ?? 0),
-        operatorStatHtml('ПЕРЕМЕЩЕНИЙ', stats.card_moves ?? 0),
-      ].join('');
-      renderOperatorActivity(profile?.recent_actions || []);
+      if (profile?.stats) {
+        const stats = profile.stats;
+        els.operatorStatsGrid.innerHTML = [
+          operatorStatHtml('ОТКРЫТО КАРТОЧЕК', stats.cards_opened ?? 0),
+          operatorStatHtml('СОЗДАНО', stats.cards_created ?? 0),
+          operatorStatHtml('ЗАКРЫТО', stats.cards_archived ?? 0),
+          operatorStatHtml('ПЕРЕМЕЩЕНИЙ', stats.card_moves ?? 0),
+        ].join('');
+        renderOperatorActivity(profile?.recent_actions || []);
+      }
       els.operatorAdminButton.classList.toggle('hidden', !profile?.user?.is_admin);
       els.operatorProfileModal?.setAttribute('aria-busy', 'false');
       if (els.employeeSalaryModal?.classList.contains('is-open')) renderEmployeeSalaryModal();
@@ -3038,7 +3040,7 @@
       if (openModal) pushModal('operator-profile', els.operatorProfileModal);
     }
 
-    async function loadOperatorProfile({ fresh = false, afterChange = false } = {}) {
+    async function loadOperatorProfile({ fresh = false, afterChange = false, boardOnly = false } = {}) {
       const viewerStateGeneration = state.viewerStateGeneration;
       const operatorSessionToken = state.operatorSessionToken;
       if (!operatorSessionToken) return null;
@@ -3046,12 +3048,14 @@
         && operatorSessionToken === state.operatorSessionToken;
       const pending = state.operatorProfileRequest;
       const replacesPending = pending?.isCurrent();
-      if (replacesPending && (!fresh || (pending.fresh && !afterChange))) return pending.promise;
+      // Opening the profile needs its activity even if a board poll is in flight.
+      if (replacesPending && (boardOnly || !pending.boardOnly)
+        && (!fresh || (pending.fresh && !afterChange))) return pending.promise;
       const personalBoardPreferencesRevision = state.personalBoardPreferencesRevision;
-      const request = { isCurrent, fresh, controller: new AbortController(), replacement: null };
+      const request = { isCurrent, fresh, boardOnly, controller: new AbortController(), replacement: null };
       state.operatorProfileRefreshAttemptAt = Date.now();
       state.operatorProfileRequest = request;
-      request.promise = api('/api/get_operator_profile', {
+      request.promise = api(boardOnly ? '/api/get_operator_profile?view=board' : '/api/get_operator_profile', {
         retryRead: false, readController: request.controller,
       }).then((data) => {
         if (request.replacement) return request.replacement;
@@ -3078,7 +3082,8 @@
     function refreshOperatorProfileIfDue({ force = false } = {}) {
       if (!state.operatorSessionToken || document.hidden) return null;
       if (!force && state.operatorProfile && Date.now() - state.operatorProfileRefreshAttemptAt < 30000) return null;
-      return loadOperatorProfile().catch(() => null);
+      const boardOnly = Boolean(state.operatorProfile) && !isModalOpen('operator-profile');
+      return loadOperatorProfile({ boardOnly }).catch(() => null);
     }
 
     function refreshOperatorProfileAfterPermissionMismatch(requestSessionToken, requestPath = '', afterChange = false) {

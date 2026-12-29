@@ -1112,6 +1112,12 @@ Failed `login_operator` attempts are bounded per client address. Exceeding the
 window returns HTTP 429 with `rate_limited`; a successful login clears that
 client's failures without locking the operator account.
 
+For automatic refreshes while the profile is closed, a browser may request
+`GET /api/get_operator_profile?view=board`. This skips the activity calculation
+and omits only `stats` and `recent_actions`. Session checks, permissions,
+security warnings and board preferences are unchanged. Login and the normal
+profile request still include activity.
+
 ### Personal additional board column
 
 `GET /api/get_operator_profile` returns the current operator's top-level

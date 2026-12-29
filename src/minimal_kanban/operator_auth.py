@@ -273,7 +273,11 @@ class OperatorAuthService:
                     "unauthorized", "Сессия больше не связана с пользователем.", status_code=401
                 )
             snapshot = deepcopy(user)
-        return self._build_profile_payload(snapshot, token=session["token"])
+        return self._build_profile_payload(
+            snapshot,
+            token=session["token"],
+            include_activity=(payload or {}).get("view") != "board",
+        )
 
     def update_personal_board_preferences(self, payload: dict | None = None) -> dict:
         """Save only the authenticated operator's board-view preferences.
@@ -1009,13 +1013,17 @@ class OperatorAuthService:
             "permissions": normalize_operator_permissions(user.get("permissions")),
         }
 
-    def _build_profile_payload(self, user: dict[str, Any], *, token: str) -> dict:
-        user_payload = self._user_payload_with_stats(user)
+    def _build_profile_payload(
+        self, user: dict[str, Any], *, token: str, include_activity: bool = True
+    ) -> dict:
+        activity = {}
+        if include_activity:
+            report = self._build_user_stats(user)
+            activity = {"stats": report["stats"], "recent_actions": report["recent_actions"]}
         return {
             "session": self._session_payload(token=token, user=user),
-            "user": user_payload["user"],
-            "stats": user_payload["stats"],
-            "recent_actions": user_payload["recent_actions"],
+            "user": self._user_base_payload(user),
+            **activity,
             "security": self._security_payload(user),
             PERSONAL_BOARD_PREFERENCES_KEY: self._personal_board_preferences(user),
         }

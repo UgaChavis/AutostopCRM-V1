@@ -95,6 +95,32 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
             "!state.cashboxNotificationSeenPromise && state.cashboxNotification?.initialized === true"
         )
 
+    def test_board_profile_poll_cannot_replace_the_full_profile_on_open(self):
+        self.load_board()
+        self.page.wait_for_function("!state.operatorProfileRequest")
+        fields = self.page.evaluate(
+            "async () => Object.keys(await refreshOperatorProfileIfDue({force: true}))"
+        )
+        self.assertIn("board_preferences", fields)
+        self.assertNotIn("stats", fields)
+        self.assertNotIn("recent_actions", fields)
+
+        held = []
+        path = "**/api/get_operator_profile?view=board"
+        self.page.route(path, lambda route: held.append(route))
+        with self.page.expect_request(path):
+            self.page.evaluate("void refreshOperatorProfileIfDue({force: true})")
+        with self.page.expect_request("**/api/get_operator_profile"):
+            self.page.locator("#operatorButton").click()
+        self.page.wait_for_function(
+            "!state.operatorProfileRequest && !!state.operatorProfile?.stats"
+        )
+        held.pop().abort("failed")
+        self.assertTrue(self.page.locator("#operatorProfileModal").is_visible())
+        self.assertIn("ОТКРЫТО КАРТОЧЕК", self.page.locator("#operatorStatsGrid").inner_text())
+        with self.page.expect_request("**/api/get_operator_profile"):
+            self.page.evaluate("refreshOperatorProfileIfDue({force: true})")
+
     def test_profile_shell_opens_during_background_load_and_late_read_cannot_reopen_it(
         self,
     ) -> None:

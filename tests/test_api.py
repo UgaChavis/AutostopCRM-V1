@@ -1315,6 +1315,22 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(deleted["data"]["deleted"])
 
+    def test_board_profile_skips_activity_and_preserves_the_operator_session(self) -> None:
+        path = "/api/get_operator_profile?view=board"
+        self.assertEqual(401, self.request(path, method="GET")[0])
+        login = self.operator_service.login({"username": "admin", "password": "admin"})
+        headers = {"X-Operator-Session": login["session"]["token"]}
+        with patch.object(self.operator_service, "_build_user_stats") as stats:
+            status, board = self.request(path, method="GET", headers=headers)
+            self.assertEqual(stats.call_count, 0)
+        self.assertEqual(200, status)
+        status, full = self.request("/api/get_operator_profile", method="GET", headers=headers)
+        self.assertEqual(200, status)
+        expected = full["data"].copy()
+        expected.pop("stats")
+        expected.pop("recent_actions")
+        self.assertEqual(expected, board["data"])
+
     def test_personal_board_preferences_are_private_to_the_human_operator_session(self) -> None:
         preferences = {
             "extra_column": {
