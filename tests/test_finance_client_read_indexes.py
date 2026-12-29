@@ -158,6 +158,41 @@ class FinanceClientReadIndexTests(unittest.TestCase):
         self.assertEqual(listed["statistics"]["balance_minor"], 54321)
         self.assertEqual(detail["transactions"][0]["amount_minor"], 54321)
 
+    def test_cashbox_sort_and_summary_read_current_timezone_once_per_pass(self) -> None:
+        from minimal_kanban.services import card_service_finance
+
+        box = CashBox.from_dict({"id": "first", "name": "First"})
+        transactions = [
+            CashTransaction.from_dict(
+                {"id": key, "cashbox_id": box.id, "created_at": stamp, "amount_minor": 101}
+            )
+            for key, stamp in (
+                ("a", "2025-11-02T05:50:00+00:00"),
+                ("b", "2025-11-02T06:12:00+00:00"),
+                ("c", "2025-11-02T05:50:00+00:00"),
+                ("d", "2025-11-01T12:00:00+00:00"),
+            )
+        ]
+        # The clocks repeat an hour in New York. Preserve local-time ordering
+        # and the ID tie-breaker without retaining a zone for the next request.
+        for zone, expected in (("UTC", "bcad"), ("America/New_York", "cabd")):
+            with (
+                self.subTest(zone=zone),
+                patch.dict(os.environ, {"AUTOSTOPCRM_BUSINESS_TIMEZONE": zone}),
+                patch.object(
+                    card_service_finance,
+                    "business_timezone",
+                    wraps=card_service_finance.business_timezone,
+                ) as lookup,
+            ):
+                ordered = self.service._cashbox_transactions(transactions, box.id)
+                self.assertEqual("".join(row.id for row in ordered), expected)
+                lookup.assert_called_once_with()
+                lookup.reset_mock()
+                stats = self.service._cashbox_statistics_by_id([box], transactions)
+                self.assertEqual(stats[box.id]["last_transaction_at"], ordered[0].created_at)
+                lookup.assert_called_once_with()
+
     def test_cashbox_summaries_preserve_minor_units_rounding_and_latest_instant(self) -> None:
         bundle = self.store.read_bundle()
         bundle["cashboxes"] = [

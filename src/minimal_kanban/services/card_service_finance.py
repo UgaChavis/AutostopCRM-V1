@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, tzinfo
 from decimal import Decimal
 from typing import Any
 
@@ -1777,11 +1777,13 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
             key: value for key in compact_keys if (value := serialized.get(key)) not in ("", None)
         }
 
-    def _cash_transaction_business_datetime(self, value: str | None) -> datetime | None:
+    def _cash_transaction_business_datetime(
+        self, value: str | None, *, zone: tzinfo | None = None
+    ) -> datetime | None:
         parsed = parse_datetime(value)
         if parsed is None:
             return None
-        return parsed.astimezone(business_timezone())
+        return parsed.astimezone(business_timezone() if zone is None else zone)
 
     def _cash_transaction_business_time_payload(
         self, transaction: CashTransaction
@@ -2390,11 +2392,15 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
             return parsed.astimezone(UTC)
         return datetime.min.replace(tzinfo=UTC)
 
-    def _cash_transaction_business_sortable_datetime(self, value: str | None) -> datetime:
-        parsed = self._cash_transaction_business_datetime(value)
+    def _cash_transaction_business_sortable_datetime(
+        self, value: str | None, *, zone: tzinfo | None = None
+    ) -> datetime:
+        if zone is None:
+            zone = business_timezone()
+        parsed = self._cash_transaction_business_datetime(value, zone=zone)
         if parsed is not None:
             return parsed
-        return datetime.min.replace(tzinfo=business_timezone())
+        return datetime.min.replace(tzinfo=zone)
 
     def _cashbox_notification_transaction_key(
         self, transaction: CashTransaction
@@ -2552,9 +2558,10 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         cashbox_id: str,
     ) -> list[CashTransaction]:
         matched = [item for item in transactions if item.cashbox_id == cashbox_id]
+        zone = business_timezone()
         matched.sort(
             key=lambda item: (
-                self._cash_transaction_business_sortable_datetime(item.created_at),
+                self._cash_transaction_business_sortable_datetime(item.created_at, zone=zone),
                 item.id,
             ),
             reverse=True,
@@ -2836,6 +2843,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         }
         latest_keys: dict[str, tuple[datetime, str]] = {}
         parsed_timestamps: dict[str, datetime] = {}
+        zone = business_timezone()
         for item in transactions:
             summary = statistics.get(item.cashbox_id)
             if summary is None:
@@ -2845,7 +2853,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 summary[f"{item.direction}_total_minor"] += item.amount_minor
             if item.created_at not in parsed_timestamps:
                 parsed_timestamps[item.created_at] = (
-                    self._cash_transaction_business_sortable_datetime(item.created_at)
+                    self._cash_transaction_business_sortable_datetime(item.created_at, zone=zone)
                 )
             key = (parsed_timestamps[item.created_at], item.id)
             if item.cashbox_id not in latest_keys or key > latest_keys[item.cashbox_id]:
