@@ -3204,6 +3204,30 @@ class ApiServerTests(PrintingMoneyApiCases, unittest.TestCase):
             )
         self.assertEqual(full["ONE"]["stats"]["board_actions_total"], 2)
 
+    def test_profile_normalizes_each_distinct_actor_once_per_audit_read(self) -> None:
+        from types import SimpleNamespace
+
+        from minimal_kanban.models import normalize_actor_name
+
+        now = datetime.now(UTC)
+        events = [
+            SimpleNamespace(actor_name=name, timestamp=now.isoformat(), action="card_moved")
+            for name in ["  Ли  И. ", "ли и.", "Two", "Two"] * 20
+        ]
+        events[0].timestamp = (now - timedelta(days=20)).isoformat()
+        with patch(
+            "minimal_kanban.operator_auth.normalize_actor_name", wraps=normalize_actor_name
+        ) as normalize:
+            index = self.operator_service._build_event_activity_index(events, only_actor="ЛИ И.")
+            self.assertEqual(normalize.call_count, 3)
+        self.assertEqual(list(index), ["ЛИ И."])
+        self.assertEqual(index["ЛИ И."]["stats"]["card_moves"], 39)
+        self.assertEqual(len(index["ЛИ И."]["actions"]), 39)
+        events[1].actor_name = "Two"
+        full = self.operator_service._build_event_activity_index(events)
+        self.assertEqual(full["TWO"]["stats"]["card_moves"], 41)
+        self.assertEqual(full["ЛИ И."]["stats"]["card_moves"], 38)
+
     def test_operator_user_listing_indexes_audit_events_once(self) -> None:
         logged_in = self.operator_service.login({"username": "admin", "password": "admin"})
         session = logged_in["session"]

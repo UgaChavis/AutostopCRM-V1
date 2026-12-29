@@ -9,6 +9,7 @@ import threading
 from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, timedelta
+from functools import lru_cache
 from logging import Logger
 from pathlib import Path
 from typing import Any
@@ -1212,16 +1213,18 @@ class OperatorAuthService:
     ) -> dict[str, dict[str, Any]]:
         window_start = utc_now() - timedelta(days=STATS_WINDOW_DAYS)
         index: dict[str, dict[str, Any]] = {}
+        # Many events share an actor. Keep names local to this audit read.
+        normalize_actor = lru_cache(maxsize=64)(_normalized_username)
         for event in events:
-            actor = _normalized_username(getattr(event, "actor_name", ""))
+            actor = normalize_actor(str(getattr(event, "actor_name", "") or ""))
             if not actor or (only_actor is not None and actor != only_actor):
                 continue
             timestamp = parse_datetime(getattr(event, "timestamp", None))
             if timestamp is None or timestamp < window_start:
                 continue
-            payload = index.setdefault(
-                actor,
-                {
+            payload = index.get(actor)
+            if payload is None:
+                payload = index[actor] = {
                     "stats": {
                         "cards_created": 0,
                         "cards_archived": 0,
@@ -1232,8 +1235,7 @@ class OperatorAuthService:
                         "board_actions_total": 0,
                     },
                     "actions": [],
-                },
-            )
+                }
             payload["stats"]["board_actions_total"] += 1
             stat_key = ACTION_TO_STAT_KEY.get(getattr(event, "action", ""))
             if stat_key:
