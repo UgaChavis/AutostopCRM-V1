@@ -2051,6 +2051,12 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 if create_mode
                 else normalize_text(payload.get("employee_id"), default="", limit=64)
             )
+            if employee_id and payload.get("id", employee_id) != employee_id:
+                self._fail(
+                    "validation_error",
+                    "Идентификаторы сотрудника не совпадают.",
+                    details={"field": "id"},
+                )
             if "expected_employee_updated_at" in payload:
                 expected = payload["expected_employee_updated_at"]
                 if not isinstance(expected, str) or not expected.strip():
@@ -2061,19 +2067,6 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                     )
                 # A versioned edit must not recreate a profile removed by another operator.
                 _, existing = self._required_employee(employees, employee_id)
-                if payload.get("id", employee_id) != employee_id:
-                    self._fail(
-                        "validation_error",
-                        "Идентификаторы сотрудника не совпадают.",
-                        details={"field": "id"},
-                    )
-                if sum(item["id"] == employee_id for item in employees) != 1:
-                    self._fail(
-                        "employee_update_conflict",
-                        "Не удалось однозначно определить профиль сотрудника. Сохранение отменено.",
-                        status_code=409,
-                        details={"employee_id": employee_id},
-                    )
                 legacy = self._legacy_profile_revisions(settings).get(employee_id)
                 self._ensure_employee_expected_updated_at(
                     {**existing, "updated_at": legacy} if legacy else existing, payload
@@ -2084,6 +2077,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             if created:
                 self._validate_employee_capacity_for_create(employees)
             employee = self._validated_employee_payload(payload, existing=existing)
+            self._check_employee_profile_target(employees, employee["id"], creating=created)
             if existing is not None:
                 employee["active_periods"] = employee_active_periods_for_save(existing, employee)
             next_employees = [item for item in employees if item["id"] != employee["id"]]
@@ -2126,6 +2120,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             settings = dict(bundle["settings"])
             employees = self._employees_from_settings(settings)
             employee_id, target = self._required_employee(employees, payload.get("employee_id"))
+            self._check_employee_profile_target(employees, employee_id)
             now_iso = model_helpers.utc_now_iso()
             next_is_active = not bool(target.get("is_active"))
             target["active_periods"] = employee_active_periods_after_state_change(
@@ -2167,6 +2162,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             settings = dict(bundle["settings"])
             employees = self._employees_from_settings(settings)
             employee_id, target = self._required_employee(employees, payload.get("employee_id"))
+            self._check_employee_profile_target(employees, employee_id)
             expected_updated_at = normalize_text(
                 payload.get("expected_updated_at"),
                 default="",
@@ -3476,6 +3472,19 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             )
         employee["updated_at"] = model_helpers.utc_now_iso()
         return employee
+
+    def _check_employee_profile_target(
+        self, employees: list[dict[str, Any]], employee_id: str, *, creating: bool = False
+    ) -> None:
+        # Save and delete replace every matching row. Refuse an ambiguous target before writing.
+        expected = 0 if creating else 1
+        if sum(item["id"] == employee_id for item in employees) != expected:
+            self._fail(
+                "employee_update_conflict",
+                "Не удалось однозначно определить профиль сотрудника. Изменения отменены.",
+                status_code=409,
+                details={"employee_id": employee_id},
+            )
 
     def _validate_employee_capacity_for_create(self, employees: list[dict[str, Any]]) -> None:
         if len(employees) < EMPLOYEES_MAX_COUNT:

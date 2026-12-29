@@ -150,6 +150,46 @@ class SalaryBalanceResetTests(unittest.TestCase):
                 self.assertEqual(conflict.exception.code, "employee_update_conflict")
                 self.assertEqual(self.state_file.read_bytes(), before)
 
+    def test_duplicate_employee_id_blocks_profile_changes_without_a_revision(self) -> None:
+        first = self.service.save_employee({"name": "First", "salary_mode": "none"})["employee"]
+        state = json.loads(self.state_file.read_bytes())
+        row = state["settings"]["employees"][0]
+        state["settings"]["employees"].append({**row, "name": "Second"})
+        for operation in (
+            self.service.save_employee,
+            self.service.toggle_employee,
+            self.service.delete_employee,
+        ):
+            with self.subTest(operation=operation.__name__):
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                before = self.state_file.read_bytes()
+                with self.assertRaises(ServiceError) as error:
+                    operation({"employee_id": first["id"], "name": "Changed"})
+                self.assertEqual(error.exception.code, "employee_update_conflict")
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_profile_id_alias_cannot_replace_a_different_or_unselected_employee(self) -> None:
+        first = self.service.save_employee({"name": "First", "salary_mode": "none"})["employee"]
+        second = self.service.save_employee({"name": "Second", "salary_mode": "none"})["employee"]
+        before = self.state_file.read_bytes()
+        for ids, code in (
+            ({"id": second["id"]}, "employee_update_conflict"),
+            ({"employee_id": first["id"], "id": second["id"]}, "validation_error"),
+            ({"employee_id": first["id"], "id": "new-id"}, "validation_error"),
+        ):
+            with self.subTest(ids=ids):
+                with self.assertRaises(ServiceError) as error:
+                    self.service.save_employee({**ids, "name": "Changed"})
+                self.assertEqual(error.exception.code, code)
+                self.assertEqual(self.state_file.read_bytes(), before)
+        edited = self.service.save_employee(
+            {"employee_id": first["id"], "id": first["id"], "name": "Edited"}
+        )
+        self.assertFalse(edited["created"])
+        self.assertEqual(edited["employee"]["id"], first["id"])
+        self.assertEqual(len(edited["employees"]), 2)
+
     def test_legacy_profile_revision_survives_reread_but_not_a_stored_change(self) -> None:
         employee = self.service.save_employee({"name": "Legacy", "salary_mode": "none"})["employee"]
         employee_id = employee["id"]
