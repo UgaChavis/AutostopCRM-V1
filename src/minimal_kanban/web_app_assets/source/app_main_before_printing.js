@@ -5648,11 +5648,12 @@
       return String(text || '').trim();
     }
 
-    function setStatus(text, isError = false, connectionState = '') {
+    function setStatus(text, isError = false, connectionState = '', source = '') {
       const nextConnectionState = normalizeConnectionState(connectionState) || connectionStateFromStatusText(text, isError);
       els.statusLine.textContent = compactConnectionStatusText(text, nextConnectionState);
       els.statusLine.dataset.connection = nextConnectionState;
       els.statusLine.dataset.tone = isError ? 'error' : 'normal';
+      els.statusLine.dataset.source = source;
       renderMobileStatus();
     }
 
@@ -15342,7 +15343,7 @@
             if (els.gptWallModal.classList.contains('is-open')) await loadGptWall(false);
             if (isCurrent()) updateSnapshotStatusLine({ showSuccess });
           } catch (error) {
-            if (isCurrent()) setStatus(error.message, true);
+            if (isCurrent()) setStatus(error.message, true, '', 'snapshot');
           } finally {
             if (state.refreshInFlight === refreshPromise) state.refreshInFlight = null;
           }
@@ -15385,7 +15386,7 @@
         } catch (error) {
           if (watch && viewer.isCurrent()) state.snapshotWatchSupported = false;
           if (viewer.isCurrent() && previousRevision === state.lastSnapshotRevision
-            && mutationGeneration === state.boardMutationGeneration) setStatus(error.message, true);
+            && mutationGeneration === state.boardMutationGeneration) setStatus(error.message, true, '', 'snapshot');
         }
       }).finally(() => {
         if (state.snapshotRevisionRequest === request) state.snapshotRevisionRequest = null;
@@ -15501,6 +15502,11 @@
     function updateSnapshotStatusLine({ showSuccess = false } = {}) {
       const data = state.snapshot;
       if (!data) return;
+      // A successful background read says nothing about a rejected edit.
+      // Still show reconnects and explicit refresh results.
+      const status = els.statusLine?.dataset;
+      if (!showSuccess && status?.tone === 'error' && status.connection === 'online'
+        && status.source !== 'snapshot' && hasOpenWorkspaceModal()) return;
       setStatus(
         showSuccess
           ? ('ДОСКА ОБНОВЛЕНА · ' + new Date().toLocaleTimeString('ru-RU'))

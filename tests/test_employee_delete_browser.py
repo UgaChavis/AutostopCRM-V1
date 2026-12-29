@@ -73,7 +73,43 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function("!state.employeeEditOperation")
         self.assertTrue(self.page.evaluate("id=>state.employees.some(e=>e.id===id)", employee_id))
         self.assertFalse(self.page.locator("#employeeNameInput").is_disabled())
-        self.assertIn("нельзя удалить", self.page.locator("#statusLine").text_content())
+        # The board can finish a revision or snapshot read after the rejected write.
+        self.page.evaluate("async () => { await refreshSnapshot(false); }")
+        status = self.page.locator("#statusLine")
+        self.assertIn("нельзя удалить", status.text_content())
+        self.page.evaluate("async () => { await refreshSnapshotRevision(); }")
+        self.assertIn("нельзя удалить", status.text_content())
+        self.assertEqual(self.writes.count("delete_employee"), 1)
+
+    def test_workspace_warning_does_not_hide_connection_recovery_or_manual_refresh(self):
+        self.open_target()
+        self.page.evaluate(
+            "async () => { stopSnapshotPolling(); await state.snapshotRevisionRequest?.promise; }"
+        )
+        status = self.page.locator("#statusLine")
+        self.page.evaluate("setStatus('НЕТ СВЯЗИ', true, 'offline')")
+        self.page.evaluate("async () => { await refreshSnapshot(false); }")
+        self.assertEqual(status.get_attribute("data-connection"), "online")
+        self.assertEqual(status.get_attribute("data-tone"), "normal")
+        self.page.route(
+            "**/api/get_board_revision?**",
+            lambda route: route.fulfill(
+                json={"ok": False, "error": {"message": "SYNTHETIC BOARD FAILURE"}}
+            ),
+        )
+        self.page.evaluate("async () => { await refreshSnapshotRevision(); }")
+        self.assertEqual(status.text_content(), "SYNTHETIC BOARD FAILURE")
+        self.page.unroute("**/api/get_board_revision?**")
+        self.page.evaluate("async () => { await refreshSnapshotRevision(); }")
+        self.assertEqual(status.get_attribute("data-tone"), "normal")
+        self.page.evaluate("setStatus('SYNTHETIC WARNING', true)")
+        self.page.evaluate("async () => { await refreshSnapshot(true); }")
+        self.assertIn("ДОСКА ОБНОВЛЕНА", status.text_content())
+        self.page.evaluate("setStatus('SYNTHETIC WARNING', true); popModal('employees')")
+        self.page.locator("#employeesModal.is-open").wait_for(state="detached")
+        self.page.evaluate("async () => { await refreshSnapshot(false); }")
+        self.assertEqual(status.get_attribute("data-tone"), "normal")
+        self.assertEqual(status.text_content(), "СВЯЗЬ ЕСТЬ")
 
     def test_uncommitted_delete_can_retry_with_its_existing_native_version_guard(self):
         employee_id = self.open_target()
