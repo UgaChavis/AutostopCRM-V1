@@ -616,7 +616,7 @@
       }
       state.employeeFormBaseline = employeeComparableSnapshot(current);
       // A later reference refresh may replace the shared employee without replacing this draft.
-      state.employeeFormRevision = employee ? { id: employee.id, updatedAt: employee.updated_at } : null;
+      state.employeeFormRevision = employee ? { id: employee.id, updatedAt: employee.profile_revision || employee.updated_at } : null;
       if (els.employeeProfileConflict) els.employeeProfileConflict.hidden = true;
       syncEmployeeSalaryModeUi();
       syncEmployeeEditMutationControls();

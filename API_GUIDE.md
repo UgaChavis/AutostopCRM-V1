@@ -914,6 +914,9 @@ unrelated password or employee-binding changes do not conflict.
   Guarded local bearer/Gateway calls retain their existing integration contract.
 - For an edit, `POST /api/save_employee` accepts `employee_id` and an optional
   `expected_employee_updated_at` from the profile that supplied the draft.
+  Use the opaque `profile_revision` from the full employee list if present,
+  otherwise use `updated_at`. The fallback covers legacy profiles without a
+  stored update time. It applies only to this edit, never to money operations.
   The web editor sends that original version even if a later background read
   refreshes the staff list. A changed profile returns `employee_update_conflict`
   (409). A removed profile returns `not_found` (404). Both leave the stored

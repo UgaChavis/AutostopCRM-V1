@@ -65,6 +65,28 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         )
         self.assertEqual(self.writes.count("save_employee"), 2)
 
+    def test_legacy_editor_uses_the_stored_profile_version_until_first_save(self):
+        store = self.runtime.state_store
+        bundle, signature = store.read_bundle_with_signature()
+        profiles = [dict(row) for row in bundle["settings"]["employees"]]
+        selected = next(item for item in profiles if item["id"] == self.runtime.employee_id)
+        selected.pop("updated_at", None)
+        selected.pop("payroll_terms", None)
+        settings = {**bundle["settings"], "employees": profiles}
+        store.write_bundle(**{**bundle, "settings": settings}, expected_signature=signature)
+
+        self.open_profile()
+        with self.page.expect_response("**/api/save_employee") as response:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(response.value.status, 200)
+        version = response.value.request.post_data_json["expected_employee_updated_at"]
+        self.assertTrue(version.startswith("legacy:"))
+        item = self.page.evaluate("selectedEmployeeRecord()")
+        self.assertNotIn("profile_revision", item)
+        self.assertEqual(item["position"], "Synthetic profile draft")
+        self.assertEqual(self.writes.count("save_employee"), 1)
+
     def test_deleted_employee_is_not_recreated_from_an_open_editor(self):
         employee = self.runtime.service.save_employee({"name": "Synthetic temporary"})["employee"]
         self.load_board()

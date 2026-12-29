@@ -91,6 +91,65 @@ class SalaryBalanceResetTests(unittest.TestCase):
         employee.update(changes)
         self.state_file.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
 
+    def test_ambiguous_profile_edit_preserves_both_records(self) -> None:
+        employee = self.service.save_employee({"name": "First", "salary_mode": "none"})["employee"]
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                if legacy:
+                    self._make_legacy_employee(employee["id"])
+                state = json.loads(self.state_file.read_bytes())
+                row = state["settings"]["employees"][0]
+                state["settings"]["employees"] = [row, {**row, "name": "Second"}]
+                self.state_file.write_text(json.dumps(state), encoding="utf-8")
+                before = self.state_file.read_bytes()
+                profile = self.service.list_employees()["employees"][0]
+                with self.assertRaises(ServiceError) as conflict:
+                    self.service.save_employee(
+                        {
+                            "employee_id": profile["id"],
+                            "name": "Replacement",
+                            "expected_employee_updated_at": profile.get("profile_revision")
+                            or profile["updated_at"],
+                        }
+                    )
+                self.assertEqual(conflict.exception.code, "employee_update_conflict")
+                self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_legacy_profile_revision_survives_reread_but_not_a_stored_change(self) -> None:
+        employee = self.service.save_employee({"name": "Legacy", "salary_mode": "none"})["employee"]
+        employee_id = employee["id"]
+        self._make_legacy_employee(employee_id)
+        before = self.state_file.read_bytes()
+
+        def profile():
+            return self.service.list_employees()["employees"][0]
+
+        revision = profile()["profile_revision"]
+        self.assertEqual(profile()["profile_revision"], revision)
+        reference = self.service.list_employees({"references_only": True})["employees"][0]
+        self.assertNotIn("profile_revision", reference)
+        self.assertEqual(self.state_file.read_bytes(), before)
+        edit = {
+            "name": "Reviewed",
+            "employee_id": employee_id,
+            "expected_employee_updated_at": revision,
+        }
+
+        self._make_legacy_employee(employee_id, position="New position")
+        changed = self.state_file.read_bytes()
+        with self.assertRaises(ServiceError) as stale:
+            self.service.save_employee(edit)
+        self.assertEqual(stale.exception.code, "employee_update_conflict")
+        self.assertEqual(self.state_file.read_bytes(), changed)
+        edit["expected_employee_updated_at"] = profile()["profile_revision"]
+        saved = self.service.save_employee(edit)["employee"]
+        self.assertEqual((saved["name"], saved["position"]), ("Reviewed", "New position"))
+        self.assertNotIn("profile_revision", profile())
+        self.assertEqual(profile()["updated_at"], saved["updated_at"])
+        with self.assertRaises(ServiceError) as replay:
+            self.service.save_employee(edit)
+        self.assertEqual(replay.exception.code, "employee_update_conflict")
+
     def test_dated_shift_without_id_has_stable_revision_and_reset_replays(self) -> None:
         employee = self.service.save_employee({"name": "Synthetic shift", "salary_mode": "none"})[
             "employee"

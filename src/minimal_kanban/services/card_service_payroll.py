@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import uuid
 from collections.abc import Iterable, Sequence
@@ -1954,7 +1956,29 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             # under the lock, without copying unrelated card activity/attachments.
             snapshot = detach_employee_list_inputs(bundle)
 
-        return build_full_employee_list(self, snapshot, month)
+        result = build_full_employee_list(self, snapshot, month)
+        revisions = self._legacy_profile_revisions(snapshot["settings"])
+        for profile in result["employees"]:
+            if profile["id"] in revisions:
+                profile["profile_revision"] = revisions[profile["id"]]
+        return result
+
+    @staticmethod
+    def _legacy_profile_revisions(settings: dict[str, Any]) -> dict[str, str]:
+        # Normalization fills missing dates and payroll terms on every read.
+        # Use only the stored row for editor ownership. Leave ledger dates intact.
+        rows = settings.get(EMPLOYEES_SETTING_KEY)
+        revisions: dict[str, str] = {}
+        if not isinstance(rows, list):
+            return revisions
+        for row in rows:
+            if not isinstance(row, dict) or normalize_text(row.get("updated_at")):
+                continue
+            employee_id = normalize_text(row.get("id") or row.get("employee_id"), limit=64)
+            if employee_id:
+                raw = json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
+                revisions[employee_id] = "legacy:" + hashlib.sha256(raw.encode("ascii")).hexdigest()
+        return revisions
 
     def save_employee(self, payload: dict | None = None) -> dict:
         with self._lock:
@@ -2043,7 +2067,17 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         "Идентификаторы сотрудника не совпадают.",
                         details={"field": "id"},
                     )
-                self._ensure_employee_expected_updated_at(existing, payload)
+                if sum(item["id"] == employee_id for item in employees) != 1:
+                    self._fail(
+                        "employee_update_conflict",
+                        "Не удалось однозначно определить профиль сотрудника. Сохранение отменено.",
+                        status_code=409,
+                        details={"employee_id": employee_id},
+                    )
+                legacy = self._legacy_profile_revisions(settings).get(employee_id)
+                self._ensure_employee_expected_updated_at(
+                    {**existing, "updated_at": legacy} if legacy else existing, payload
+                )
             else:
                 existing = next((item for item in employees if item["id"] == employee_id), None)
             created = existing is None
