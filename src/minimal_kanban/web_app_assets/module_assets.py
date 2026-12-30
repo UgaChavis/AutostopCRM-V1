@@ -78,6 +78,7 @@ _AUXILIARY_SHARED_NAMES = (
     "downloadAttachment",
     "escapeHtml",
     "fetchAttachmentBlob",
+    "filesFromTransfer",
     "filteredArchiveCards",
     "finiteNonNegativeNumber",
     "finiteNumber",

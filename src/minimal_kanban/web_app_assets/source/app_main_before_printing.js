@@ -454,6 +454,7 @@
         escapeHtml,
         filteredArchiveCards,
         fetchAttachmentBlob,
+        filesFromTransfer,
         finiteNonNegativeNumber,
         finiteNumber,
         formatBytes,
