@@ -12,6 +12,7 @@
     const CASH_JOURNAL_RENDER_BATCH_SIZE = 250;
     const CASHBOX_TRANSACTION_PAGE_SIZE = 100;
     const MOBILE_CASHBOX_TRANSACTION_LIMIT = 5;
+    const REPAIR_ORDER_CONFLICT_MESSAGE = 'Карточка изменилась. Правки не сохранены. Скопируйте их и откройте наряд заново.';
     const CASHBOX_EXPENSE_NOTE_MIN_LENGTH = 10;
     const CASHBOX_CANCEL_REASON_MIN_LENGTH = 10;
 
@@ -122,6 +123,7 @@
       mobileRepairOrderContextGeneration: 0,
       mobileRepairOrderOpenRequest: null,
       mobileRepairOrderSaveRequest: null,
+      mobileRepairOrderConflictMessage: '',
       mobileRepairOrderCardId: '',
       mobileRepairOrderDraftBaseline: '',
       mobileRepairOrderCard: null,
@@ -662,6 +664,7 @@
       mobileRepairOrderSaveButton: document.getElementById('mobileRepairOrderSaveButton'),
       mobileRepairOrderNumber: document.getElementById('mobileRepairOrderNumber'),
       mobileRepairOrderStatus: document.getElementById('mobileRepairOrderStatus'),
+      mobileRepairOrderSaveWarning: document.getElementById('mobileRepairOrderSaveWarning'),
       mobileRepairOrderStatusSelect: document.getElementById('mobileRepairOrderStatusSelect'),
       mobileRepairOrderWorks: document.getElementById('mobileRepairOrderWorks'),
       mobileRepairOrderMaterials: document.getElementById('mobileRepairOrderMaterials'),
@@ -2653,6 +2656,7 @@
         archiveMutationRequest: null,
         mobileSharedFilesLoading: false, mobileSharedFilesRequest: null, mobileSharedFileRenamingId: '',
         mobileRepairOrderOpenRequest: null, mobileRepairOrderSaveRequest: null,
+        mobileRepairOrderConflictMessage: '',
         mobileRepairOrderCardId: '', mobileRepairOrderCard: null, mobileRepairOrderDraftBaseline: '',
         mobileRepairOrderTab: 'client', mobileRepairOrderLoading: false, mobileRepairOrderSaving: false,
         repairOrderMutationRequest: null, repairOrderSaveInFlight: false, repairOrderSavePromise: null,
@@ -7412,7 +7416,15 @@
       renderMobileRepairOrderTabs();
       const order = currentMobileRepairOrderDraft();
       const loading = Boolean(state.mobileRepairOrderLoading);
-      const busy = loading || state.mobileRepairOrderSaving || repairOrderNeedsVerification(state.mobileRepairOrderCardId);
+      const pending = loading || state.mobileRepairOrderSaving;
+      const conflict = state.mobileRepairOrderConflictMessage;
+      const warning = conflict || (!pending && repairOrderNeedsVerification(state.mobileRepairOrderCardId)
+        ? repairOrderVerificationMessage(state.mobileRepairOrderCardId) : '');
+      const busy = pending || Boolean(warning);
+      if (els.mobileRepairOrderSaveWarning) {
+        els.mobileRepairOrderSaveWarning.textContent = warning;
+        els.mobileRepairOrderSaveWarning.classList.toggle('hidden', !warning);
+      }
       const closed = normalizeRepairOrderStatus(order.status) === 'closed';
       const correctionActive = Boolean(order.correction_active || Object.keys(order.active_correction || {}).length);
       if (els.mobileRepairOrderNumber) {
@@ -7436,7 +7448,9 @@
       }
       renderMobileRepairOrderTotals();
       els.mobileRepairOrderDetail.querySelectorAll('input, textarea, select').forEach((field) => {
-        field.disabled = busy || closed;
+        const copyable = Boolean(conflict) && !closed && !pending && 'readOnly' in field;
+        if ('readOnly' in field) field.readOnly = copyable;
+        field.disabled = !copyable && (busy || closed);
       });
       els.mobileRepairOrderDetail.querySelectorAll('[data-mobile-repair-order-add-row], [data-mobile-repair-order-remove-row]').forEach((button) => {
         button.disabled = busy || closed;
@@ -7450,7 +7464,7 @@
       if (els.mobileRepairOrderAddPaymentButton) els.mobileRepairOrderAddPaymentButton.disabled = busy || closed;
       if (els.mobileRepairOrderSaveButton) {
         els.mobileRepairOrderSaveButton.disabled = busy;
-        els.mobileRepairOrderSaveButton.textContent = busy
+        els.mobileRepairOrderSaveButton.textContent = pending
           ? '...'
           : (closed ? 'ВЕРНУТЬ' : 'СОХР.');
       }
@@ -7564,6 +7578,7 @@
       state.mobileRepairOrderContextGeneration = (state.mobileRepairOrderContextGeneration || 0) + 1;
       state.mobileRepairOrderOpenRequest = null;
       state.mobileRepairOrderSaveRequest = null;
+      state.mobileRepairOrderConflictMessage = '';
     }
 
     function captureMobileRepairOrderContext() {
@@ -7749,6 +7764,7 @@
       if (state.mobileRepairOrderLoading || state.mobileRepairOrderOpenRequest) {
         return setStatus('ДОЖДИТЕСЬ ЗАГРУЗКИ ЗАКАЗ-НАРЯДА.', true);
       }
+      if (state.mobileRepairOrderConflictMessage) return setStatus(state.mobileRepairOrderConflictMessage, true);
       if (repairOrderNeedsVerification(cardId)) {
         return setStatus(repairOrderVerificationMessage(cardId), true);
       }
@@ -7960,8 +7976,14 @@
       } catch (error) {
         if (!isCurrent()) return null;
         if (updatePending && !addedPayments.length && !(error?.status === 400 && error?.code === 'validation_error')) {
-          markRepairOrderWriteVerificationPending(cardId);
-          setStatus(repairOrderVerificationMessage(cardId), true);
+          if (error?.status === 409 && error?.code === 'card_update_conflict') {
+            state.mobileRepairOrderConflictMessage = REPAIR_ORDER_CONFLICT_MESSAGE;
+            state.fullCardCache?.delete(cardId);
+            setStatus(REPAIR_ORDER_CONFLICT_MESSAGE, true);
+          } else {
+            markRepairOrderWriteVerificationPending(cardId);
+            setStatus(repairOrderVerificationMessage(cardId), true);
+          }
           return null;
         }
         if (addedPayments.length) {
@@ -13132,7 +13154,7 @@
           if (workspace.isCurrent()) {
             const conflict = error.status === 409 && error.code === 'card_update_conflict';
             const message = conflict
-              ? 'Карточка изменилась. Правки не сохранены. Скопируйте их и откройте наряд заново.'
+              ? REPAIR_ORDER_CONFLICT_MESSAGE
               : error.message;
             if (conflict) {
               state.repairOrderWriteReady = false;

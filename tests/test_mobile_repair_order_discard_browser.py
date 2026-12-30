@@ -100,6 +100,60 @@ class MobileRepairOrderDiscardBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.locator("#mobileRepairOrderPaymentAmount").input_value(), "123")
         self.assertTrue(self.page.evaluate("Boolean(state.mobileRepairOrderCardId)"))
 
+    def test_version_conflict_keeps_copyable_draft_until_reopen(self):
+        card, _ = self.open_first()
+        client = self.page.locator("#mobileRepairOrderClient")
+        save = self.page.locator("#mobileRepairOrderSaveButton")
+        back = self.page.locator("#mobileRepairOrderBackButton")
+        warning = self.page.locator("#mobileRepairOrderSaveWarning")
+        writes = []
+        self.page.on(
+            "request",
+            lambda req: (
+                writes.append(req.url) if req.url.endswith("/api/update_repair_order") else None
+            ),
+        )
+        client.fill("SYNTHETIC REJECTED DRAFT")
+        self.runtime.service.update_card(
+            {"card_id": card, "title": "SYNTHETIC CONCURRENT", "actor_name": "other"}
+        )
+        with self.page.expect_response("**/api/update_repair_order") as reply:
+            save.click()
+        self.assertEqual(reply.value.status, 409)
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        self.assertEqual(client.input_value(), "SYNTHETIC REJECTED DRAFT")
+        self.assertTrue(save.is_disabled())
+        self.assertNotEqual(save.inner_text(), "...")
+        self.assertTrue(warning.is_visible())
+        self.assertIn("Правки не сохранены", warning.inner_text())
+        self.assertTrue(client.is_enabled())
+        self.assertFalse(client.is_editable())
+        self.assertTrue(self.page.locator("#mobileRepairOrderStatusSelect").is_disabled())
+        self.assertFalse(self.page.evaluate("id => state.fullCardCache.has(id)", card))
+        self.page.once("dialog", lambda dialog: dialog.dismiss())
+        back.click()
+        self.assertEqual(client.input_value(), "SYNTHETIC REJECTED DRAFT")
+        self.assertTrue(warning.is_visible())
+        self.page.evaluate("saveMobileRepairOrder()")
+        self.assertEqual(len(writes), 1)
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        back.click()
+        self.page.locator(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]').click()
+        self.page.wait_for_function("!state.mobileRepairOrderLoading")
+        self.assertTrue(warning.is_hidden())
+        self.assertTrue(client.is_editable())
+        self.assertTrue(save.is_enabled())
+        self.assertNotEqual(client.input_value(), "SYNTHETIC REJECTED DRAFT")
+        client.fill("SYNTHETIC MERGED")
+        with self.page.expect_response("**/api/update_repair_order") as saved:
+            save.click()
+        self.assertEqual(saved.value.status, 200)
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        stored = self.runtime.service.get_card({"card_id": card})["card"]
+        self.assertEqual(stored["title"], "SYNTHETIC CONCURRENT")
+        self.assertEqual(stored["repair_order"]["client"], "SYNTHETIC MERGED")
+        self.assertEqual(len(writes), 2)
+
     def test_failed_write_keeps_dirty_baseline_and_confirm_is_required(self):
         self.open_first()
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC REJECTED")
@@ -113,6 +167,11 @@ class MobileRepairOrderDiscardBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function(
             "!state.mobileRepairOrderSaving && repairOrderNeedsVerification()"
         )
+        warning = self.page.locator("#mobileRepairOrderSaveWarning")
+        self.assertTrue(warning.is_visible())
+        self.assertIn("НЕ ПОДТВЕРЖДЕН", warning.inner_text())
+        self.assertTrue(self.page.locator("#mobileRepairOrderClient").is_disabled())
+        self.assertNotEqual(self.page.locator("#mobileRepairOrderSaveButton").inner_text(), "...")
         self.page.once("dialog", lambda dialog: dialog.dismiss())
         self.page.locator("#mobileRepairOrderBackButton").click()
         self.assertEqual(
