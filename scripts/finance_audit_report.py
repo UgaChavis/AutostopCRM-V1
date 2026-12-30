@@ -112,6 +112,7 @@ def summarize_audit(payload: dict[str, Any]) -> dict[str, Any]:
     meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
     summary = data.get("summary") if isinstance(data.get("summary"), dict) else {}
     counts_by_code: dict[str, int] = {}
+    by_state: dict[str, dict[str, int]] = {}
     severity_counts = {"error": 0, "warning": 0, "info": 0}
     safe_fix_count = 0
     for issue in issues:
@@ -120,6 +121,10 @@ def summarize_audit(payload: dict[str, Any]) -> dict[str, Any]:
         code = str(issue.get("code") or "unknown")
         severity = str(issue.get("severity") or "info")
         counts_by_code[code] = counts_by_code.get(code, 0) + 1
+        archived = issue.get("card_archived")
+        state = "archived" if archived is True else "active" if archived is False else "unknown"
+        group = by_state.setdefault(state, {})
+        group[code] = group.get(code, 0) + 1
         if severity in severity_counts:
             severity_counts[severity] += 1
         if issue.get("safe_fix_available"):
@@ -135,6 +140,7 @@ def summarize_audit(payload: dict[str, Any]) -> dict[str, Any]:
             summary.get("safe_fix_count"), default=safe_fix_count
         ),
         "counts_by_code": dict(sorted(counts_by_code.items())),
+        "counts_by_card_state": by_state,
     }
 
 
@@ -207,6 +213,8 @@ def _format_issue_context(issue: dict[str, Any]) -> str:
         value = _text(issue.get(field_name))
         if value:
             parts.append(f"{label}={value}")
+    if isinstance(issue.get("card_archived"), bool):
+        parts.append("card=archived" if issue["card_archived"] else "card=active")
     amount_minor = issue.get("amount_minor")
     amount_minor_value = _coerce_non_negative_int(amount_minor)
     if amount_minor_value:
@@ -214,6 +222,9 @@ def _format_issue_context(issue: dict[str, Any]) -> str:
     data = issue.get("data")
     if isinstance(data, dict):
         for field_name in (
+            "base_total",
+            "base_remaining",
+            "taxes_and_fees",
             "due_total",
             "paid_total",
             "grand_total",
@@ -244,6 +255,11 @@ def _format_text(summary: dict[str, Any], payload: dict[str, Any], *, issue_limi
         ),
         f"safe_fixes_available: {summary['safe_fix_count']}",
     ]
+    for state in ("active", "archived", "unknown"):
+        counts = summary.get("counts_by_card_state", {}).get(state)
+        if counts:
+            detail = " ".join(f"{code}={n}" for code, n in sorted(counts.items()))
+            lines.append(f"{state}_card_issues: {detail}")
     for issue in issues[: max(0, issue_limit)]:
         if not isinstance(issue, dict):
             continue

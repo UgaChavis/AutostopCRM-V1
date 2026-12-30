@@ -953,6 +953,14 @@ unrelated password or employee-binding changes do not conflict.
   normal work/material editing is unchanged.
 - `/api/finance_audit` is read-only and also requires
   `employees_cashboxes_access` for human sessions.
+  Issues include `card_archived` when a card is known. A null value means no
+  card was associated with the issue. A missing field on older servers is
+  also treated as unknown by `scripts/finance_audit_report.py`. The report
+  groups issues by active, archived and unknown card state before limiting
+  the detail rows. Counts are per issue. For `closed_underpaid` the additional
+  fields `base_total`, `base_remaining` and `taxes_and_fees` distinguish an
+  unpaid service balance from a residual noncash surcharge. The existing
+  `due_total` already accounts for the surcharge and payments.
   Full bundle reads reject duplicate raw cash transaction IDs before
   normalization, including IDs that collide after trimming or the 128-character
   limit. They also reject cashboxes with missing or empty IDs or names, and

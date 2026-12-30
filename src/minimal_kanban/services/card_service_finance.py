@@ -1935,6 +1935,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
             "severity": severity,
             "message": message,
             "card_id": card.id if card is not None else "",
+            "card_archived": card.archived if card is not None else None,
             "repair_order_number": order.number if order is not None else "",
             "repair_order_vehicle": (order.vehicle or card.vehicle)
             if order is not None and card
@@ -2118,41 +2119,38 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                         )
                     )
 
-            payment_summary = order.payment_summary_amounts()
             if order.status == REPAIR_ORDER_STATUS_CLOSED and not order.is_paid():
+                summary = order.payment_summary_amounts()
+                message = "Закрытый заказ-наряд имеет недоплату."
+                if Decimal(summary["base_remaining"]) == 0:
+                    message = "Остаток закрытого наряда связан с надбавкой за безналичную оплату."
                 issues.append(
                     self._finance_audit_issue(
                         code="closed_underpaid",
                         severity="error",
-                        message="Закрытый заказ-наряд имеет недоплату.",
+                        message=message,
                         card=card,
                         data={
-                            "due_total": payment_summary["due_total"],
-                            "paid_total": payment_summary["total_paid"],
-                            "grand_total": payment_summary["grand_total"],
+                            "base_total": summary["base_total"],
+                            "base_remaining": summary["base_remaining"],
+                            "taxes_and_fees": summary["taxes_and_fees"],
+                            "due_total": summary["due_total"],
+                            "paid_total": summary["total_paid"],
+                            "grand_total": summary["grand_total"],
                         },
                     )
                 )
-            if (
-                order.status != REPAIR_ORDER_STATUS_OPEN
-                and order.prepayment_value() > Decimal("0")
-                and order.subtotal_value() == Decimal("0")
-            ):
+            if order.prepayment_value() <= 0:
+                continue
+            is_open = order.status == REPAIR_ORDER_STATUS_OPEN
+            if is_open or order.subtotal_value() == 0:
                 issues.append(
                     self._finance_audit_issue(
-                        code="paid_zero_total",
-                        severity="warning",
-                        message="В заказ-наряде есть оплаты, но нет суммы работ или материалов.",
-                        card=card,
-                        data={"paid_total": order.prepayment_amount()},
-                    )
-                )
-            if order.status == REPAIR_ORDER_STATUS_OPEN and order.prepayment_value() > Decimal("0"):
-                issues.append(
-                    self._finance_audit_issue(
-                        code="open_with_payments",
-                        severity="info",
-                        message="Открытый заказ-наряд уже имеет оплаты.",
+                        code="open_with_payments" if is_open else "paid_zero_total",
+                        severity="info" if is_open else "warning",
+                        message="Открытый заказ-наряд уже имеет оплаты."
+                        if is_open
+                        else "В заказ-наряде есть оплаты, но нет суммы работ или материалов.",
                         card=card,
                         data={"paid_total": order.prepayment_amount()},
                     )

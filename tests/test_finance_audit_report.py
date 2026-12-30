@@ -87,6 +87,38 @@ class FinanceAuditReportTests(unittest.TestCase):
         self.assertEqual(summary["safe_fix_count"], 2)
         self.assertEqual(summary["counts_by_code"], {"legacy": 2, "missing": 1, "note": 1})
 
+    def test_scope_counts_survive_detail_limit_and_do_not_infer_from_absent_flags(self):
+        report = load_finance_audit_report_module()
+        closed = {
+            "code": "closed_underpaid",
+            "card_archived": True,
+            "data": {"base_total": "1000", "base_remaining": "0", "taxes_and_fees": "150"},
+        }
+        payload = {
+            "data": {
+                "issues": [
+                    closed,
+                    {**closed, "card_archived": False},
+                    {"code": "no_card", "card_archived": None},
+                    {"code": "legacy", "card_id": "sample"},
+                    {**closed, "card_archived": "false"},
+                ]
+            }
+        }
+        summary = report.summarize_audit(payload)
+        groups = summary["counts_by_card_state"]
+        self.assertEqual(groups["active"], {"closed_underpaid": 1})
+        self.assertEqual(groups["archived"], {"closed_underpaid": 1})
+        self.assertEqual(groups["unknown"], {"no_card": 1, "legacy": 1, "closed_underpaid": 1})
+        text = report._format_text(summary, payload, issue_limit=0)
+        self.assertIn("active_card_issues: closed_underpaid=1", text)
+        self.assertIn("archived_card_issues: closed_underpaid=1", text)
+        self.assertNotIn("card=archived", text)
+        details = report._format_text(summary, payload, issue_limit=1)
+        self.assertIn("card=archived", details)
+        self.assertIn("base_total=1000 base_remaining=0 taxes_and_fees=150", details)
+        self.assertNotIn("card=active", details)
+
     def test_fetch_audit_uses_read_only_finance_audit_endpoint(self) -> None:
         module = load_finance_audit_report_module()
         seen: list[tuple[str, str]] = []
