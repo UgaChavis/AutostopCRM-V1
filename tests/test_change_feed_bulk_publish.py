@@ -15,6 +15,7 @@ else:
 
 prepend_source_path()
 
+from minimal_kanban.storage import change_feed_projection as projection
 from minimal_kanban.storage.change_feed_projection import ProjectedEntity
 from minimal_kanban.storage.change_feed_store import ChangeFeedStore
 
@@ -123,6 +124,64 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
             self.assertEqual([], state[table], table)
         self.assertIn(("seen-compacted", None), state["seen_sources"])
         self.assertIn(("committed_fingerprint", "target"), state["metadata"])
+
+    def test_projection_reuses_empty_and_index_routes_without_sharing_content(self) -> None:
+        state = {
+            "clients": [
+                {"id": f"c{i}", "vehicles": [{"id": "v1", "year": str(i)}, {"id": "v2"}]}
+                for i in range(32)
+            ],
+            "settings": {"title": "Board"},
+        }
+        digest = projection._digest
+        with patch.object(projection, "_digest", wraps=digest) as calls:
+            entities = projection.project_crm_state(state)
+        repeated = [
+            call.args[0]
+            for call in calls.call_args_list
+            if call.args[0] in ({}, {"index": 0}, {"index": 1})
+        ]
+        self.assertLessEqual(len(repeated), 3)
+        for i, client in enumerate(state["clients"]):
+            self.assertEqual(entities[("client", f"c{i}")].routing_digest, digest({}))
+            for index, vehicle in enumerate(client["vehicles"]):
+                entity = entities[("client_vehicle", f"c{i}:vehicle:v{index + 1}")]
+                self.assertEqual(entity.routing_digest, digest({"index": index}))
+                self.assertEqual(entity.digest, digest(vehicle))
+
+    def test_staging_keeps_audit_covered_changes_and_updates_only_modified_entities(self) -> None:
+        prior = {"clients": [{"id": name} for name in ("same", "removed", "covered")]}
+        self.feed.reconcile_state("one", [], state=prior)
+        current = {"clients": [{"id": "created"}, {"id": "covered", "name": "new"}, {"id": "same"}]}
+        with self.feed._transaction(immediate=True) as connection:
+            ordinal = self.feed._stage_entity_changes(
+                connection,
+                state_fingerprint="two",
+                transition_id="transition",
+                state=current,
+                audit_covered_entities={("client", "covered"): {"update"}},
+                ordinal=0,
+                incremental=False,
+            )
+            self.assertEqual(ordinal, 2)
+            self.assertEqual(
+                [
+                    tuple(row)
+                    for row in connection.execute(
+                        "SELECT entity_id, operation FROM pending_entity_changes ORDER BY entity_id"
+                    )
+                ],
+                [("covered", "upsert"), ("created", "upsert"), ("removed", "delete")],
+            )
+            self.assertEqual(
+                [
+                    tuple(row)
+                    for row in connection.execute(
+                        "SELECT entity_id, change_type FROM pending_events ORDER BY ordinal"
+                    )
+                ],
+                [("created", "create"), ("removed", "delete")],
+            )
 
     def test_order_deduplication_cache_keys_and_reference_recovery_are_equivalent(self) -> None:
         identities = ("new-z", "seen-compacted", "new-a", "seen-retained")

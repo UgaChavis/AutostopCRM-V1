@@ -84,6 +84,15 @@ def _source_digest(*values: object, cacheable: bool = True) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+_EMPTY_ROUTING_DIGEST = _digest({})
+
+
+@lru_cache(maxsize=64)
+def _index_routing_digest(index: int) -> str:
+    # Cache only list offsets, never entity content or identifiers.
+    return _digest({"index": index})
+
+
 def _selected(sources: set[SourceKey] | None, source_type: str, source_id: str) -> bool:
     return sources is None or (source_type, source_id) in sources
 
@@ -128,7 +137,7 @@ def _add(
     entity_type: str,
     entity_id: object,
     content: object,
-    routing: object | None = None,
+    routing_digest: str = _EMPTY_ROUTING_DIGEST,
     lifecycle: str = "active",
 ) -> None:
     technical_id = _technical_id(entity_id)
@@ -139,7 +148,7 @@ def _add(
         entity_type=entity_type,
         entity_id=technical_id,
         digest=_digest(content),
-        routing_digest=_digest(routing if routing is not None else {}),
+        routing_digest=routing_digest,
         lifecycle=lifecycle if lifecycle in {"active", "archived", "removed"} else "active",
     )
 
@@ -167,7 +176,7 @@ def _project_card(
             "archived",
             "updated_at",
         ),
-        routing={"column": card.get("column"), "position": card.get("position")},
+        routing_digest=_digest({"column": card.get("column"), "position": card.get("position")}),
         lifecycle=_lifecycle(card),
     )
 
@@ -202,7 +211,7 @@ def _project_card(
                 entity_type="repair_order_work",
                 entity_id=f"{card_id}:work:{work_id}",
                 content=work,
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
         for index, material in enumerate(_items(repair_order.get("materials"))):
             material_id = _technical_id(material.get("id"), fallback=f"material-{index}")
@@ -211,7 +220,7 @@ def _project_card(
                 entity_type="repair_order_material",
                 entity_id=f"{card_id}:material:{material_id}",
                 content=material,
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
         for index, cycle in enumerate(_items(repair_order.get("cycles"))):
             cycle_id = _technical_id(cycle.get("id"), fallback=f"cycle-{index}")
@@ -220,7 +229,7 @@ def _project_card(
                 entity_type="repair_order_cycle",
                 entity_id=f"{card_id}:cycle:{cycle_id}",
                 content=cycle,
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
         for index, posting in enumerate(_items(repair_order.get("payroll_postings"))):
             posting_id = _technical_id(posting.get("id"), fallback=f"posting-{index}")
@@ -229,7 +238,7 @@ def _project_card(
                 entity_type="repair_order_payroll_posting",
                 entity_id=f"{card_id}:payroll:{posting_id}",
                 content=posting,
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
         for index, payment in enumerate(_items(repair_order.get("payments"))):
             payment_id = _technical_id(payment.get("id"), fallback=f"payment-{index}")
@@ -238,7 +247,7 @@ def _project_card(
                 entity_type="repair_order_payment",
                 entity_id=f"{card_id}:payment:{payment_id}",
                 content=payment,
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
 
     for index, attachment in enumerate(_items(card.get("attachments"))):
@@ -248,7 +257,7 @@ def _project_card(
             entity_type="attachment",
             entity_id=f"{card_id}:attachment:{attachment_id}",
             content=_without(attachment, "removed"),
-            routing={"index": index},
+            routing_digest=_index_routing_digest(index),
             lifecycle=_lifecycle(attachment, removed_field="removed"),
         )
 
@@ -275,7 +284,7 @@ def _project_client(
             entity_type="client_vehicle",
             entity_id=f"{client_id}:vehicle:{vehicle_id}",
             content=vehicle,
-            routing={"index": index},
+            routing_digest=_index_routing_digest(index),
         )
 
 
@@ -296,14 +305,17 @@ def _project_collection(
         entity_id = _technical_id(item.get("id"), fallback=f"{entity_type}-{index}")
         if not _selected(sources, entity_type, entity_id):
             continue
-        routing = {field: item.get(field) for field in routing_fields}
         content = _without(item, *routing_fields, "updated_at")
         _add(
             projected,
             entity_type=entity_type,
             entity_id=entity_id,
             content=content,
-            routing=routing,
+            routing_digest=(
+                _digest({field: item.get(field) for field in routing_fields})
+                if routing_fields
+                else _EMPTY_ROUTING_DIGEST
+            ),
             lifecycle=_lifecycle(item),
         )
 
@@ -330,7 +342,7 @@ def _project_settings(
                 entity_type=entity_type,
                 entity_id=entity_id,
                 content=_without(item, "updated_at"),
-                routing={"index": index},
+                routing_digest=_index_routing_digest(index),
             )
     board_settings = {
         key: value
@@ -666,7 +678,7 @@ def project_operator_users(state: object) -> dict[tuple[str, str], ProjectedEnti
                 "permissions": user.get("permissions"),
                 "role": user.get("role"),
             },
-            routing={"role": user.get("role")},
+            routing_digest=_digest({"role": user.get("role")}),
         )
     return projected
 
@@ -695,7 +707,7 @@ def project_print_module(
             entity_type="print_template",
             entity_id=template_id,
             content=_without(template, "updated_at"),
-            routing={"document_type": template.get("document_type")},
+            routing_digest=_digest({"document_type": template.get("document_type")}),
         )
     forms = inspection_sheet_forms if isinstance(inspection_sheet_forms, Mapping) else {}
     for raw_card_id, raw_form in forms.items():
@@ -727,12 +739,22 @@ def project_print_module(
     return projected
 
 
+def changed_projection_keys(
+    previous: Mapping[SourceKey, str | ProjectedEntity],
+    current: Mapping[SourceKey, str | ProjectedEntity],
+) -> set[SourceKey]:
+    """Compare every value, retaining only changed, added and removed keys."""
+    changed = {key for key, value in current.items() if previous.get(key) != value}
+    changed.update(previous.keys() - current.keys())
+    return changed
+
+
 def diff_projected_entities(
     previous: Mapping[tuple[str, str], ProjectedEntity],
     current: Mapping[tuple[str, str], ProjectedEntity],
 ) -> list[ProjectedChange]:
     changes: list[ProjectedChange] = []
-    for key in sorted(set(previous) | set(current)):
+    for key in sorted(changed_projection_keys(previous, current)):
         before = previous.get(key)
         after = current.get(key)
         if before is None and after is not None:
@@ -745,8 +767,6 @@ def diff_projected_entities(
         elif before is not None and after is None:
             change_type, tombstone = "delete", True
         elif before is not None and after is not None:
-            if before == after:
-                continue
             if before.lifecycle != after.lifecycle:
                 if after.lifecycle == "archived":
                     change_type, tombstone = "archive", True
@@ -776,6 +796,7 @@ def diff_projected_entities(
 __all__ = [
     "ProjectedChange",
     "ProjectedEntity",
+    "changed_projection_keys",
     "diff_projected_entities",
     "project_crm_state",
     "project_crm_source_signatures",

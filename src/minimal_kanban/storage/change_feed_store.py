@@ -24,6 +24,7 @@ from uuid import uuid4
 from ..models import Card, normalize_actor_name, parse_datetime
 from .change_feed_projection import (
     ProjectedEntity,
+    changed_projection_keys,
     diff_projected_entities,
     project_crm_source_signatures,
     project_crm_state,
@@ -768,9 +769,7 @@ class ChangeFeedStore:
         current: Mapping[tuple[str, str], str],
     ) -> set[tuple[str, str]]:
         connection.execute("DELETE FROM pending_source_changes")
-        changed = {
-            key for key in set(previous) | set(current) if previous.get(key) != current.get(key)
-        }
+        changed = changed_projection_keys(previous, current)
         for source_type, source_id in sorted(changed):
             signature = current.get((source_type, source_id))
             if signature is None:
@@ -914,11 +913,10 @@ class ChangeFeedStore:
             current = project_crm_state(state)
         changes = diff_projected_entities(previous, current)
         connection.execute("DELETE FROM pending_entity_changes")
-        for key in sorted(set(previous) | set(current)):
-            before = previous.get(key)
+        # Apply the complete diff, including changes covered by an audit event.
+        for change in changes:
+            key = (change.entity_type, change.entity_id)
             after = current.get(key)
-            if before == after:
-                continue
             if after is None:
                 connection.execute(
                     """
