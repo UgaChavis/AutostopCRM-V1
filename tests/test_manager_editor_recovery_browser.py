@@ -289,7 +289,7 @@ class ManagerEditorRecoveryBrowserTests(unittest.TestCase):
         page.mouse.down()
         with page.expect_response("**/api/manager_structure/apply") as preview:
             page.mouse.move(x + 56, y, steps=4)
-        preview.value.finished()
+        self.assertEqual(preview.value.json(), {"ok": True, "data": {}})
         page.locator("#dragMeasurements").wait_for()
         self.assertIn("Шаг 10", page.locator("#dragMeasurements").text_content())
         self.assertGreaterEqual(page.locator("#dragMeasurements text").count(), 2)
