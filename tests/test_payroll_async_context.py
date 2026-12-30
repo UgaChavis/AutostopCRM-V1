@@ -66,8 +66,17 @@ const reply = {transaction:{id:'receipt-a'},accrual:{id:'accrual-a'},employee:{i
 const deleteReply = {deleted:true,employee_id:'a',employees:[{id:'b',name:'Bob',updated_at:'v2'}]};
 const savedEmployee = {id:'a',name:'Alice',updated_at:'v2'};
 const saveReply = {employee:savedEmployee,created:false,employees:[savedEmployee,{id:'b',name:'Bob',updated_at:'v1'}]};
-const resolveCurrent = request=>request.resolve(request.path==='/api/delete_employee' ? deleteReply :
-  request.path==='/api/save_employee' ? saveReply : reply);
+const rosterPath='/api/list_employees?month=2026-09';
+const roster=employees=>({employees,month:'2026-09',summary:[],detail_rows:[]});
+const resolveCurrent = (request,operation)=>{
+  if(request.path===rosterPath && ['saveEmployee','deleteEmployee'].includes(operation)) {
+    const rows=operation==='saveEmployee' ? saveReply.employees : deleteReply.employees;
+    request.resolve(roster(rows.map(row=>({...row,balance_total:'106.45'}))));
+    return;
+  }
+  request.resolve(request.path==='/api/delete_employee' ? deleteReply :
+    request.path==='/api/save_employee' ? saveReply : reply);
+};
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 function switchViewer(f) {
   f.state.viewerStateGeneration++; f.state.operatorSessionToken='B';
@@ -112,14 +121,14 @@ class PayrollAsyncContextTests(unittest.TestCase):
     def test_mutation_continuations_and_finally_belong_to_the_original_viewer(self) -> None:
         self.run_node(r"""
 const handlers = {handleEmployeeSalaryReset:3,handleEmployeeSalaryActionConfirm:4,
-  handleEmployeeSalaryAdvanceConfirm:4,handleEmployeeShiftAccrualConfirm:3,saveEmployee:2,deleteEmployee:2};
+  handleEmployeeSalaryAdvanceConfirm:4,handleEmployeeShiftAccrualConfirm:3,saveEmployee:3,deleteEmployee:2};
 for (const [name,steps] of Object.entries(handlers)) {
   for (let staleAt=0;staleAt<steps;staleAt++) for (const reject of [false,true]) {
     const f=fixture(), pending=f.context[name]();
-    for(let index=0;index<staleAt;index++){assert.ok(f.requests[index],name+': missing read '+index); resolveCurrent(f.requests[index]); await tick();}
+    for(let index=0;index<staleAt;index++){assert.ok(f.requests[index],name+': missing read '+index); resolveCurrent(f.requests[index],name); await tick();}
     assert.ok(f.requests[staleAt],name+': missing pending '+staleAt);
     switchViewer(f);
-    if(reject) f.requests[staleAt].reject(new Error('old A error')); else resolveCurrent(f.requests[staleAt]);
+    if(reject) f.requests[staleAt].reject(new Error('old A error')); else resolveCurrent(f.requests[staleAt],name);
     await tick();
     assert.equal(f.requests.length,staleAt+1,name+': continued a stale request chain');
     await pending;
@@ -196,13 +205,19 @@ for(const name of ['handleEmployeeSalaryReset','handleEmployeeSalaryActionConfir
   const f=fixture(); let completed=false; const pending=f.context[name]().then(()=>completed=true);
   let resolved=0;
   for(let step=0;step<10 && !completed;step++) {
-    while(resolved<f.requests.length) resolveCurrent(f.requests[resolved++]);
+    while(resolved<f.requests.length) resolveCurrent(f.requests[resolved++],name);
     await tick();
   }
   assert.equal(completed,true,name+': did not complete'); await pending;
   assert.equal(f.requests.filter(row=>row.options.method==='POST').length,1,name+': repeated mutation');
   assert.ok(f.statuses.length,name+': missing completion status');
-  if(name==='saveEmployee') assert.match(f.statuses.at(-1),/СОХРАНЕН/);
+  if(name==='saveEmployee' || name==='deleteEmployee') {
+    assert.match(f.statuses.at(-1),name==='saveEmployee' ? /СОХРАНЕН/ : /УДАЛЕН/);
+    assert.equal(f.requests.filter(request=>request.path===rosterPath).length,1);
+    assert.equal(f.requests.some(request=>request.path.includes('get_payroll_report')),false);
+    assert.equal(f.state.employees.find(row=>row.id==='b').balance_total,'106.45');
+    assert.equal(f.state.payrollReportMonth,'2026-09');
+  }
   assert.equal(f.state.employeeSalaryResetPending,false);
   for(const key of ['employeeSalaryActionConfirmButton','employeeSalaryAdvanceConfirmButton','employeeShiftAccrualConfirmButton']) assert.equal(f.els[key].disabled,false);
 }
@@ -334,21 +349,31 @@ f.state.activeEmployeeSalaryId='';
 const a={id:'a',name:'Alice',updated_at:'v2'}, b={id:'b',name:'Bob',updated_at:'v1'};
 const write=f.context.saveEmployee();
 f.requests[0].resolve({employee:a,employees:[a,b],created:false});await tick();
-f.requests[1].reject(new Error('lost report'));await write;
+assert.equal(f.requests[1].path,rosterPath);
+f.requests[1].reject(new Error('lost roster'));await write;
 const confirmed=f.state.employees;
-for(const employees of [undefined, [b], [a, a], [a, {}]]) {
+const full=roster([a,{...b,balance_total:'106.45'}]);
+for(const readback of [
+  roster(undefined),roster([b]),roster([a,a]),roster([a,{}]),{employees:[a,b]},
+  {...full,month:'2026-08'},{...full,meta:{references_only:true}},
+  {...full,detail_rows:null},{...full,summary:{}},
+]) {
   const count=f.requests.length;
   const retry=f.context.saveEmployee();
-  f.requests[count].resolve({employees});await tick();
+  assert.equal(f.requests[count].path,rosterPath);
+  f.requests[count].resolve(readback);await tick();
   if(f.requests.length>count+1)f.requests[count+1].reject(new Error('unexpected refresh'));
   await retry;
   assert.equal(f.state.employees,confirmed);
   assert.equal(f.requests.length,count+1);
 }
+const count=f.requests.length;
 const retry=f.context.saveEmployee();
-f.requests.at(-1).resolve({employees:[a,b]});await tick();
-assert.match(f.requests.at(-1).path,/get_payroll_report/);
-f.requests.at(-1).resolve({summary:[],detail_rows:[]});await retry;
+assert.equal(f.requests[count].path,rosterPath);
+f.requests[count].resolve(full);await retry;
+assert.equal(f.requests.length,count+1);
+assert.equal(f.state.employees,full.employees);
+assert.equal(f.state.payrollReport.summary,full.summary);
 assert.equal(f.requests.filter(r=>r.options.method==='POST').length,1);
 assert.match(f.statuses.at(-1),/СОХРАНЕН/);
 """)
@@ -369,9 +394,11 @@ assert.equal(created.requests.filter(row=>row.options.method==='POST').length,2,
 const saved={id:'new-employee',name:'Alice',updated_at:'v2'};
 created.requests[1].resolve({employee:saved,employees:[saved],created:true});
 await tick();
-assert.equal(created.requests[2].path,'/api/get_payroll_report?month=2026-09');
-created.requests[2].resolve({summary:[],detail_rows:[]});
+assert.equal(created.requests[2].path,rosterPath);
+created.requests[2].resolve(roster([{...saved,balance_total:'0.00'}]));
 await createRetry;
+assert.equal(created.requests.length,3);
+assert.equal(created.state.employees[0].balance_total,'0.00');
 assert.equal(created.state.activeEmployeeId,'new-employee','successful create did not rebind its workspace');
 assert.equal(created.state.employeeEditOperation,null);
 
