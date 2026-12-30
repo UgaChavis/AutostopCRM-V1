@@ -137,7 +137,7 @@ PRINTING_WEB_MODULE_HTML = r"""
       </div>
       <div class="dialog__foot repair-order-print-footer dialog__floating-actions">
         <div class="repair-order-print-preview__meta" id="repairOrderPrintFooterMeta" role="status">PDF генерируется из шаблона и текущих данных заказ-наряда.</div>
-        <div class="repair-order-print-footer__actions"><button class="btn btn--ghost" id="repairOrderPrintRetryButton" type="button" hidden>ПОВТОРИТЬ</button><button class="btn btn--ghost" id="repairOrderPrintExportButton" type="button">PDF</button><button class="btn btn--accent" id="repairOrderPrintRunButton" type="button">ПЕЧАТЬ</button></div>
+        <div class="repair-order-print-footer__actions"><button class="btn btn--ghost" id="repairOrderPrintRetryButton" type="button" hidden>ПОВТОРИТЬ</button><button class="btn btn--ghost" id="repairOrderPrintExportButton" aria-describedby="repairOrderPrintWarnings" type="button">PDF</button><button class="btn btn--accent" id="repairOrderPrintRunButton" aria-describedby="repairOrderPrintWarnings" type="button">ПЕЧАТЬ</button></div>
       </div>
     </div>
   </div>
@@ -1134,18 +1134,29 @@ _PRINTING_SCRIPT_PART2 = r"""
         : '<option value="">Шаблонов нет</option>';
     }
 
-    function syncRepairOrderPrintPrinterState() {
+    function repairOrderPrintBlockedReason() {
+      const blocked = repairOrderPrintSelectedIds()
+        .map((id) => repairOrderPrintState.previewByDocument?.[id])
+        .find((item) => item?.money_validation?.valid === false);
+      if (!blocked) return '';
+      const reason = blocked.money_validation.errors?.[0]?.message || 'Проверьте суммы документа.';
+      return 'Печать и PDF недоступны. ' + (blocked.label || blocked.id) + ' — ' + reason;
+    }
+
+    function syncRepairOrderPrintPrinterState(blockedReason = repairOrderPrintBlockedReason()) {
       const printers = Array.isArray(repairOrderPrintState.workspace?.printers) ? repairOrderPrintState.workspace.printers : [];
       const hasPrinters = printers.length > 0;
       if (printEls.printerSelect) {
         printEls.printerSelect.disabled = !hasPrinters;
       }
       if (printEls.printButton) {
-        printEls.printButton.disabled = repairOrderPrintState.isWorkspaceLoading || repairOrderPrintState.isPrintRunning || !repairOrderPrintWorkspaceDocuments().length || repairOrderPrintSelectedIds().some((id) => repairOrderPrintState.previewByDocument?.[id]?.money_validation?.valid === false);
-        printEls.printButton.title = hasPrinters
+        printEls.printButton.disabled = repairOrderPrintState.isWorkspaceLoading || repairOrderPrintState.isPrintRunning
+          || !repairOrderPrintWorkspaceDocuments().length || Boolean(blockedReason);
+        printEls.printButton.title = blockedReason || (hasPrinters
           ? 'Откроет системное окно печати браузера. При сбое будет использован выбранный серверный принтер.'
-          : 'Откроет системное окно печати браузера. Серверные принтеры не найдены.';
+          : 'Откроет системное окно печати браузера. Серверные принтеры не найдены.');
       }
+      if (printEls.exportButton) printEls.exportButton.title = blockedReason;
     }
 
     const REPAIR_ORDER_PRINT_PREVIEW_VIEWPORTS = {
@@ -1198,17 +1209,12 @@ _PRINTING_SCRIPT_PART2 = r"""
       const warnings = [];
       if (Array.isArray(preview?.warnings)) warnings.push(...preview.warnings);
       if (Array.isArray(preview?.missing_fields) && preview.missing_fields.length) warnings.push('Проверьте поля: ' + preview.missing_fields.join(', '));
-      const blocked = repairOrderPrintSelectedIds()
-        .map((id) => repairOrderPrintState.previewByDocument?.[id])
-        .find((item) => item?.money_validation?.valid === false);
-      if (blocked) {
-        const reason = blocked.money_validation.errors?.[0]?.message || 'Проверьте суммы документа.';
-        warnings.unshift('Печать и PDF недоступны. ' + (blocked.label || blocked.id) + ' — ' + reason);
-      }
+      const blockedReason = repairOrderPrintBlockedReason();
+      if (blockedReason) warnings.unshift(blockedReason);
       printEls.warnings.textContent = warnings.join(' · ');
-      printEls.warnings.classList.toggle('is-blocked', Boolean(blocked));
-      syncRepairOrderPrintPrinterState();
-      if (printEls.exportButton) printEls.exportButton.disabled = Boolean(blocked);
+      printEls.warnings.classList.toggle('is-blocked', Boolean(blockedReason));
+      syncRepairOrderPrintPrinterState(blockedReason);
+      if (printEls.exportButton) printEls.exportButton.disabled = Boolean(blockedReason);
       previewViewport = repairOrderPrintPreviewViewport(page?.html);
       printEls.previewFrame.srcdoc = page?.html || '<!doctype html><html lang="ru"><body style="font-family: Segoe UI, sans-serif; padding: 32px; color: #444">Выберите документ для предпросмотра.</body></html>';
       scheduleCurrentPrintOperation(repairOrderPrintResetPreviewScroll, 0);

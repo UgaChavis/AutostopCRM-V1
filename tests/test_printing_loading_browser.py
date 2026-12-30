@@ -159,8 +159,20 @@ class PrintingLoadingBrowserTests(unittest.TestCase):
         notice = self.page.locator("#repairOrderPrintWarnings")
         self.assertTrue(notice.is_visible())
         self.assertIn("Материалы, строка 2", notice.inner_text())
-        self.assertTrue(self.page.locator("#repairOrderPrintRunButton").is_disabled())
-        self.assertTrue(self.page.locator("#repairOrderPrintExportButton").is_disabled())
+        for button_id in ("repairOrderPrintRunButton", "repairOrderPrintExportButton"):
+            button = self.page.locator(f"#{button_id}")
+            self.assertTrue(button.is_disabled())
+            self.assertIn("Материалы, строка 2", button.get_attribute("title") or "")
+            self.assertEqual(button.get_attribute("aria-describedby"), "repairOrderPrintWarnings")
+        self.page.locator("#repairOrderPrintCloseX").click()
+        self.page.unroute("**/api/preview_repair_order_print_documents", missing_quantity)
+        self.page.locator("#repairOrderPrintButton").click()
+        self.wait_load_state("ready")
+        self.assertNotIn("Материалы, строка 2", notice.inner_text())
+        for button_id in ("repairOrderPrintRunButton", "repairOrderPrintExportButton"):
+            button = self.page.locator(f"#{button_id}")
+            self.assertTrue(button.is_enabled())
+            self.assertNotIn("Материалы, строка 2", button.get_attribute("title") or "")
         self.assertFalse(self.errors)
 
     def test_cold_close_retry_hot_load_and_preview_readiness(self) -> None:

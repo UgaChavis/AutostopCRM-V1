@@ -210,7 +210,10 @@ def document_money_validation(document: Any, context: dict, template: Any) -> di
                             "row": index + 1,
                             "field": "total",
                             "delta": str(delta),
-                            "message": "Цена и количество не согласованы с суммой строки.",
+                            "message": (
+                                f"{row['section_label']}, строка {row['index']} — "
+                                "сумма не совпадает с ценой за указанное количество."
+                            ),
                         }
                     )
         except DocumentMoneyError as error:
@@ -271,11 +274,14 @@ def document_money_validation(document: Any, context: dict, template: Any) -> di
     if act_money:
         additional_rows.extend(context["completion_act"].get("items", []))
     displayed_rows = list({id(row): row for row in [*displayed_rows, *additional_rows]}.values())
-    act_row_ids = (
-        {id(row) for row in context["completion_act"].get("items", [])} if act_money else set()
+    act_row_numbers = (
+        {id(row): n for n, row in enumerate(context["completion_act"].get("items", []), start=1)}
+        if act_money
+        else {}
     )
     for index, row in enumerate(displayed_rows):
-        if id(row) in act_row_ids and (
+        act_row_number = act_row_numbers.get(id(row))
+        if act_row_number is not None and (
             row.get("quantity_display") == "—"
             or row.get("price_without_vat") is None
             or row.get("sum_without_vat") is None
@@ -285,7 +291,7 @@ def document_money_validation(document: Any, context: dict, template: Any) -> di
                     "code": "line_money_missing",
                     "row": index + 1,
                     "field": "items",
-                    "message": "Заполните количество и цену денежной строки.",
+                    "message": f"Акт, строка {act_row_number} — заполните количество и цену.",
                 }
             )
         if row.get("money_error") or (regulated_unit_money and row.get("regulated_money_error")):

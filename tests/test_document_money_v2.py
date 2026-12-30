@@ -79,6 +79,21 @@ class DocumentMoneyV2Tests(unittest.TestCase):
         self.assertIn("Материалы, строка 1 «Synthetic»", issue["message"])
         self.assertIn("укажите количество", issue["message"])
 
+    def test_mismatch_identifies_the_section_row_without_changing_the_amount(self):
+        card = money_card()
+        order = card.repair_order
+        order.works = [deepcopy(order.materials[0])]
+        order.materials.append(deepcopy(order.materials[0]))
+        order.materials[1].total = "50"
+        preview = self.service.preview_documents(card, selected_document_ids=["repair_order"])
+        validation = preview["documents"][0]["money_validation"]
+        self.assertFalse(validation["valid"])
+        issue = next(i for i in validation["errors"] if i["code"] == "line_amount_mismatch")
+        self.assertEqual(issue["row"], 3)
+        self.assertEqual(issue["field"], "total")
+        self.assertIn("Материалы, строка 2", issue["message"])
+        self.assertEqual(order.materials[1].total, "50")
+
     def context(self, document="invoice", card=None, overrides=None):
         source = card or self.card
         return self.service._build_document_context(
@@ -426,6 +441,7 @@ class DocumentMoneyV2Tests(unittest.TestCase):
         )
         self.assertFalse(preview["money_validation"]["valid"])
         self.assertEqual(preview["money_validation"]["errors"][0]["code"], "line_money_missing")
+        self.assertIn("строка 1", preview["money_validation"]["errors"][0]["message"])
 
     def test_snapshot_corruption_fails_closed_and_legacy_requests_inherit_mode(self):
         loaded = self.service.get_completion_act_form(self.card)
