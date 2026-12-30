@@ -181,6 +181,9 @@ class ColdCardTests(CardServiceCase):
             for i in range(129)
         ]
 
+        # A plain card still participates in normalization and positions.
+        initial["cards"][-1]["repair_order"] = {}
+
         def view(source, domain):
             with patch.object(self.store, "_committed_card_source", (None, None, source)):
                 state = source.context_state
@@ -193,6 +196,7 @@ class ColdCardTests(CardServiceCase):
         first = snapshots.CommittedCardSource(self.store, orjson.loads(orjson.dumps(initial)))
         domains = ("orders", "client_profile", "events")
         prior = [view(first, domain) for domain in domains]
+        self.assertEqual([len(rows) for rows in prior], [128, 129, 129])
         # No ID or timestamp changes. Do not reuse the affected batch.
         initial["cards"][68]["repair_order"]["reason"] = "after"
         saved = orjson.dumps(initial)
@@ -218,9 +222,14 @@ class ColdCardTests(CardServiceCase):
                 self.assertEqual([card.id for card in current], [card.id for card in prior[index]])
         self.assertIsNot(prior[0][0].repair_order, prior[1][0].repair_order)
         self.assertIsNot(prior[1][0].repair_order, prior[2][0].repair_order)
+        # A new order on the same plain card must become visible without an ID change.
+        initial["cards"][-1]["repair_order"] = {"number": "new"}
+        updated = detached_context(orjson.dumps(initial), initial, second.context_state)
+        saved = snapshots.CommittedCardSource(self.store, updated, previous=second)
+        self.assertEqual(view(saved, "orders")[-1].repair_order.number, "new")
         initial["columns"][0]["label"] = "NEW LABEL"
-        changed = detached_context(orjson.dumps(initial), initial, second.context_state)
-        third = snapshots.CommittedCardSource(self.store, changed, previous=second)
+        changed = detached_context(orjson.dumps(initial), initial, saved.context_state)
+        third = snapshots.CommittedCardSource(self.store, changed, previous=saved)
         with patch.object(Card, "from_dict", wraps=Card.from_dict) as parse:
             view(third, "orders")
             self.assertEqual(parse.call_count, 129)

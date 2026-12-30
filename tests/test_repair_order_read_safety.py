@@ -205,6 +205,21 @@ class RepairOrderReadSafetyTests(CardServiceCase):
                                 self.assertEqual(result["repair_orders"][0]["created_at"], value)
                             self.assertEqual(before, self.state_and_files())
 
+    def test_only_sorting_by_closure_needs_the_closing_date(self):
+        card = self.store.read_repair_order_cards_snapshot()[0]
+        card.repair_order.closed_at = "20.02.2025 12:30"
+        for field in ("opened_at", "number", "closed_at"):
+            with (
+                self.subTest(field=field),
+                patch.object(
+                    self.service,
+                    "_repair_order_list_date_sort_value",
+                    wraps=self.service._repair_order_list_date_sort_value,
+                ) as parse,
+            ):
+                self.service._repair_order_list_sort_key(card, sort_by=field)
+                self.assertEqual(parse.call_count, 2 if field == "closed_at" else 1)
+
     def test_list_sorts_extreme_dates_with_neighbors_and_text(self):
         ids = [self.card_id]
         for index in range(6):

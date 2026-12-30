@@ -8696,11 +8696,11 @@ class CardService(
         opened_value = self._repair_order_list_date_sort_value(
             order.opened_at or card.created_at or order.date
         )
-        closed_value = self._repair_order_list_date_sort_value(order.closed_at)
         number_value = self._repair_order_number_sort_value(card)
         if sort_by == "number":
             return (number_value, opened_value, str(card.id or ""))
         if sort_by == "closed_at":
+            closed_value = self._repair_order_list_date_sort_value(order.closed_at)
             return (closed_value, opened_value, number_value, str(card.id or ""))
         return (opened_value, number_value, str(card.id or ""))
 

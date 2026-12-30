@@ -728,10 +728,11 @@ def build_repair_order_cards(store, state, *, detach_order_history):
         detach_order_history=detach_order_history,
         compare_storage=False,
     )
-    cards = [card for card in cards if not card.repair_order.is_empty()]
     if source is not None:
+        # Plain cards affect positions too. Reuse their verified models before
+        # filtering the list, even when only a different order was changed.
         source.remember_cards(("repair_orders",), cards)
-    return cards
+    return [card for card in cards if not card.repair_order.is_empty()]
 
 
 def _card_inputs(store, state):
