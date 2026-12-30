@@ -1409,7 +1409,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             created_at = parse_business_datetime(order_accrual.get("created_at"))
             if created_at is None:
                 continue
-            created_at = created_at.astimezone(business_timezone())
+            created_at = created_at.astimezone(period_start.tzinfo)
             if created_at < period_start or created_at >= period_end:
                 continue
             sign = -1 if order_accrual.get("kind") == "reversal" else 1
@@ -1514,7 +1514,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             created_at = parse_business_datetime(shift_accrual.get("created_at"))
             if created_at is None:
                 continue
-            created_at = created_at.astimezone(business_timezone())
+            created_at = created_at.astimezone(period_start.tzinfo)
             if created_at < period_start or created_at >= period_end:
                 continue
             amount = Decimal(normalize_money_minor(shift_accrual.get("amount_minor"))) / Decimal(
@@ -1560,6 +1560,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             closed_at = self._parse_repair_order_business_datetime(card.closed_at)
             if closed_at is None:
                 continue
+            closed_at = closed_at.astimezone(period_start.tzinfo)
             works: list[dict[str, Any]] = []
             materials: list[dict[str, Any]] = []
             work_total = Decimal("0")

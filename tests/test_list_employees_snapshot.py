@@ -453,6 +453,63 @@ class ListEmployeesSnapshotTests(unittest.TestCase):
         after_write = self.service.list_employees({"month": "2026-09"})
         self.assertEqual(after_write["employees"][0]["balance_total"], "123.45")
 
+    def test_employee_salary_report_uses_the_same_local_day_for_filter_and_display(self) -> None:
+        employee = self.service.save_employee({"name": "Test employee", "salary_mode": "none"})[
+            "employee"
+        ]
+        timestamps = {
+            "1": "2026-08-31T17:30:00+00:00",
+            "2": "2026-09-01T00:20:00+07:00",
+            "3": "2026-09-01T07:30:00+00:00",
+            "4": "2026-09-30T17:00:00+00:00",
+        }
+        for number in timestamps:
+            self.service.create_card({"title": f"Test order {number}"})
+        bundle = self.store.read_bundle()
+        for card, (number, timestamp) in zip(bundle["cards"], timestamps.items(), strict=True):
+            order = card.repair_order
+            order.number = number
+            order.status = "closed"
+            order.closed_at = timestamp
+            order.works = [
+                RepairOrderRow(
+                    name="Work",
+                    quantity="1",
+                    price="500",
+                    executor_id=employee["id"],
+                    salary_amount="50",
+                    salary_accrued_at=timestamp,
+                )
+            ]
+
+        def report_in(zone):
+            with (
+                patch.dict("os.environ", AUTOSTOPCRM_BUSINESS_TIMEZONE=zone),
+                patch.object(self.store, "read_bundle", return_value=bundle),
+            ):
+                return self.service.get_employee_salary_report(
+                    {"employee_id": employee["id"], "month": "2026-09"}
+                )
+
+        local = report_in("Asia/Krasnoyarsk")
+        self.assertEqual([day["date"] for day in local["days"]], ["2026-09-01"])
+        self.assertEqual(local["totals"]["work_accrued_total_minor"], 15000)
+        rows = local["days"][0]["repair_orders"]
+        self.assertEqual([row["repair_order_number"] for row in rows], ["3", "1", "2"])
+        self.assertEqual(
+            [row["closed_at"] for row in rows],
+            ["01.09.2026 14:30", "01.09.2026 00:30", "01.09.2026 00:20"],
+        )
+        self.assertNotIn("31.08.2026", local["text"])
+        self.assertEqual(rows[1]["closed_at_iso"], "2026-09-01T00:30:00+07:00")
+        utc = report_in("UTC")
+        self.assertEqual(utc["totals"]["work_accrued_total_minor"], 10000)
+        self.assertEqual([day["date"] for day in utc["days"]], ["2026-09-30", "2026-09-01"])
+        self.assertEqual(utc["days"][1]["repair_orders"][0]["closed_at"], "01.09.2026 07:30")
+        self.assertEqual(
+            [card.repair_order.closed_at for card in bundle["cards"]], list(timestamps.values())
+        )
+
     def test_payroll_report_uses_one_business_zone_and_sorts_each_shared_minute_once(self) -> None:
         employee = self.service.save_employee({"name": "Механик", "salary_mode": "none"})[
             "employee"
