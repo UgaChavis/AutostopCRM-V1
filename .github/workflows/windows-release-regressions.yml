@@ -90,6 +90,8 @@ jobs:
             tests.test_runtime_skip_contract tests.test_runtime_core_cohorts `
             tests.test_runtime_process `
             tests.test_printing_async_context tests.test_repair_order_number_audit `
+            tests.test_windows_state_verifier tests.test_context_snapshot_cache tests.test_repair_order_snapshot_cache `
+            tests.test_read_snapshot_concurrency tests.test_card_attachments tests.test_client_search_phone_name `
             tests.test_payment_reconciliation -v *> output/windows-regressions/results.txt
           if ($LASTEXITCODE -ne 0) { throw 'Windows regression group failed; see retained results and stack evidence.' }
       - uses: actions/upload-artifact@v7
