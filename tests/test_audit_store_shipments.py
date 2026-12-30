@@ -133,6 +133,41 @@ class StoreShipmentAuditTests(unittest.TestCase):
         }
         self.assertEqual(audit(self.data)["counts"], {"ambiguous": 2})
 
+        second = self.data["staffReviews"]["other"]["markers"][0]
+        for markers in (["[repair-store broken]", second], [second, "[repair-store broken]"]):
+            self.data["operations"][1]["comment"] = "\n".join(markers)
+            self.data["staffReviews"]["other"] = {"movementIds": ["z"], "markers": markers}
+            with self.subTest(markers=markers):
+                self.assertEqual(
+                    audit(self.data)["counts"], {"ambiguous": 1, "invalid_reference": 1}
+                )
+            del self.data["staffReviews"]["other"]
+            self.assertEqual(audit(self.data)["counts"], {"linked": 1, "unverified_reference": 1})
+
+    def test_an_incomplete_second_issue_prevents_clearance_of_same_sale(self):
+        second = self.shipment | {"id": "other", "items": [{"partId": "p", "qty": 1}]}
+        self.data["operations"].append(second)
+        review = self.data["staffReviews"]["s"]
+        for marker in (self.shipment["comment"].splitlines()[-1], "[standalone-store]"):
+            self.shipment["comment"] = marker
+            review["markers"] = [marker]
+            for moves, problem in (
+                ([], "missing_or_inconsistent_movements"),
+                ([self.moves[0] | {"id": "z", "operationId": "other"}], "inconsistent_sale"),
+            ):
+                with self.subTest(marker=marker, problem=problem):
+                    result = audit(self.data | {"movements": self.moves + moves})
+                    self.assertEqual(result["counts"], {"ambiguous": 1, problem: 1})
+                    self.assertEqual(
+                        result["review"],
+                        [
+                            {"operation": 1, "status": "ambiguous", "duplicate_reference": True},
+                            {"operation": 2, "status": problem, "duplicate_reference": True},
+                        ],
+                    )
+        second["status"] = "ANNULLED"
+        self.assertEqual(audit(self.data)["counts"], {"standalone": 1})
+
     def test_cli_redacts_input_and_rejects_missing_arrays(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "fixture.json"

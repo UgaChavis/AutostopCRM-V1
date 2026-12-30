@@ -71,19 +71,21 @@ def _check_link(match, cards, items, movements, claims):
 
 
 def _check_shipment(operation, movements, orders, cards, claims, review):
+    # A second completed shipment is a conflict even if its totals fail validation.
+    order_id = operation.get("orderId")
+    if order_id:
+        claims.append(("order", order_id))
     issued = _totals(movements.values())
     if not issued or _totals(operation["items"]) != issued:
         return "missing_or_inconsistent_movements"
-    order_id = operation.get("orderId")
-    order = orders.get(order_id)
     items = {}
     if order_id:
+        order = orders.get(order_id)
         if not order or order["status"] != "COMPLETED":
             return "missing_or_inactive_order"
         items = _index([row for row in order["items"] if row["source"] == "local"])
         if _totals(items.values()) != issued:
             return "inconsistent_sale"
-        claims.append(("order", order_id))
     # Store may copy a buyer's order comment onto the shipment draft.
     # Require an independent staff check bound to the completed FIFO issue.
     lines = [line.strip() for line in (operation.get("comment") or "").splitlines()]
@@ -99,16 +101,17 @@ def _check_shipment(operation, movements, orders, cards, claims, review):
         return "unverified_reference"
     if links == [STANDALONE]:
         return "standalone"
-    issues = []
+    # Check every reviewed line so a malformed marker cannot hide another claim.
+    problem = None
     for link in links:
         match = REFERENCE.fullmatch(link)
         if match is None:
-            return "invalid_reference"
+            problem = "invalid_reference"
+            continue
         issue = _check_link(match, cards, items, movements, claims)
-        if issue:
-            issues.append(issue)
-    if issues:
-        return issues[0]
+        problem = problem or issue
+    if problem:
+        return problem
     if {claim[1] for claim in claims if claim[0] == "movement"} != movements.keys():
         return "unclassified_remainder"
     return "linked"

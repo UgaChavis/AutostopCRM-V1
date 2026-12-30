@@ -795,6 +795,9 @@ stale confirmation sends both standalone and repair markers to manual review.
 
 The report counts local reservations separately. It checks completed Store
 shipments against the exact order line, movement totals and CRM material.
+If two completed shipments reference the same sale, review both even when
+one has incomplete movements. A malformed marker in a verified set does
+not suppress checks for other references to the same material.
 The `review` list contains one-based positions in the original operations or
 movements array. Check unclassified, partial, ambiguous and missing links by
 hand. A missing reference alone does not establish an error. An exact link
