@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -137,6 +138,16 @@ class UiBrowserTestCase(unittest.TestCase):
             self.runtime.base_url + "/api/get_card?card_id=" + card_id,
             headers={"X-Operator-Session": self.session_token},
         ).json()["data"]["card"]
+
+    def hold_order_request(self, operation: str, button: str):
+        pending = []
+        self.page.route(f"**/api/{operation}", lambda route: pending.append(route))
+        self.page.locator(button).click()
+        deadline = time.monotonic() + 5
+        while not pending and time.monotonic() < deadline:
+            self.page.wait_for_timeout(20)
+        self.assertEqual(len(pending), 1)
+        return pending[0]
 
     def finish_save(self) -> None:
         self.page.wait_for_function("state.cardSaveInFlight === false")

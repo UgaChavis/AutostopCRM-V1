@@ -36,7 +36,10 @@
       const currentCard = (force && opened) || snapshotCardById(normalizedCardId) || opened;
       // A timer belongs to the revision the viewer actually saw, even after closing the editor.
       if (!currentCard?.updated_at || (expectedUpdatedAt !== undefined && expectedUpdatedAt !== currentCard.updated_at)) return;
-      if (state.cardSaveInFlight || (state.repairOrderOpenRequest && state.activeCard?.id === normalizedCardId)) {
+      const desktopOrderPending = state.activeCard?.id === normalizedCardId
+        && (state.repairOrderOpenRequest || state.repairOrderMutationRequest || state.inventoryMaterialSaving);
+      const mobileOrderPending = state.mobileRepairOrderCardId === normalizedCardId && state.mobileRepairOrderSaveRequest;
+      if (state.cardSaveInFlight || desktopOrderPending || mobileOrderPending) {
         deferCardSeen(normalizedCardId, { force, expectedUpdatedAt: currentCard.updated_at });
         return;
       }

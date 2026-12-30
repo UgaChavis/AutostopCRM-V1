@@ -59,6 +59,39 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
         self.page.wait_for_timeout(150)
         self.assertEqual(self.page.evaluate("state.mobileRepairOrderCardId"), other)
 
+    def test_seen_timer_waits_for_mobile_save_and_keeps_a_later_revision_unread(self):
+        card = self.prepare_order()
+        before = self.page.evaluate("state.mobileRepairOrderCard.updated_at")
+        self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC SAVE")
+        route = self.hold_order_request("update_repair_order", "#mobileRepairOrderSaveButton")
+        saved = route.fetch(timeout=5000)
+        self.assertEqual(saved.status, 200)
+        self.assertNotEqual(saved.json()["data"]["card"]["updated_at"], before)
+        self.runtime.service.update_card(
+            {"card_id": card, "title": "Newer than the mobile save", "actor_name": "OTHER"}
+        )
+        try:
+            self.page.evaluate(
+                "([id, rev]) => markCardSeen(id, {force:true, expectedUpdatedAt:rev})",
+                [card, before],
+            )
+            self.assertTrue(
+                self.page.evaluate("id => state.unreadSeenDeferredTimers.has(id)", card)
+            )
+            self.assertNotIn("mark_card_seen", self.writes)
+        finally:
+            route.fulfill(response=saved)
+        self.page.wait_for_function(
+            "id => !state.mobileRepairOrderSaving && !state.unreadSeenDeferredTimers.has(id)"
+            " && !state.unreadSeenInFlight.has(id)",
+            arg=card,
+        )
+        current = self.stored_card(card)
+        self.assertEqual(current["title"], "Newer than the mobile save")
+        self.assertFalse(current["is_unread"])
+        self.assertTrue(current["has_unseen_update"])
+        self.assertNotIn("mark_card_seen", self.writes)
+
     def test_validation_rejection_preserves_draft_and_allows_save(self):
         card = self.prepare_order()
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC CORRECTED")

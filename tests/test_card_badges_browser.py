@@ -171,14 +171,7 @@ class CardBadgesBrowserTests(UiBrowserTestCase):
     def hold_order_open(self, card_id):
         self.load_board()
         self.open_card(card_id)
-        pending = []
-        self.page.route("**/api/get_repair_order", lambda route: pending.append(route))
-        self.page.locator("#repairOrderButton").click()
-        deadline = time.monotonic() + 5
-        while not pending and time.monotonic() < deadline:
-            self.page.wait_for_timeout(20)
-        self.assertEqual(len(pending), 1)
-        return pending[0]
+        return self.hold_order_request("get_repair_order", "#repairOrderButton")
 
     def test_opening_an_order_waits_for_its_card_revision_before_marking_seen(self) -> None:
         card_id = self.create_card("Synthetic order and badge", source="mcp")
@@ -215,6 +208,66 @@ class CardBadgesBrowserTests(UiBrowserTestCase):
             route.fulfill(status=503, json={"ok": False, "error": {"message": "SYNTHETIC"}})
         self.assertEqual(seen.value.status, 200)
         self.assertEqual(seen.value.request.post_data_json["card_id"], card_id)
+        self.assertEqual(self.writes.count("mark_card_seen"), 2)
+        self.assertFalse(self.stored_card(card_id)["is_unread"])
+
+    def hold_order_save(self, card_id):
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator("#repairOrderButton").click()
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderOpenRequest")
+        self.page.locator("#repairOrderAddWorkRowButton").click()
+        row = self.page.locator("#repairOrderWorksBody tr[data-repair-order-row]").last
+        for key, value in (("name", "Synthetic work"), ("quantity", "1"), ("price", "30")):
+            row.locator(f'[data-repair-order-cell="{key}"]').fill(value)
+        return self.hold_order_request("update_repair_order", "#repairOrderSaveButton")
+
+    def test_order_save_cannot_send_a_receipt_for_the_old_card(self) -> None:
+        card_id = self.create_card("Synthetic concurrent order", source="mcp")
+        route = self.hold_order_save(card_id)
+        before = self.page.evaluate("state.activeCard.updated_at")
+        saved = route.fetch(timeout=5000)
+        self.assertEqual(saved.status, 200)
+        revision = saved.json()["data"]["card"]["updated_at"]
+        self.assertNotEqual(revision, before)
+        self.page.evaluate(
+            "([id, rev]) => markCardSeen(id, {force:true, expectedUpdatedAt:rev})",
+            [card_id, before],
+        )
+        try:
+            self.assertNotIn("mark_card_seen", self.writes)
+            self.assertTrue(
+                self.page.evaluate("id => state.unreadSeenDeferredTimers.has(id)", card_id)
+            )
+        finally:
+            route.fulfill(response=saved)
+        self.page.wait_for_function(
+            "id => !state.repairOrderMutationRequest && !state.unreadSeenInFlight.has(id)"
+            " && !state.unreadSeenDeferredTimers.has(id)",
+            arg=card_id,
+        )
+        self.assertEqual(self.page.evaluate("state.activeCard.updated_at"), revision)
+        self.assertNotIn("mark_card_seen", self.writes)
+        self.assertFalse(self.stored_card(card_id)["is_unread"])
+
+    def test_rejected_order_save_releases_its_own_badge(self) -> None:
+        card_id = self.create_card("Synthetic rejected order", source="mcp")
+        self.runtime.service.get_repair_order({"card_id": card_id, "create_if_missing": True})
+        self.runtime.service.update_card(
+            {"card_id": card_id, "title": "Changed before opening", "source": "mcp"}
+        )
+        other = self.create_card("Synthetic separate card", source="mcp")
+        route = self.hold_order_save(card_id)
+        revision = self.page.evaluate("state.activeCard.updated_at")
+        self.page.evaluate("id => markCardSeen(id, {force:true})", card_id)
+        self.page.evaluate("id => markCardSeen(id)", other)
+        self.assertEqual(self.writes.count("mark_card_seen"), 1)
+        self.assertFalse(self.stored_card(other)["is_unread"])
+        self.assertTrue(self.stored_card(card_id)["is_unread"])
+        with self.page.expect_response("**/api/mark_card_seen", timeout=5000) as seen:
+            route.fulfill(status=400, json={"ok": False, "error": {"message": "SYNTHETIC"}})
+        self.assertEqual(seen.value.status, 200)
+        self.assertEqual(seen.value.request.post_data_json["expected_updated_at"], revision)
         self.assertEqual(self.writes.count("mark_card_seen"), 2)
         self.assertFalse(self.stored_card(card_id)["is_unread"])
 
