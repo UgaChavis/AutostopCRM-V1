@@ -245,7 +245,7 @@ jobs:
         run: test "$REHEARSAL_RESULT" = success
 
       - name: Download the required per-scenario completion evidence
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-rehearsal-*-${{ github.sha }}-${{ github.run_attempt }}
           path: downloaded-rehearsals
