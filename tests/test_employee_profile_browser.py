@@ -262,10 +262,88 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         held.pop().continue_()
         self.page.wait_for_function("!state.employeeEditOperation")
 
+    def test_profile_edit_keeps_the_unpaid_balance_after_a_partial_payment(self):
+        employee_id = self.runtime.salary_reset_employee_id
+        # The disposable browser fixture accrued 123.45 on this employee's shift.
+        self.runtime.service.create_employee_salary_transaction(
+            {
+                "employee_id": employee_id,
+                "transaction_kind": "salary_payout",
+                "amount_minor": 1700,
+                "cashbox_id": self.runtime.cashbox_id,
+            }
+        )
+        self.open_profile()
+        balance = self.page.locator(
+            f'[data-employee-id="{employee_id}"] .employees-row__summary strong'
+        )
+        self.assertEqual(balance.inner_text(), "106.45")
+        reads = []
+        self.page.on(
+            "request",
+            lambda r: (
+                reads.append(r.url.split("?")[0])
+                if "/api/list_employees?" in r.url or "/api/get_payroll_report?" in r.url
+                else None
+            ),
+        )
+        with self.page.expect_response("**/api/save_employee") as reply:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(reply.value.status, 200)
+        self.assertEqual(balance.inner_text(), "106.45")
+        self.assertEqual(self.writes.count("save_employee"), 1)
+        self.assertEqual(reads, [self.runtime.base_url + "/api/list_employees"])
+
+    def test_missing_balance_does_not_turn_monthly_accruals_into_money_due(self):
+        employee_id = self.runtime.salary_reset_employee_id
+
+        def omit_balance(route):
+            payload = route.fetch().json()
+            for row in payload["data"]["employees"]:
+                if row["id"] == employee_id:
+                    row.pop("balance_total", None)
+            route.fulfill(json=payload)
+
+        self.page.route("**/api/list_employees?**", omit_balance)
+        self.open_profile()
+        desktop = self.page.locator(
+            f'[data-employee-id="{employee_id}"] .employees-row__summary strong'
+        ).inner_text()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.locator('[data-mobile-view="more"]').click()
+        self.page.locator('[data-mobile-open="employees"]').click()
+        mobile = self.page.locator(
+            f'[data-mobile-employee-id="{employee_id}"] .mobile-employee-row__balance'
+        )
+        self.assertEqual((desktop, mobile.inner_text()), ("—", "—"))
+
+    def test_created_profile_is_not_duplicated_when_balance_refresh_is_retried(self):
+        self.load_board()
+        self.page.locator("#employeesButton").click()
+        self.page.locator("#employeesModal.is-open").wait_for()
+        self.page.locator("#employeesCreateButton").click()
+        self.page.locator("#employeeNameInput").fill("Synthetic balance retry")
+        self.page.route("**/api/list_employees?**", lambda route: route.fulfill(status=503))
+        with self.page.expect_response("**/api/save_employee") as reply:
+            self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        created_id = reply.value.json()["data"]["employee"]["id"]
+        self.page.unroute("**/api/list_employees?**")
+        self.page.locator("#employeeSaveButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(self.page.evaluate("state.activeEmployeeId"), created_id)
+        self.assertEqual(self.writes.count("save_employee"), 1)
+        balance = self.page.locator(
+            f'[data-employee-id="{created_id}"] .employees-row__summary strong'
+        )
+        self.assertEqual(balance.inner_text(), "0")
+
     def test_confirmed_profile_save_with_failed_report_refresh_retries_only_reads(self):
         self.open_profile()
         self.page.route(
-            "**/api/get_payroll_report?**",
+            "**/api/list_employees?**",
             lambda route: route.fulfill(
                 status=503,
                 content_type="application/json",
@@ -279,7 +357,7 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#employeePositionInput").input_value(), "Synthetic profile draft"
         )
-        self.page.unroute("**/api/get_payroll_report?**")
+        self.page.unroute("**/api/list_employees?**")
         self.page.locator("#employeeSaveButton").click()
         self.page.wait_for_function("!state.employeeEditOperation")
         self.assertEqual(self.writes.count("save_employee"), 1)

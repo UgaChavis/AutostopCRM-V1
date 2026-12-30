@@ -3,12 +3,13 @@
     }
 
     function mobileEmployeeBalanceValue(employee, summary) {
-      return String(employee?.balance_total ?? summary?.balance_total ?? summary?.total_salary ?? '0');
+      const value = employeeBalanceValue(employee, summary);
+      return value ? mobileEmployeeMoneyText(value) : '—';
     }
 
     function mobileEmployeeMoneyText(value) {
       const raw = String(value ?? '').trim();
-      return raw ? repairOrderFormatRubles(raw) : repairOrderFormatRubles(0);
+      return repairOrderFormatMoney(raw || 0);
     }
 
     function mobileEmployeeDetailRows(employeeId) {
@@ -61,7 +62,7 @@
         return '<button class="mobile-employee-row' + (isActive ? ' is-active' : '') + '" type="button" data-mobile-employee-id="' + escapeHtml(employee.id || '') + '">'
           + '<div class="mobile-employee-row__top">'
             + '<div class="mobile-employee-row__name">' + escapeHtml(employee.name || 'Сотрудник') + '</div>'
-            + '<div class="mobile-employee-row__balance">' + escapeHtml(mobileEmployeeMoneyText(balance)) + '</div>'
+            + '<div class="mobile-employee-row__balance">' + escapeHtml(balance) + '</div>'
           + '</div>'
           + '<div class="mobile-employee-row__meta">' + escapeHtml(employee.position || 'Без должности') + '</div>'
           + '<div class="mobile-employee-row__meta">' + escapeHtml(employeeIncentiveSummaryLabel(employee)) + '</div>'
@@ -102,10 +103,10 @@
             + '<div class="mobile-employee-detail__name">' + escapeHtml(employee.name || 'Сотрудник') + '</div>'
             + '<div class="mobile-employee-detail__meta">' + escapeHtml(employee.position || 'Без должности') + ' · ' + escapeHtml(employeeIncentiveSummaryLabel(employee)) + '</div>'
           + '</div>'
-          + '<div class="mobile-employee-detail__balance">' + escapeHtml(mobileEmployeeMoneyText(balance)) + '</div>'
+          + '<div class="mobile-employee-detail__balance">' + escapeHtml(balance) + '</div>'
         + '</div>'
         + '<div class="mobile-employee-kpis">'
-          + '<div class="mobile-employee-kpi"><span>К выплате</span><strong>' + escapeHtml(mobileEmployeeMoneyText(balance)) + '</strong></div>'
+          + '<div class="mobile-employee-kpi"><span>К выплате</span><strong>' + escapeHtml(balance) + '</strong></div>'
           + '<div class="mobile-employee-kpi"><span>Начислено</span><strong>' + escapeHtml(mobileEmployeeMoneyText(summary.total_salary ?? summary.accrued_total ?? 0)) + '</strong></div>'
           + '<div class="mobile-employee-kpi"><span>Работы</span><strong>' + escapeHtml(String(finiteNonNegativeNumber(summary.works_count))) + ' / ' + escapeHtml(mobileEmployeeMoneyText(summary.work_accrued_total ?? 0)) + '</strong></div>'
           + '<div class="mobile-employee-kpi"><span>Материалы</span><strong>' + escapeHtml(String(finiteNonNegativeNumber(summary.materials_count))) + ' / ' + escapeHtml(mobileEmployeeMoneyText(summary.materials_accrued_total ?? 0)) + '</strong></div>'

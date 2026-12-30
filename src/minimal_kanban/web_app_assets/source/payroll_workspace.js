@@ -532,6 +532,11 @@
       if (els.employeesReadOnlyNotice) els.employeesReadOnlyNotice.hidden = !readOnly;
     }
 
+    function employeeBalanceValue(employee, summary) {
+      // Monthly accruals exclude prior balances and payments. Only show an actual balance.
+      return String(employee?.balance_total ?? summary?.balance_total ?? '').trim();
+    }
+
     function payrollSummaryMap() {
       const rows = Array.isArray(state.payrollReport?.summary) ? state.payrollReport.summary : [];
       return rows.reduce((map, row) => {
@@ -664,7 +669,7 @@
         const isActive = !state.employeeCreateMode && employee.id === state.activeEmployeeId;
         const summary = summaryMap.get(String(employee.id || ''));
         const summaryLabel = 'К ВЫПЛАТЕ';
-        const summaryValue = String(employee.balance_total ?? summary?.balance_total ?? summary?.total_salary ?? '0');
+        const summaryValue = employeeBalanceValue(employee, summary) || '—';
         const rowLabel = employeeRowAriaLabel(employee, summaryValue);
         const fullAccessContent = '<div class="employees-row__formula">' + escapeHtml(employeePayrollFormulaLabel(employee)) + '</div>'
           + '<div class="employees-row__summary"><span class="employees-row__summary-label">' + escapeHtml(summaryLabel) + '</span><strong>' + escapeHtml(summaryValue) + '</strong></div>';
@@ -1701,7 +1706,6 @@
         }
         if (!checkpoint) checkpoint = { key, viewer, session, body, form, data: null, uncertain: false };
         employeeSaveCheckpoints.set(checkpoint.key, checkpoint);
-        const reusedReceipt = Boolean(checkpoint.data);
         if (!checkpoint.data) {
           const controller = new AbortController();
           const timeout = globalThis.setTimeout(() => controller.abort(), 90000);
@@ -1725,26 +1729,19 @@
             globalThis.clearTimeout(timeout);
           }
         }
-        let data = checkpoint.data;
+        const data = checkpoint.data;
         if (!isCurrent()) return;
         invalidateEmployeesReference();
-        if (reusedReceipt) {
-          const fresh = await loadEmployeesReference({ month: isCurrent.month, apply: false });
-          if (!isCurrent()) return;
-          if (!employeeRosterIds(fresh)?.has(data.employee.id)) {
-            throw new Error('СОТРУДНИК СОХРАНЁН. НЕ УДАЛОСЬ ПОДТВЕРДИТЬ ТЕКУЩИЙ СПИСОК СОТРУДНИКОВ.');
-          }
-          data = { ...data, employees: fresh.employees };
-        }
-        state.employees = data.employees;
-        state.employeesLoadedMonth = isCurrent.month;
+        // Bind a new id before the read so retrying a failed refresh reuses the receipt.
         state.employeeCreateMode = false;
         state.activeEmployeeId = data.employee.id;
         isCurrent.rebindEntity();
-        const report = await loadPayrollReport({ month: isCurrent.month, apply: false });
+        const fresh = await readEmployeeRoster(isCurrent.month);
         if (!isCurrent()) return;
-        state.payrollReport = report;
-        state.payrollReportMonth = isCurrent.month;
+        if (!fresh?.ids.has(data.employee.id)) {
+          throw new Error('СОТРУДНИК СОХРАНЁН. НЕ УДАЛОСЬ ПОДТВЕРДИТЬ ТЕКУЩИЙ СПИСОК СОТРУДНИКОВ.');
+        }
+        applyEmployeeRoster(fresh, isCurrent.month);
         if (String(state.activeEmployeeSalaryId || '') === String(data?.employee?.id || '')) {
           const sheet = await loadEmployeeSalarySheet(state.activeEmployeeSalaryId, { openModal: true });
           if (!isCurrent() || !sheet) return;
@@ -1780,6 +1777,23 @@
       return ids;
     }
 
+    async function readEmployeeRoster(month) {
+      const revision = state.employeesReferenceRevision;
+      const data = await loadEmployeesReference({ month, apply: false, force: true });
+      if (revision !== state.employeesReferenceRevision) return null;
+      const ids = employeeRosterIds(data);
+      const report = payrollReportFromEmployeesData(data, month);
+      return ids && Array.isArray(report?.summary) ? { ids, report, employees: data.employees } : null;
+    }
+
+    function applyEmployeeRoster(roster, month) {
+      invalidateEmployeeNamesReference();
+      state.employees = roster.employees;
+      state.employeesLoadedMonth = month;
+      state.payrollReport = roster.report;
+      state.payrollReportMonth = month;
+    }
+
     async function deleteEmployee() {
       if (state.employeeMoneyMutationOperation || state.employeeSalaryResetPending) return false;
       if (!requireEmployeesCashboxesAccess()) return;
@@ -1811,6 +1825,7 @@
           throw new Error('РЕЗУЛЬТАТ СОХРАНЕНИЯ ПРОФИЛЯ НЕ ПОДТВЕРЖДЁН. УДАЛЕНИЕ ОСТАНОВЛЕНО; СВЕРЬТЕ ПРОФИЛЬ СОТРУДНИКА.');
         }
         let data;
+        let fresh = null;
         try {
           data = await api('/api/delete_employee', {
             method: 'POST',
@@ -1833,24 +1848,22 @@
           if (!isCurrent()) return;
           if (error?.status !== 409 && error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json') throw error;
           invalidateEmployeesReference();
-          const fresh = await loadEmployeesReference({ month: isCurrent.month, apply: false, force: true });
+          fresh = await readEmployeeRoster(isCurrent.month);
           if (!isCurrent()) return;
-          const ids = employeeRosterIds(fresh);
-          const report = payrollReportFromEmployeesData(fresh, isCurrent.month);
-          if (!ids || !Array.isArray(report?.summary)) throw error;
-          if (ids.has(employee.id)) {
+          if (!fresh) throw error;
+          if (fresh.ids.has(employee.id)) {
             if (error?.status === 409) state.employees = fresh.employees;
             throw error;
           }
-          if (report.summary.some((row) => row?.employee_id === employee.id)) throw error;
+          if (fresh.report.summary.some((row) => row?.employee_id === employee.id)) throw error;
           data = fresh;
         }
         if (!isCurrent()) return;
         confirmed = true;
         invalidateEmployeesReference();
         state.payrollReportMonth = '';
+        state.payrollReport = null;
         state.employees = data.employees;
-        state.employeesLoadedMonth = state.payrollMonth || currentPayrollMonthValue();
         if (String(state.activeEmployeeId || '') === String(employee.id || '')) {
           state.activeEmployeeId = '';
         }
@@ -1859,10 +1872,14 @@
         state.employeeShiftAccrualDraft = '';
         state.employeeCreateMode = !state.employees.length;
         isCurrent.rebindEntity();
-        const report = await loadPayrollReport({ month: isCurrent.month, apply: false });
-        if (!isCurrent()) return;
-        state.payrollReport = report;
-        state.payrollReportMonth = isCurrent.month;
+        if (!fresh) {
+          fresh = await readEmployeeRoster(isCurrent.month);
+          if (!isCurrent()) return;
+          if (!fresh || fresh.ids.has(employee.id) || fresh.report.summary.some((row) => row?.employee_id === employee.id)) {
+            throw new Error('СОТРУДНИК УДАЛЕН. НЕ УДАЛОСЬ ОБНОВИТЬ ОСТАТКИ К ВЫПЛАТЕ.');
+          }
+        }
+        applyEmployeeRoster(fresh, isCurrent.month);
         if (String(state.activeEmployeeSalaryId || '') === String(employee.id || '')) {
           state.activeEmployeeSalaryId = '';
           state.employeeSalarySheet = null;

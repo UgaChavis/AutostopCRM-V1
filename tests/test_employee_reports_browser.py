@@ -120,6 +120,12 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
             "id => state.employees.find(row=>row.id===id)?.balance_total", employee["id"]
         )
         self.assertEqual(actual, "17.35")
+        row = self.page.locator(f'[data-mobile-employee-id="{employee["id"]}"]')
+        self.assertEqual(row.locator(".mobile-employee-row__balance").inner_text(), "17,35 ₽")
+        row.click()
+        amounts = self.page.locator("#mobileEmployeeDetail .mobile-employee-kpi strong")
+        self.assertEqual(amounts.nth(0).inner_text(), "17,35 ₽")
+        self.assertEqual(amounts.nth(1).inner_text(), "17,35 ₽")
 
 
 if __name__ == "__main__":

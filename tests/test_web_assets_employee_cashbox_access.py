@@ -204,7 +204,10 @@ class EmployeeCashboxAccessWebAssetTests(unittest.TestCase):
 
         rows = _asset_section("function renderEmployeesList()", "function renderEmployeesDetails()")
         self.assertIn("data-employee-salary", rows)
-        self.assertIn("employee.balance_total", rows)
+        self.assertIn("employeeBalanceValue(employee, summary)", rows)
+        balance = _asset_section("function employeeBalanceValue(", "function payrollSummaryMap()")
+        self.assertIn("employee?.balance_total", balance)
+        self.assertNotIn("total_salary", balance)
         self.assertNotIn("const actions = readOnly", rows)
 
         loader = _asset_section(

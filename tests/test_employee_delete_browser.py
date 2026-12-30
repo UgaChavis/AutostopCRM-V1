@@ -135,10 +135,30 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
         )
         self.assertEqual(late.status, 404)
 
+    def test_delete_keeps_the_balance_of_other_employees_after_a_partial_payment(self):
+        employee_id = self.runtime.salary_reset_employee_id
+        self.runtime.service.create_employee_salary_transaction(
+            {
+                "employee_id": employee_id,
+                "transaction_kind": "salary_payout",
+                "amount_minor": 1700,
+                "cashbox_id": self.runtime.cashbox_id,
+            }
+        )
+        self.open_target()
+        balance = self.page.locator(
+            f'[data-employee-id="{employee_id}"] .employees-row__summary strong'
+        )
+        self.assertEqual(balance.inner_text(), "106.45")
+        self.page.locator("#employeeDeleteButton").click()
+        self.page.wait_for_function("!state.employeeEditOperation")
+        self.assertEqual(balance.inner_text(), "106.45")
+        self.assertEqual(self.writes.count("delete_employee"), 1)
+
     def test_confirmed_delete_with_failed_report_refresh_keeps_the_removed_record_out(self):
         employee_id = self.open_target()
         self.page.route(
-            "**/api/get_payroll_report?**",
+            "**/api/list_employees?**",
             lambda route: route.fulfill(
                 status=503,
                 content_type="application/json",
@@ -155,6 +175,11 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
             "Synthetic removable recovery employee",
         )
         self.assertEqual(self.writes.count("delete_employee"), 1)
+        balance = self.page.locator(
+            f'[data-employee-id="{self.runtime.salary_reset_employee_id}"] .employees-row__summary strong'
+        )
+        self.assertEqual(balance.inner_text(), "—")
+        self.assertEqual(self.page.evaluate("state.employeesLoadedMonth"), "")
 
     def test_logout_ignores_a_late_confirmed_delete_reply(self):
         self.open_target()
@@ -213,10 +238,20 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
             route.abort("failed")
 
         self.page.route("**/api/delete_employee", lose_reply)
+        reads = []
+        self.page.on(
+            "request",
+            lambda r: (
+                reads.append(r.url.split("?")[0])
+                if "/api/list_employees?" in r.url or "/api/get_payroll_report?" in r.url
+                else None
+            ),
+        )
         self.page.locator("#employeeDeleteButton").click()
         self.page.wait_for_function("!state.employeeEditOperation")
         self.assertFalse(self.page.evaluate("id=>state.employees.some(e=>e.id===id)", employee_id))
         self.assertEqual(self.writes.count("delete_employee"), 1)
+        self.assertEqual(reads, [self.runtime.base_url + "/api/list_employees"])
 
     def test_delete_receipt_for_another_employee_cannot_confirm_the_action(self):
         employee_id = self.open_target()

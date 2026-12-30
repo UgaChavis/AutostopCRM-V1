@@ -177,8 +177,16 @@ function operatorCanViewEmployees(){return true;}
             """
 const assert=require('node:assert/strict');
 const state={viewerStateGeneration:1,operatorSessionToken:'S',employeesCashboxesAccessRevision:1,payrollMonth:'2026-09',employeesLoadedMonth:'',employees:[],activeEmployeeId:'E'};
-const els={};let reply;
-function api(path){if(path.startsWith('/api/list_employees'))return new Promise(resolve=>reply=resolve);const saved={id:'E',name:'Saved name',updated_at:'v2'};return Promise.resolve({employee:saved,employees:[saved],created:false});}
+const els={};let reply;let reads=0;
+function api(path){
+  const saved={id:'E',name:'Saved name',updated_at:'v2'};
+  if(path.startsWith('/api/list_employees')){
+    if(++reads===1)return new Promise(resolve=>reply=resolve);
+    return Promise.resolve({employees:[{...saved,balance_total:'321'}],month:state.payrollMonth,summary:[],detail_rows:[]});
+  }
+  assert.equal(path,'/api/save_employee');
+  return Promise.resolve({employee:saved,employees:[saved],created:false});
+}
 function currentPayrollMonthValue(){return '2026-09';}
 function requireEmployeesCashboxesAccess(){return true;}
 function employeeCombinedNameFromForm(){return 'Saved name';}
@@ -197,6 +205,7 @@ function setStatus(){}
 (async()=>{
   const old=loadEmployeesReference();
   await saveEmployee();assert.equal(state.employees[0].name,'Saved name');
+  assert.equal(reads,2);assert.equal(state.employees[0].balance_total,'321');
   reply({employees:[{id:'E',name:'Old name'}]});await old;
   assert.equal(state.employees[0].name,'Saved name','late pre-save reference replaced acknowledged employee data');
 })().catch(e=>{console.error(e);process.exitCode=1});

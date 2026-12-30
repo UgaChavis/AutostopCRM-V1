@@ -1648,10 +1648,8 @@ class WebAssetsTests(unittest.TestCase):
             shift_refresh.index("await refreshEmployeePayroll(isCurrent)"),
             shift_refresh.index("renderEmployeesWorkspace();"),
         )
-        self.assertIn(
-            "employee.balance_total ?? summary?.balance_total ?? summary?.total_salary",
-            BOARD_WEB_APP_HTML,
-        )
+        self.assertIn("employee?.balance_total ?? summary?.balance_total", BOARD_WEB_APP_HTML)
+        self.assertNotIn("balance_total ?? summary?.total_salary", BOARD_WEB_APP_HTML)
         self.assertIn("function renderEmployeeProfileMeta()", BOARD_WEB_APP_HTML)
         self.assertNotIn("function renderEmployeesSummaryStrip()", BOARD_WEB_APP_HTML)
         self.assertIn("function handleEmployeesDetailClick(event)", BOARD_WEB_APP_HTML)
