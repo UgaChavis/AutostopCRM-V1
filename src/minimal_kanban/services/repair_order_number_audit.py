@@ -40,7 +40,7 @@ def _parse_datetime(value: object) -> datetime | None:
     return parse_business_datetime(_text(value))
 
 
-def _sort_datetime(card: dict[str, Any], order: RepairOrder) -> datetime:
+def _sort_datetime(card: dict[str, Any], order: RepairOrder) -> datetime | None:
     for value in (
         order.opened_at,
         order.date,
@@ -50,7 +50,7 @@ def _sort_datetime(card: dict[str, Any], order: RepairOrder) -> datetime:
         parsed = _parse_datetime(value)
         if parsed is not None:
             return parsed
-    return datetime.min.replace(tzinfo=UTC)
+    return None
 
 
 def _issue(
@@ -178,8 +178,12 @@ def _collect_repair_order_number_issues(
             continue
 
         opened_at = _sort_datetime(card, order)
-        numeric_orders.append((opened_at, numeric_number, card, order))
-        numeric_orders_by_number.setdefault(numeric_number, []).append((opened_at, card, order))
+        if opened_at is not None:
+            numeric_orders.append((opened_at, numeric_number, card, order))
+        # Undated orders still occupy numbers, but cannot establish chronology.
+        numeric_orders_by_number.setdefault(numeric_number, []).append(
+            (opened_at or datetime.max.replace(tzinfo=UTC), card, order)
+        )
 
     return issues, numbers, numeric_orders, numeric_orders_by_number
 
@@ -210,11 +214,10 @@ def _append_number_gap_issues(
     previous_number: int | None = None
     for number in sorted(numeric_orders_by_number):
         if previous_number is not None and number - previous_number > 1:
-            first_entry = sorted(
+            _opened_at, card, order = min(
                 numeric_orders_by_number[number],
                 key=lambda item: (item[0], _text(item[1].get("id"))),
-            )[0]
-            _opened_at, card, order = first_entry
+            )
             missing_start = previous_number + 1
             missing_end = number - 1
             missing_count = missing_end - missing_start + 1
@@ -246,29 +249,31 @@ def _append_number_time_inversion_issues(
     numeric_orders: list[_Numbered],
     issues: list[dict[str, Any]],
 ) -> None:
-    max_seen_number = 0
-    for opened_at, number, card, order in sorted(
+    reference: _Numbered | None = None
+    for entry in sorted(
         numeric_orders,
         key=lambda item: (item[0], item[1], _text(item[2].get("id"))),
     ):
-        card_id = card.get("id", "")
-        order_number = order.number
-        if number < max_seen_number:
+        opened_at, number, card, order = entry
+        if reference is None or number > reference[1]:
+            reference = entry
+        elif number < reference[1]:
             issues.append(
                 _issue(
                     "number_time_inversion",
                     "warning",
                     "Более поздний заказ-наряд имеет номер меньше уже встреченного в хронологии.",
-                    card_id=card_id,
-                    repair_order_number=order_number,
+                    card_id=card.get("id"),
+                    repair_order_number=order.number,
                     data={
-                        "max_seen_number": max_seen_number,
+                        "max_seen_number": reference[1],
+                        "max_seen_card_id": _text(reference[2].get("id")),
+                        "max_seen_sort_value": reference[0].isoformat(),
                         "current_number": number,
                         "opened_sort_value": opened_at.isoformat(),
                     },
                 )
             )
-        max_seen_number = max(max_seen_number, number)
 
 
 def _append_payment_number_issues(
@@ -345,10 +350,16 @@ def _audit_numbers(
     counts_by_code: dict[str, int] = {}
     counts_by_severity = {"error": 0, "warning": 0, "info": 0}
     safe_fix_count = 0
+    missing_numbers = 0
+    references: set[int] = set()
     for issue in issues:
         code = _text(issue.get("code")) or "unknown"
         severity = _text(issue.get("severity")) or "info"
         counts_by_code[code] = counts_by_code.get(code, 0) + 1
+        if code == "number_time_inversion":
+            references.add(issue["data"]["max_seen_number"])
+        elif code == "number_gap":
+            missing_numbers += issue["data"]["missing_count"]
         if severity in counts_by_severity:
             counts_by_severity[severity] += 1
         if issue.get("safe_fix_available"):
@@ -363,6 +374,10 @@ def _audit_numbers(
             "counts_by_severity": counts_by_severity,
             "numeric_min": min(numeric_orders_by_number) if numeric_orders_by_number else 0,
             "numeric_max": max(numeric_orders_by_number) if numeric_orders_by_number else 0,
+            "inversion_reference_count": len(references),
+            "missing_numbers_total": missing_numbers,
+            "undated_numeric_orders": sum(map(len, numeric_orders_by_number.values()))
+            - len(numeric_orders),
             "safe_fix_count": safe_fix_count,
             "review_required_count": len(issues) - safe_fix_count,
         },
@@ -409,6 +424,15 @@ def format_repair_order_number_audit_text(payload: dict[str, Any], *, issue_limi
         f"safe_fixes_available: {safe_fix_count}",
         f"review_required: {review_required}",
     ]
+    for key in ("missing_numbers_total", "inversion_reference_count", "undated_numeric_orders"):
+        limit = (
+            10**MAX_REPAIR_ORDER_NUMBER_DIGITS - 1
+            if key == "missing_numbers_total"
+            else MAX_REPAIR_ORDER_AUDIT_COUNT
+        )
+        count = _coerce_non_negative_int(summary.get(key), maximum=limit)
+        if count is not None:
+            lines.append(f"{key}: {count}")
     counts_by_severity = _format_counts(summary.get("counts_by_severity"))
     counts_by_code = _format_counts(summary.get("counts_by_code"))
     if counts_by_severity:
@@ -441,7 +465,9 @@ def _format_counts(value: object) -> str:
     return ", ".join(parts)
 
 
-def _coerce_non_negative_int(value: object) -> int | None:
+def _coerce_non_negative_int(
+    value: object, *, maximum: int = MAX_REPAIR_ORDER_AUDIT_COUNT
+) -> int | None:
     if isinstance(value, bool):
         return None
     try:
@@ -450,8 +476,8 @@ def _coerce_non_negative_int(value: object) -> int | None:
         return None
     if not math.isfinite(numeric) or not numeric.is_integer():
         return None
-    if numeric > MAX_REPAIR_ORDER_AUDIT_COUNT:
-        return MAX_REPAIR_ORDER_AUDIT_COUNT
+    if numeric > maximum:
+        return maximum
     if numeric < 0:
         return 0
     number = int(numeric)
@@ -479,6 +505,8 @@ def format_repair_order_number_issue_context(issue: dict[str, Any]) -> str:
             "previous_number",
             "current_number",
             "max_seen_number",
+            "max_seen_card_id",
+            "max_seen_sort_value",
             "missing_start",
             "missing_end",
             "missing_count",

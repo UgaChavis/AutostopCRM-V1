@@ -206,6 +206,66 @@ class RepairOrderNumberAuditTests(unittest.TestCase):
                     self.assertEqual(info["cash_transaction_id"], reference)
                     self.assertNotIn("transaction_note", info)
 
+    def test_missing_time_cannot_turn_an_unplaced_large_number_into_the_earliest_order(self):
+        report = load_repair_order_number_audit_module()
+        result = report.build_audit(
+            {
+                "cards": [
+                    {"id": "unknown", "repair_order": {"number": "98", "opened_at": "bad"}},
+                    {"id": "dated", "repair_order": {"number": "15", "date": "10.11.2026"}},
+                    {"id": "next", "repair_order": {"number": "16", "date": "11.11.2026"}},
+                ]
+            }
+        )
+        summary = result["data"]["summary"]
+        self.assertNotIn("number_time_inversion", summary["counts_by_code"])
+        self.assertEqual(summary["undated_numeric_orders"], 1)
+        self.assertEqual(summary["counts_by_code"]["number_gap"], 1)
+        self.assertEqual(summary["missing_numbers_total"], 81)
+        self.assertEqual(result["data"]["issues"][0]["data"]["missing_numbers"], [])
+        self.assertIn("undated_numeric_orders: 1", report._format_text(result, issue_limit=0))
+
+    def test_report_links_each_inversion_to_the_earliest_maximum_and_groups_before_limiting(self):
+        report = load_repair_order_number_audit_module()
+        cards = [
+            {
+                "id": key,
+                "created_at": f"2026-05-{day:02}T09:00:00Z",
+                "repair_order": {"number": num},
+            }
+            for key, num, day in (
+                ("later", "40", 2),
+                ("first", "40", 1),
+                ("before", "12", 3),
+                ("middle", "14", 4),
+                ("second", "41", 5),
+                ("after", "37", 6),
+            )
+        ]
+        result = report.build_audit({"cards": cards})
+        rows = [r for r in result["data"]["issues"] if r["code"] == "number_time_inversion"]
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(
+            [r["data"]["max_seen_card_id"] for r in rows], ["first", "first", "second"]
+        )
+        self.assertEqual(rows[0]["data"]["max_seen_sort_value"], "2026-05-01T09:00:00+00:00")
+        summary = report._limited_data(result, issue_limit=1)["summary"]
+        self.assertEqual(summary["inversion_reference_count"], 2)
+        self.assertEqual(summary["missing_numbers_total"], 25)
+        self.assertIn("inversion_reference_count: 2", report._format_text(result, issue_limit=0))
+        self.assertIn("max_seen_card_id=first", report._format_text(result, issue_limit=20))
+
+    def test_gap_length_is_not_limited_to_row_count_or_materialized_for_wide_sequences(self):
+        report = load_repair_order_number_audit_module()
+        result = report.build_audit(
+            {"cards": [{"id": n, "repair_order": {"number": n}} for n in ("1", "999999999999")]}
+        )
+        self.assertEqual(result["data"]["summary"]["missing_numbers_total"], 999999999997)
+        self.assertIn(
+            "missing_numbers_total: 999999999997", report._format_text(result, issue_limit=0)
+        )
+        self.assertEqual(result["data"]["issues"][0]["data"]["missing_numbers"], [])
+
     def test_same_timestamp_orders_are_sorted_by_number_before_inversion_check(self) -> None:
         module = load_repair_order_number_audit_module()
         payload = module.build_audit(

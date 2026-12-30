@@ -451,6 +451,15 @@ supported API/MCP correction flow. The audit checks payment notes against the
 exact cash transaction ID first, then a unique short ID. Ambiguous references
 produce `payment_cash_transaction_ambiguous` without selecting a transaction.
 Missing references produce `payment_transaction_missing`.
+For chronology, the audit uses the first parseable order opening time,
+order date, card creation time or card update time, in that order. An order
+without a usable timestamp still occupies its number and contributes to
+`undated_numeric_orders`. It cannot establish a time inversion.
+An inversion links to the earliest occurrence of the prior high number via
+`max_seen_card_id` and `max_seen_sort_value`. The summary includes the number
+of distinct prior highs involved (`inversion_reference_count`) and the total
+missing numbers between observed values (`missing_numbers_total`).
+These counts include issues beyond the report's detail limit.
 
 `list_ready_unpaid_cards` includes ready vehicles with an outstanding balance
 or a waiting-for-payment tag. Use `payment_followup_reason=balance_due` for the
