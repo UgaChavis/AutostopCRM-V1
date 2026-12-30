@@ -1,6 +1,8 @@
 import math
 import sys
 import unittest
+from collections import UserDict, UserList
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,7 @@ from minimal_kanban.json_safety import (  # noqa: E402
     json_safe_api_value,
     json_safe_storage_value,
     json_safe_value,
+    reject_deeply_nested_json,
 )
 
 
@@ -119,6 +122,27 @@ class JsonValuePolicyTests(unittest.TestCase):
                                 self.assertEqual(list(api_value), list(expected))
                         if isinstance(expected, dict):
                             self.assertEqual(list(actual), list(expected))
+
+    def test_scalar_children_still_count_at_the_depth_boundary(self) -> None:
+        for leaf in (None, True, 17, -0.5, "text", b"bytes", bytearray(b"bytes"), [], {}):
+            for tree in ([{"item": leaf}], UserDict(item=UserList([leaf])), ((leaf,),)):
+                with self.subTest(leaf=leaf, tree=tree):
+                    reject_deeply_nested_json(tree, max_depth=2)
+                    with self.assertRaisesRegex(ValueError, "^depth limit$"):
+                        reject_deeply_nested_json(tree, max_depth=1, message="depth limit")
+
+    def test_number_subclass_can_still_be_a_sequence(self) -> None:
+        class NestedNumber(int, Sequence):
+            def __len__(self):
+                return 1
+
+            def __getitem__(self, index):
+                return ({"leaf": 1},)[index]
+
+        value = [NestedNumber(7)]
+        reject_deeply_nested_json(value, max_depth=3)
+        with self.assertRaises(ValueError):
+            reject_deeply_nested_json(value, max_depth=2)
 
     def test_full_state_depth_is_iterative_and_preserves_leaf_types(self) -> None:
         value = 17

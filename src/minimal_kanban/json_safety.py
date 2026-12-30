@@ -126,7 +126,22 @@ def reject_deeply_nested_json(
         current, depth = stack.pop()
         if depth > max_depth:
             raise ValueError(message)
-        if isinstance(current, Mapping):
-            stack.extend((item, depth + 1) for item in current.values())
+        if type(current) is list:
+            children = current
+        elif type(current) is dict or isinstance(current, Mapping):
+            children = current.values()
         elif isinstance(current, Sequence) and not isinstance(current, (str, bytes, bytearray)):
-            stack.extend((item, depth + 1) for item in current)
+            children = current
+        else:
+            continue
+
+        child_depth = depth + 1
+        for child in children:
+            # Only exact JSON scalars are leaves. Subclasses can be collections,
+            # and even a leaf past the boundary must reach the depth check.
+            kind = type(child)
+            if child_depth <= max_depth and (
+                child is None or kind is str or kind is int or kind is bool or kind is float
+            ):
+                continue
+            stack.append((child, child_depth))
