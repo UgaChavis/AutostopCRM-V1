@@ -8859,32 +8859,22 @@ class CardService(
             )
         )
 
-    def _manager_card_is_unpaid(self, card: Card) -> bool:
-        if self._manager_has_wait_payment_tag(card):
-            return True
-        if not self._card_has_repair_order(card):
-            return False
-        order = card.repair_order
-        return (not order.is_paid()) and order.due_total_value() > 0
-
     def _manager_ready_unpaid_cards(
         self, cards: list[Card], *, ready_column_ids: set[str]
     ) -> list[Card]:
-        selected = [
-            card
-            for card in cards
-            if self._manager_card_is_ready(card, ready_column_ids=ready_column_ids)
-            and self._manager_card_is_unpaid(card)
-        ]
-        return sorted(
-            selected,
-            key=lambda card: (
-                card.repair_order.due_total_value() if self._card_has_repair_order(card) else 0,
-                card.updated_at,
-                card.id,
-            ),
-            reverse=True,
-        )
+        ranked: list[tuple[Decimal, Card]] = []
+        for card in cards:
+            if not self._manager_card_is_ready(card, ready_column_ids=ready_column_ids):
+                continue
+            due = (
+                card.repair_order.due_total_value()
+                if self._card_has_repair_order(card)
+                else Decimal("0")
+            )
+            if due > 0 or self._manager_has_wait_payment_tag(card):
+                ranked.append((due, card))
+        ranked.sort(key=lambda pair: (pair[0], pair[1].updated_at, pair[1].id), reverse=True)
+        return [card for _, card in ranked]
 
     def _manager_card_vin(self, card: Card) -> str:
         vin = normalize_text(card.vehicle_profile.vin, default="", limit=32).upper()
@@ -8936,18 +8926,24 @@ class CardService(
                 "payment_status": "",
                 "grand_total": "",
                 "due_total": "",
+                "cash_due": "",
+                "noncash_due": "",
             }
         order = card.repair_order
+        amounts = order.payment_summary_amounts()
+        is_paid, status, label = repair_order_payment_state(amounts["cash_due"])
         return {
             "present": True,
             "number": order.number,
             "status": order.status,
             "status_label": self._repair_order_status_label(order.status),
-            "payment_status": order.payment_status(),
-            "payment_status_label": order.payment_status_label(),
-            "is_paid": order.is_paid(),
-            "grand_total": order.grand_total_amount(),
-            "due_total": order.due_total_amount(),
+            "payment_status": status,
+            "payment_status_label": label,
+            "is_paid": is_paid,
+            "grand_total": amounts["grand_total"],
+            "due_total": amounts["cash_due"],
+            "cash_due": amounts["cash_due"],
+            "noncash_due": amounts["noncash_due"],
             "paid_total": order.prepayment_amount(),
         }
 
@@ -8960,7 +8956,11 @@ class CardService(
         now: datetime | None = None,
     ) -> dict[str, Any]:
         item = self._manager_card_item(card, column_labels, now=now)
-        item["repair_order"] = self._manager_repair_order_snapshot(card)
+        order = self._manager_repair_order_snapshot(card)
+        item["repair_order"] = order
+        item["payment_followup_reason"] = (
+            "balance_due" if order["present"] and not order["is_paid"] else "wait_payment_tag_only"
+        )
         item["payer_source"] = "repair_order.client" if card.repair_order.client else "unconfirmed"
         item["contact_source"] = (
             "vehicle_profile" if card.vehicle_profile.customer_phone else "unconfirmed"

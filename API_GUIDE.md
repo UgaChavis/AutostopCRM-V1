@@ -449,6 +449,13 @@ writer: it always returns HTTP 409 with
 `scripts/repair_order_number_audit.py` are read-only diagnostics; there is no
 supported API/MCP correction flow.
 
+`list_ready_unpaid_cards` includes ready vehicles with an outstanding balance
+or a waiting-for-payment tag. Use `payment_followup_reason=balance_due` for the
+balance report. A `wait_payment_tag_only` match needs manual review and may
+already be paid or lack an order. The compact `repair_order` has alternative
+balances `cash_due` (also returned as `due_total`) and `noncash_due`. Never add
+the two. Empty balances mean that the order is missing.
+
 `list_repair_orders` supports exact `card_id`, `number`, and `status` filters,
 applied before fuzzy `query`, sorting, and `limit`; the response returns the
 effective filters in `meta.applied_filters`. Exact misses stay empty and are
