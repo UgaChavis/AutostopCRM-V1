@@ -728,15 +728,29 @@ def _audit_work_card_formulas(
             month=month,
         )
     )
-    if audit_current_order_accruals:
-        issues.extend(
-            _audit_repair_order_cash_base_issues(
-                report,
-                cards_by_id=cards_by_id,
-                month=month,
-            )
+    # Reversal pairs can be checked in any month. Only the latest period
+    # may compare a still active accrual with the order as it exists today.
+    issues.extend(
+        _audit_repair_order_cash_base_issues(
+            report,
+            cards_by_id=cards_by_id if audit_current_order_accruals else {},
+            month=month,
         )
+    )
     return issues
+
+
+def _matches_order_reversal(original: dict[str, Any], reversal: dict[str, Any]) -> bool:
+    return (
+        bool(original.get("employee_id") and original.get("card_id"))
+        and original.get("employee_id") == reversal.get("employee_id")
+        and original.get("card_id") == reversal.get("card_id")
+        and _money(original.get("base_amount") or original.get("work_total"))
+        == _money(reversal.get("base_amount") or reversal.get("work_total"))
+        and _money(original.get("repair_order_percent"))
+        == _money(reversal.get("repair_order_percent"))
+        and _money(original.get("salary_amount")) == -_money(reversal.get("salary_amount"))
+    )
 
 
 def _audit_repair_order_cash_base_issues(
@@ -746,20 +760,34 @@ def _audit_repair_order_cash_base_issues(
     month: str,
 ) -> list[dict[str, Any]]:
     rows = _items(report.get("detail_rows"))
-    reversed_accrual_ids = {
-        str(row.get("related_accrual_id") or "")
-        for row in rows
-        if str(row.get("row_type") or "") == "repair_order_accrual_reversal"
-        and str(row.get("related_accrual_id") or "")
-    }
+    reversals: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row.get("row_type") == "repair_order_accrual_reversal" and row.get("related_accrual_id"):
+            reversals[str(row["related_accrual_id"])].append(row)
     issues: list[dict[str, Any]] = []
     for row in rows:
         if str(row.get("row_type") or "") != "repair_order_accrual":
             continue
         accrual_id = str(row.get("accrual_id") or "")
-        if accrual_id and accrual_id in reversed_accrual_ids:
-            continue
         card_id = str(row.get("card_id") or "")
+        linked = reversals.get(accrual_id)
+        if linked:
+            if len(linked) == 1 and _matches_order_reversal(row, linked[0]):
+                continue
+            issues.append(
+                _issue(
+                    code="payroll_repair_order_reversal_mismatch",
+                    severity="error",
+                    message="Сторно начисления по заказ-наряду повторено или не совпадает с исходной строкой.",
+                    employee_id=str(row.get("employee_id") or ""),
+                    month=month,
+                    data={
+                        "card_id": card_id,
+                        "accrual_id": accrual_id,
+                        "reversal_count": len(linked),
+                    },
+                )
+            )
         card = cards_by_id.get(card_id)
         repair_order = card.get("repair_order") if isinstance(card, dict) else None
         if not isinstance(repair_order, dict):

@@ -529,6 +529,75 @@ class PayrollAuditReportTests(unittest.TestCase):
         self.assertEqual(issue["data"]["expected_salary_amount"], "100")
         self.assertEqual(issue["data"]["salary_amount"], "500")
 
+    def test_only_one_matching_reversal_cancels_the_order_base_check(self) -> None:
+        audit = load_payroll_audit_report_module()
+        accrual = {
+            "row_type": "repair_order_accrual",
+            "accrual_id": "original",
+            "employee_id": "e1",
+            "card_id": "c1",
+            "base_amount": "1000",
+            "repair_order_percent": "5",
+            "salary_amount": "50",
+        }
+        reversal = {
+            **accrual,
+            "row_type": "repair_order_accrual_reversal",
+            "accrual_id": "undo",
+            "related_accrual_id": "original",
+            "salary_amount": "-50.00",
+        }
+
+        def codes(rows):
+            return [
+                issue["code"]
+                for issue in audit._audit_repair_order_cash_base_issues(
+                    {"detail_rows": rows},
+                    cards_by_id={
+                        "c1": {
+                            "repair_order": {
+                                "subtotal_total": "1200",
+                                "status": "closed",
+                                "is_paid": True,
+                            }
+                        }
+                    },
+                    month="2026-12",
+                )
+            ]
+
+        self.assertEqual(codes([reversal, accrual]), [])
+        self.assertEqual(codes([reversal]), [])  # The original can belong to last month.
+        base_mismatch = "payroll_repair_order_cash_base_mismatch"
+        self.assertEqual(codes([accrual]), [base_mismatch])
+        for changes in (
+            {"employee_id": "e2"},
+            {"card_id": "c2"},
+            {"base_amount": "500", "repair_order_percent": "10"},
+            {"salary_amount": "-30"},
+            {"salary_amount": "50"},
+            {},
+        ):
+            with self.subTest(changes=changes):
+                rows = [accrual, {**reversal, **changes}]
+                if not changes:
+                    rows.append({**reversal, "accrual_id": "repeat"})
+                self.assertCountEqual(
+                    codes(rows), ["payroll_repair_order_reversal_mismatch", base_mismatch]
+                )
+
+        # Old periods still report a broken pair, never a later change to the live order.
+        history_issues = audit._audit_work_card_formulas(
+            {"detail_rows": [accrual, {**reversal, "employee_id": "e2"}]},
+            reported_totals={},
+            month="2026-11",
+            cards_by_id={"c1": {"repair_order": {"subtotal_total": "1200"}}},
+            audit_current_order_accruals=False,
+        )
+        self.assertEqual(
+            [issue["code"] for issue in history_issues], ["payroll_repair_order_reversal_mismatch"]
+        )
+
     def test_build_payroll_audit_compares_order_accrual_with_cash_price(self) -> None:
         module = load_payroll_audit_report_module()
         employee = {"id": "emp-1", "name": "Сергей Мастер"}
