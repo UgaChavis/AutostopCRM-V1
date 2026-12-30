@@ -14,6 +14,7 @@ else:
 
 prepend_source_path()
 
+from minimal_kanban.models import CashBox, CashTransaction  # noqa: E402
 from minimal_kanban.services.bundle_draft import BundleDraft, DraftCards, detach_card  # noqa: E402
 from minimal_kanban.services.card_service import CardService  # noqa: E402
 from minimal_kanban.services.errors import ServiceError  # noqa: E402
@@ -67,6 +68,48 @@ class CardBundlePolicyTests(unittest.TestCase):
         self.assertEqual(self.source, before)
         self.service._store.read_bundle_with_signature.assert_called_once_with()
         self.assertEqual(len(self.service._store.mock_calls), 1)
+
+    def test_ready_draft_detaches_settings_once_and_keeps_nested_aliases(self):
+        copies = []
+
+        class Extension:
+            def __deepcopy__(self, memo):
+                copies.append(self)
+                return Extension()
+
+        rows = [{"value": ["12.34"], "extension": Extension()}]
+        settings = self.source["settings"] = {"rows": rows, "same": rows}
+        settings["self"] = settings
+        draft = BundleDraft(self.source, domains=("cashboxes", "cash_transactions", "settings"))
+        detached = draft["settings"]
+        self.assertEqual(copies, [rows[0]["extension"]])
+        self.assertIs(detached["same"], detached["rows"])
+        self.assertIs(detached["self"], detached)
+        self.assertIsNot(detached["rows"][0]["extension"], rows[0]["extension"])
+        detached["rows"][0]["value"].append("uncommitted")
+        self.assertEqual(rows[0]["value"], ["12.34"])
+
+    def test_selected_cash_domains_are_detached_without_rebuilding_money_fields(self):
+        box = CashBox("box", "Counter", 1, "created", "updated")
+        entry = CashTransaction(
+            "tx",
+            box.id,
+            "expense",
+            12345,
+            "  exact  ",
+            "created",
+            "actor",
+            "api",
+            registration_seq=7,
+        )
+        self.source.update(cashboxes=[box], cash_transactions=[entry, entry])
+        draft = BundleDraft(self.source, domains=("cashboxes", "cash_transactions"))
+        self.assertEqual(draft["cashboxes"], deepcopy(self.source["cashboxes"]))
+        self.assertEqual(draft["cash_transactions"], deepcopy(self.source["cash_transactions"]))
+        self.assertIs(draft["cash_transactions"][0], draft["cash_transactions"][1])
+        draft["cashboxes"][0].name = "New"
+        draft["cash_transactions"][0].amount_minor = 1
+        self.assertEqual((box.name, entry.amount_minor), ("Counter", 12345))
 
     def test_unaffected_objects_share_identity_but_lists_and_reordered_neighbors_do_not(self):
         draft = self.read_draft("card")

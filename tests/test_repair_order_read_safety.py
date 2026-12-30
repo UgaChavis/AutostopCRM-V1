@@ -66,16 +66,25 @@ class RepairOrderReadSafetyTests(CardServiceCase):
             if path.is_file()
         }
 
+    def _seed_cash(self):
+        box_id = self.service.create_cashbox({"name": "Synthetic cash"})["cashbox"]["id"]
+        self.service.create_cash_transaction({"cashbox_id": box_id, "amount_minor": 125})
+
     def test_open_new_order_still_detaches_cash_for_payment_sync(self):
+        self._seed_cash()
         card_id = self.service.create_card({"title": "New order"})["card"]["id"]
         original, _ = self.store.read_bundle_with_signature()
-        cash = original["cashboxes"], original["cash_transactions"]
-        with patch("minimal_kanban.services.bundle_draft.deepcopy", wraps=deepcopy) as clone:
+        cash = {key: original[key] for key in ("cashboxes", "cash_transactions")}
+        with patch.object(self.service, "_save_bundle", wraps=self.service._save_bundle) as save:
             result = self.service.get_repair_order({"card_id": card_id})
 
         self.assertTrue(result["meta"]["created"])
-        for source in cash:
-            self.assertTrue(any(call.args[0] is source for call in clone.call_args_list))
+        for key, source in cash.items():
+            self.assertTrue(source)
+            current = save.call_args.kwargs[key]
+            self.assertEqual(current, source)
+            for previous, copied in zip(source, current, strict=True):
+                self.assertIsNot(copied, previous)
 
     def test_reopening_unchanged_order_skips_draft_and_detaches_the_response(self):
         payload = {"card_id": self.card_id}
@@ -146,22 +155,29 @@ class RepairOrderReadSafetyTests(CardServiceCase):
         self.assertEqual(old.repair_order.vehicle, "")
 
     def test_open_existing_order_cleans_comment_without_copying_cash_or_inventory(self):
+        self._seed_cash()
+        self.service.save_inventory_item({"name": "Synthetic item", "unit": "шт", "quantity": "1"})
         bundle = self.store.read_bundle()
         card = next(item for item in bundle["cards"] if item.id == self.card_id)
         card.repair_order.number = "1001"
         card.repair_order.comment = card.description
         self.store.write_bundle(**bundle)
         original, _ = self.store.read_bundle_with_signature()
-        skipped = original["cashboxes"], original["cash_transactions"], original["inventory_items"]
+        skipped = {
+            key: original[key] for key in ("cashboxes", "cash_transactions", "inventory_items")
+        }
         stored = next(item for item in original["cards"] if item.id == self.card_id)
-        with patch("minimal_kanban.services.bundle_draft.deepcopy", wraps=deepcopy) as clone:
+        with patch.object(self.service, "_save_bundle", wraps=self.service._save_bundle) as save:
             result = self.service.get_repair_order({"card_id": self.card_id})
 
         self.assertFalse(result["meta"]["created"])
         self.assertEqual(result["repair_order"]["comment"], "")
         self.assertEqual(stored.repair_order.comment, card.description)
-        for source in skipped:
-            self.assertFalse(any(call.args[0] is source for call in clone.call_args_list))
+        draft = save.call_args.args[0]
+        for key, source in skipped.items():
+            self.assertTrue(source)
+            for previous, current in zip(source, draft[key], strict=True):
+                self.assertIs(current, previous)
 
     def test_list_handles_extreme_dates_without_writes(self):
         bundle = self.store.read_bundle()

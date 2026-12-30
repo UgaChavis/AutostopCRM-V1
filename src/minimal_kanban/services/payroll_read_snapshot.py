@@ -8,13 +8,12 @@ The existing calculators own every financial rule.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from copy import deepcopy
-from dataclasses import dataclass, fields
-from functools import lru_cache
+from dataclasses import dataclass
 from typing import Any
 
-from ..models import Card, CashBox, CashTransaction
+from ..models import Card
 from ..repair_order import REPAIR_ORDER_STATUS_CLOSED, RepairOrder, RepairOrderRow
+from .bundle_copy import detach
 
 PAYROLL_READ_SETTING_KEYS = (
     "employees",
@@ -83,54 +82,6 @@ class SalaryBalanceReadTransaction:
     created_at: str
 
 
-_READ_MODELS = (
-    RepairOrderRow,
-    CashBox,
-    CashTransaction,
-)
-_IMMUTABLE_TYPES = (str, int, float, bool, bytes, type(None))
-
-
-@lru_cache(maxsize=16)
-def _model_field_names(model_type: type) -> tuple[str, ...]:
-    """Cache class structure only, never employee data or calculation results."""
-    return tuple(field.name for field in fields(model_type))
-
-
-def _detach(value: Any, memo: dict[int, Any]) -> Any:
-    """Detach the known read graph without re-normalizing any financial field."""
-    value_type = type(value)
-    if value_type in _IMMUTABLE_TYPES:
-        return value
-    identity = id(value)
-    if identity in memo:
-        return memo[identity]
-    if value_type is dict:
-        result = {}
-        memo[identity] = result
-        for key, item in value.items():
-            key = key if type(key) in _IMMUTABLE_TYPES else _detach(key, memo)
-            result[key] = item if type(item) in _IMMUTABLE_TYPES else _detach(item, memo)
-        return result
-    if value_type is list:
-        result = []
-        memo[identity] = result
-        result.extend(
-            item if type(item) in _IMMUTABLE_TYPES else _detach(item, memo) for item in value
-        )
-        return result
-    if value_type in _READ_MODELS:
-        result = object.__new__(value_type)
-        memo[identity] = result
-        names = vars(value) if hasattr(value, "__dict__") else _model_field_names(value_type)
-        for name in names:
-            item = getattr(value, name)
-            detached = item if type(item) in _IMMUTABLE_TYPES else _detach(item, memo)
-            object.__setattr__(result, name, detached)
-        return result
-    return deepcopy(value, memo)
-
-
 def _employee_list_order(order: RepairOrder, memo: dict[int, Any]) -> PayrollReadOrder:
     # Both calculators use the posted journal when present. Only closed legacy
     # orders contribute line accruals. Leave malformed and non-model rows to
@@ -141,16 +92,16 @@ def _employee_list_order(order: RepairOrder, memo: dict[int, Any]) -> PayrollRea
         status=order.status,
         closed_at=order.closed_at,
         vehicle=order.vehicle,
-        payroll_postings=_detach(order.payroll_postings, memo),
+        payroll_postings=detach(order.payroll_postings, memo),
         works=[
-            _detach(row, memo)
+            detach(row, memo)
             for row in order.works
             if type(row) is not RepairOrderRow or row.salary_accrued_at != ""
         ]
         if legacy
         else [],
         materials=[
-            _detach(row, memo)
+            detach(row, memo)
             for row in order.materials
             if type(row) is not RepairOrderRow or row.material_salary_accrued_at != ""
         ]
@@ -164,7 +115,7 @@ def detach_employee_list_inputs(bundle: dict[str, Any]) -> dict[str, Any]:
     memo: dict[int, Any] = {}
     return {
         "settings": {
-            key: _detach(bundle["settings"].get(key), memo) for key in PAYROLL_READ_SETTING_KEYS
+            key: detach(bundle["settings"].get(key), memo) for key in PAYROLL_READ_SETTING_KEYS
         },
         "cards": [
             PayrollReadCard(card.id, card.vehicle, _employee_list_order(card.repair_order, memo))
@@ -191,7 +142,7 @@ def detach_salary_ledger_inputs(
     revision_shifts: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Keep every order source used by this employee's ledger and its revision."""
-    snapshot = _detach(
+    snapshot = detach(
         {
             "cashboxes": bundle["cashboxes"],
             "cash_transactions": [
@@ -213,7 +164,7 @@ def detach_salary_ledger_cards(
     results = []
     for card in cards:
         order = card.repair_order
-        postings = _detach(order.payroll_postings, {})
+        postings = detach(order.payroll_postings, {})
         results.append(
             SalaryLedgerCard(
                 id=card.id,
@@ -267,7 +218,7 @@ def _salary_rows_snapshot(
     result = []
     for row in rows:
         if not isinstance(row, RepairOrderRow):
-            result.append(_detach(row, {}))
+            result.append(detach(row, {}))
             continue
         if (
             employee_id is not None

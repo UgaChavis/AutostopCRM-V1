@@ -2,6 +2,8 @@
 
 from copy import copy, deepcopy
 
+from .bundle_copy import detach
+
 
 class DraftCards(list):
     def __init__(self, values, source):
@@ -18,13 +20,15 @@ class DraftEvents(list):
 class BundleDraft(dict):
     def __init__(self, source: dict, *, domains=(), card_id=None, client_id=None, signature=None):
         super().__init__(
-            (name, list(value) if isinstance(value, list) else deepcopy(value))
+            (name, list(value) if isinstance(value, list) else detach(value, {}))
             for name, value in source.items()
         )
         self.source = source
         self.signature = signature
         for name in domains:
-            self[name] = deepcopy(source[name])
+            # Non-list domains, including settings, are already detached.
+            if isinstance(source[name], list):
+                self[name] = detach(source[name], {})
         if card_id is not None:
             selected = {str(card_id)}
             if "cards" not in domains:
