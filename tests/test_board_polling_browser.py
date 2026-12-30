@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from tests.browser_ui_support import UiBrowserTestCase
 
 
 class BoardPollingBrowserTests(UiBrowserTestCase):
+    def load_board_before_first_poll(self) -> None:
+        # Stopping a timer cannot cancel a watch that already started during navigation.
+        # Its timeout would change the interval or absorb a later request under test.
+        now = datetime.now(UTC)
+        self.page.clock.install(time=now)
+        self.page.clock.pause_at(now + timedelta(minutes=1))
+        self.load_board()
+        self.assertTrue(self.page.evaluate("!state.snapshotRevisionRequest"))
+
     def test_payment_and_salary_selectors_share_only_current_read(self):
         self.load_board()
         self.page.evaluate("openEmployeesModal()")
@@ -42,8 +52,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
     # waiting time, which would expire the intentionally held 10 s cash read.
     @patch("minimal_kanban.services.board_watch._BOARD_WAIT_SECONDS", 0)
     def test_board_poll_continues_while_cash_read_and_receipt_are_held(self) -> None:
-        self.page.clock.install()
-        self.load_board()
+        self.load_board_before_first_poll()
         self.page.wait_for_function(
             "!state.cashboxNotificationRefreshPromise && !state.cashboxNotificationSeenPromise"
         )
@@ -224,8 +233,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.page.locator("#cashboxesButton").is_hidden())
 
     def test_hidden_board_pauses_reads_and_catches_up_on_return(self):
-        self.page.clock.install()
-        self.load_board()
+        self.load_board_before_first_poll()
         self.page.evaluate("""() => {
             window.setHidden = hidden => {
                 Object.defineProperty(document, 'hidden', {configurable: true, value: hidden});
@@ -248,8 +256,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         )
 
     def test_open_card_switches_pending_board_timer_to_modal_interval(self):
-        self.page.clock.install()
-        self.load_board()
+        self.load_board_before_first_poll()
         self.page.evaluate("""() => {
             window.polls = [];
             refreshSnapshotRevision = async ({watch = false} = {}) => polls.push(watch);
@@ -261,11 +268,13 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.page.clock.run_for(15000)
         self.assertEqual(self.page.evaluate("polls"), [False])
         self.page.evaluate("popModal('card')")
-        self.page.clock.run_for(500)
+        self.page.clock.run_for(499)
+        self.assertEqual(self.page.evaluate("polls"), [False])
+        self.page.clock.run_for(1)
         self.assertEqual(self.page.evaluate("polls"), [False, True])
 
     def test_late_watch_defers_changed_snapshot_until_card_closes(self):
-        self.load_board()
+        self.load_board_before_first_poll()
         reply = {"ok": True, "data": {"revision": "changed", "meta": {"watch_supported": True}}}
         self.page.route("**/api/get_board_revision?**", lambda route: route.fulfill(json=reply))
         self.page.evaluate("""async () => {
@@ -282,8 +291,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.evaluate("snapshots"), 1)
 
     def test_closing_profile_advances_only_the_board_timer(self):
-        self.page.clock.install()
-        self.load_board()
+        self.load_board_before_first_poll()
         self.page.evaluate(
             """() => {
                 Object.defineProperty(document, 'hidden', {configurable:true, get: () => false});
@@ -307,8 +315,7 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         self.assertIn("wait_revision=", request.value.url)
 
     def test_resume_coalesces_revision_and_late_failure_cannot_affect_new_session(self) -> None:
-        self.page.clock.install()
-        self.load_board()
+        self.load_board_before_first_poll()
         self.page.evaluate(
             """() => {
                 window.testHidden = false;
