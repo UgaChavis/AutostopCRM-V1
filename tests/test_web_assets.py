@@ -4232,7 +4232,13 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("function readManualPrintDocumentFromInputs()", BOARD_WEB_APP_HTML)
         self.assertIn("function readRegulatedPrintOverridesFromInputs()", BOARD_WEB_APP_HTML)
         self.assertIn("function repairOrderPrintIsManualMode()", BOARD_WEB_APP_HTML)
-        self.assertIn("function syncRepairOrderPrintPrinterState()", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "function syncRepairOrderPrintPrinterState("
+            "blockedReason = repairOrderPrintBlockedReason())",
+            BOARD_WEB_APP_HTML,
+        )
+        self.assertIn("syncRepairOrderPrintPrinterState(blockedReason);", BOARD_WEB_APP_HTML)
+        self.assertIn("syncRepairOrderPrintPrinterState();", BOARD_WEB_APP_HTML)
         self.assertIn("function runRepairOrderBrowserPrint(operation =", BOARD_WEB_APP_HTML)
         self.assertIn("isPrintRunning: false,", BOARD_WEB_APP_HTML)
         self.assertIn("let printStarted = false;", BOARD_WEB_APP_HTML)
