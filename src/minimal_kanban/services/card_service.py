@@ -186,7 +186,7 @@ from .repair_order_input import (
     validate_order_rows,
     validate_payment_identifiers,
 )
-from .repair_order_number_audit import build_repair_order_number_audit
+from .repair_order_number_audit import audit_loaded_order_numbers
 from .repair_order_text_renderer import render_bounded_repair_order_text
 from .snapshot_service import SnapshotService
 from .telegram_behavior_graph import TelegramBehaviorGraphMixin
@@ -2373,13 +2373,7 @@ class CardService(
         with self._lock:
             _ = payload or {}
             bundle = self._store.read_bundle()
-            state = {
-                "cards": [card.to_storage_dict() for card in bundle["cards"]],
-                "cash_transactions": [
-                    transaction.to_storage_dict() for transaction in bundle["cash_transactions"]
-                ],
-            }
-            return build_repair_order_number_audit(state)
+            return audit_loaded_order_numbers(bundle["cards"], bundle["cash_transactions"])
 
     def _rollback_manager_run_patch(
         self, action: dict[str, Any], actor_name: str

@@ -6206,6 +6206,33 @@ class CardServiceTests(CardServiceCase):
         core_audit["meta"]["generated_at"] = ""
         self.assertEqual(facade_audit, core_audit)
 
+    def test_number_audit_reads_loaded_orders_without_building_card_snapshots(self) -> None:
+        from minimal_kanban.services.repair_order_number_audit import (
+            build_repair_order_number_audit,
+        )
+
+        self.service.create_card({"title": "Synthetic order", "deadline": {"hours": 2}})
+        bundle = self.store.read_bundle()
+        bundle["cards"][0].repair_order = RepairOrder.from_dict(
+            {"client": "Test", "works": [{"name": "Line", "price": "50"}]}
+        )
+        expected = build_repair_order_number_audit(
+            {
+                "cards": [card.to_storage_dict() for card in bundle["cards"]],
+                "cash_transactions": [
+                    item.to_storage_dict() for item in bundle["cash_transactions"]
+                ],
+            }
+        )
+        self.assertIn("missing_number", expected["summary"]["counts_by_code"])
+        with (
+            patch.object(self.store, "read_bundle", return_value=bundle),
+            patch.object(Card, "to_storage_dict", side_effect=AssertionError("full card")),
+            patch.object(RepairOrder, "to_storage_dict", side_effect=AssertionError("full order")),
+            patch.object(RepairOrder, "from_dict", side_effect=AssertionError("second decode")),
+        ):
+            self.assertEqual(self.service.get_repair_order_number_audit(), expected)
+
     def test_repair_order_number_audit_service_is_read_only_and_reports_context(self) -> None:
         card = self.service.create_card(
             {"vehicle": "Skoda Rapid", "title": "Аудит номеров", "deadline": {"hours": 2}}

@@ -5,13 +5,17 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from ..models import parse_business_datetime
+from ..models import Card, CashTransaction, parse_business_datetime
 from ..repair_order import RepairOrder
 from .finance_audit_payment_fixes import TransactionReferences
 
 DEFAULT_NOTE_RE = re.compile(r"заказ-наряд\s*№\s*(?P<number>\S+)", re.IGNORECASE)
 MAX_REPAIR_ORDER_NUMBER_DIGITS = 12
 MAX_REPAIR_ORDER_AUDIT_COUNT = 1_000_000_000
+
+_OrderCard = tuple[dict[str, Any], RepairOrder]
+_Numbered = tuple[datetime, int, dict[str, Any], RepairOrder]
+_Opened = tuple[datetime, dict[str, Any], RepairOrder]
 
 
 def _text(value: object) -> str:
@@ -32,23 +36,14 @@ def _parse_order_number(value: str) -> int | None:
         return None
 
 
-def _repair_order_from_payload(order: dict[str, Any]) -> RepairOrder:
-    return RepairOrder.from_dict(order)
-
-
-def _repair_order_has_data(order: dict[str, Any]) -> bool:
-    return not _repair_order_from_payload(order).is_empty()
-
-
 def _parse_datetime(value: object) -> datetime | None:
     return parse_business_datetime(_text(value))
 
 
-def _sort_datetime(card: dict[str, Any], order: dict[str, Any]) -> datetime:
+def _sort_datetime(card: dict[str, Any], order: RepairOrder) -> datetime:
     for value in (
-        order.get("opened_at"),
-        order.get("openedAt"),
-        order.get("date"),
+        order.opened_at,
+        order.date,
         card.get("created_at"),
         card.get("updated_at"),
     ):
@@ -102,32 +97,49 @@ def _state_transactions(state: dict[str, Any]) -> list[dict[str, Any]]:
     return [item for item in transactions if isinstance(item, dict)]
 
 
-def _iter_order_cards(state: dict[str, Any]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
-    result: list[tuple[dict[str, Any], dict[str, Any]]] = []
+def build_repair_order_number_audit(state: dict[str, Any]) -> dict[str, Any]:
+    orders: list[_OrderCard] = []
     for card in _state_cards(state):
-        order = card.get("repair_order")
-        if not isinstance(order, dict) or not _repair_order_has_data(order):
+        raw = card.get("repair_order")
+        if not isinstance(raw, dict):
             continue
-        result.append((card, _repair_order_from_payload(order).to_storage_dict()))
-    return result
+        order = RepairOrder.from_dict(raw)
+        if not order.is_empty():
+            orders.append((card, order))
+    return _audit_numbers(orders, _state_transactions(state))
+
+
+def audit_loaded_order_numbers(
+    cards: list[Card], transactions: list[CashTransaction]
+) -> dict[str, Any]:
+    """Reuse normalized orders without copying attachments and other unrelated card fields."""
+    orders = [
+        (
+            {"id": card.id, "created_at": card.created_at, "updated_at": card.updated_at},
+            card.repair_order,
+        )
+        for card in cards
+        if not card.repair_order.is_empty()
+    ]
+    return _audit_numbers(orders, [{"id": row.id, "note": row.note} for row in transactions])
 
 
 def _collect_repair_order_number_issues(
-    order_cards: list[tuple[dict[str, Any], dict[str, Any]]],
+    order_cards: list[_OrderCard],
 ) -> tuple[
     list[dict[str, Any]],
-    dict[str, list[tuple[dict[str, Any], dict[str, Any]]]],
-    list[tuple[datetime, int, dict[str, Any], dict[str, Any]]],
-    dict[int, list[tuple[datetime, dict[str, Any], dict[str, Any]]]],
+    dict[str, list[_OrderCard]],
+    list[_Numbered],
+    dict[int, list[_Opened]],
 ]:
     issues: list[dict[str, Any]] = []
-    numbers: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]] = {}
-    numeric_orders: list[tuple[datetime, int, dict[str, Any], dict[str, Any]]] = []
-    numeric_orders_by_number: dict[int, list[tuple[datetime, dict[str, Any], dict[str, Any]]]] = {}
+    numbers: dict[str, list[_OrderCard]] = {}
+    numeric_orders: list[_Numbered] = []
+    numeric_orders_by_number: dict[int, list[_Opened]] = {}
 
     for card, order in order_cards:
         card_id = card.get("id", "")
-        number = _text(order.get("number"))
+        number = _text(order.number)
         if not number:
             issues.append(
                 _issue(
@@ -173,13 +185,13 @@ def _collect_repair_order_number_issues(
 
 
 def _append_duplicate_number_issues(
-    numbers: dict[str, list[tuple[dict[str, Any], dict[str, Any]]]],
+    numbers: dict[str, list[_OrderCard]],
     issues: list[dict[str, Any]],
 ) -> None:
     for same_number_cards in numbers.values():
         if len(same_number_cards) < 2:
             continue
-        duplicate_number = _text(same_number_cards[0][1].get("number"))
+        duplicate_number = _text(same_number_cards[0][1].number)
         issues.append(
             _issue(
                 "duplicate_number",
@@ -192,7 +204,7 @@ def _append_duplicate_number_issues(
 
 
 def _append_number_gap_issues(
-    numeric_orders_by_number: dict[int, list[tuple[datetime, dict[str, Any], dict[str, Any]]]],
+    numeric_orders_by_number: dict[int, list[_Opened]],
     issues: list[dict[str, Any]],
 ) -> None:
     previous_number: int | None = None
@@ -212,7 +224,7 @@ def _append_number_gap_issues(
                     "warning",
                     "В последовательности номеров заказ-нарядов есть пропущенные номера.",
                     card_id=card.get("id", ""),
-                    repair_order_number=order.get("number", ""),
+                    repair_order_number=order.number,
                     data={
                         "previous_number": previous_number,
                         "current_number": number,
@@ -231,7 +243,7 @@ def _append_number_gap_issues(
 
 
 def _append_number_time_inversion_issues(
-    numeric_orders: list[tuple[datetime, int, dict[str, Any], dict[str, Any]]],
+    numeric_orders: list[_Numbered],
     issues: list[dict[str, Any]],
 ) -> None:
     max_seen_number = 0
@@ -240,7 +252,7 @@ def _append_number_time_inversion_issues(
         key=lambda item: (item[0], item[1], _text(item[2].get("id"))),
     ):
         card_id = card.get("id", "")
-        order_number = order.get("number", "")
+        order_number = order.number
         if number < max_seen_number:
             issues.append(
                 _issue(
@@ -260,26 +272,17 @@ def _append_number_time_inversion_issues(
 
 
 def _append_payment_number_issues(
-    state: dict[str, Any],
-    order_cards: list[tuple[dict[str, Any], dict[str, Any]]],
+    transactions: list[dict[str, Any]],
+    order_cards: list[_OrderCard],
     issues: list[dict[str, Any]],
 ) -> None:
     references = TransactionReferences(
-        [row for row in _state_transactions(state) if _text(row.get("id"))],
+        [row for row in transactions if _text(row.get("id"))],
         get_id=lambda row: _text(row.get("id")),
     )
     for card, order in order_cards:
-        payments = order.get("payments")
-        if not isinstance(payments, list):
-            payments = (
-                order.get("payment_history")
-                if isinstance(order.get("payment_history"), list)
-                else []
-            )
-        for payment in payments:
-            if not isinstance(payment, dict):
-                continue
-            transaction_id = _text(payment.get("cash_transaction_id"))
+        for payment in order.payments:
+            transaction_id = _text(payment.cash_transaction_id)
             if not transaction_id:
                 continue
             matches = references.matches(transaction_id)
@@ -296,9 +299,9 @@ def _append_payment_number_issues(
                             else "Оплата заказ-наряда ссылается на отсутствующее движение кассы."
                         ),
                         card_id=card.get("id", ""),
-                        repair_order_number=order.get("number", ""),
+                        repair_order_number=order.number,
                         data={
-                            "payment_id": _text(payment.get("id")),
+                            "payment_id": _text(payment.id),
                             "cash_transaction_id": transaction_id,
                         },
                     )
@@ -309,7 +312,7 @@ def _append_payment_number_issues(
             if note_match is None:
                 continue
             note_number = note_match.group("number")
-            order_number = _text(order.get("number"))
+            order_number = _text(order.number)
             if order_number and _number_key(note_number) != _number_key(order_number):
                 issues.append(
                     _issue(
@@ -319,7 +322,7 @@ def _append_payment_number_issues(
                         card_id=card.get("id", ""),
                         repair_order_number=order_number,
                         data={
-                            "payment_id": _text(payment.get("id")),
+                            "payment_id": _text(payment.id),
                             "cash_transaction_id": transaction_id,
                             "transaction_note": _text(transaction.get("note")),
                             "note_number": note_number,
@@ -328,15 +331,16 @@ def _append_payment_number_issues(
                 )
 
 
-def build_repair_order_number_audit(state: dict[str, Any]) -> dict[str, Any]:
-    order_cards = _iter_order_cards(state)
+def _audit_numbers(
+    order_cards: list[_OrderCard], transactions: list[dict[str, Any]]
+) -> dict[str, Any]:
     issues, numbers, numeric_orders, numeric_orders_by_number = _collect_repair_order_number_issues(
         order_cards
     )
     _append_duplicate_number_issues(numbers, issues)
     _append_number_gap_issues(numeric_orders_by_number, issues)
     _append_number_time_inversion_issues(numeric_orders, issues)
-    _append_payment_number_issues(state, order_cards, issues)
+    _append_payment_number_issues(transactions, order_cards, issues)
 
     counts_by_code: dict[str, int] = {}
     counts_by_severity = {"error": 0, "warning": 0, "info": 0}
