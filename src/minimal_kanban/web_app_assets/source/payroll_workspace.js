@@ -407,46 +407,38 @@
       return employeeSalaryReconciliationDateInputValue(date);
     }
 
-    function employeeSalaryReconciliationNormalizedDays({ strict = false } = {}) {
-      const raw = String(els.employeeSalaryReconciliationDaysInput?.value || state.employeeSalaryReconciliationDays || '').trim();
-      if (!raw) {
-        if (strict) setStatus('УКАЖИТЕ КОЛИЧЕСТВО ДНЕЙ ДЛЯ АКТА.', true);
-        return strict ? null : 30;
-      }
-      const parsed = Number.parseInt(raw, 10);
-      if (!Number.isFinite(parsed) || String(parsed) !== raw.replace(/^\+/, '')) {
-        if (strict) setStatus('КОЛИЧЕСТВО ДНЕЙ ДОЛЖНО БЫТЬ ЦЕЛЫМ ЧИСЛОМ.', true);
-        return strict ? null : 30;
-      }
-      if (parsed < 1 || parsed > 366) {
-        if (strict) setStatus('ПЕРИОД АКТА ДОЛЖЕН БЫТЬ ОТ 1 ДО 366 ДНЕЙ.', true);
-        return strict ? null : Math.min(Math.max(parsed, 1), 366);
-      }
-      return parsed;
-    }
-
     function employeeSalaryReconciliationQueryParams(employeeId, { strict = false } = {}) {
       const requestedId = String(employeeId || '').trim();
       if (!requestedId) return null;
       const params = new URLSearchParams();
       params.set('employee_id', requestedId);
-      const mode = String(state.employeeSalaryReconciliationPeriodMode || 'days');
-      if (mode === 'dates') {
-        const dateFrom = String(els.employeeSalaryReconciliationDateFromInput?.value || state.employeeSalaryReconciliationDateFrom || '').trim();
-        const dateTo = String(els.employeeSalaryReconciliationDateToInput?.value || state.employeeSalaryReconciliationDateTo || '').trim();
-        if (!dateFrom || !dateTo) {
-          if (strict) setStatus('УКАЖИТЕ ДАТЫ НАЧАЛА И ОКОНЧАНИЯ АКТА.', true);
-          return strict ? null : params;
+      const invalidPeriod = (message) => {
+        if (strict) {
+          setEmployeeMoneyFeedback(els.employeeSalaryReconciliationPeriodModal, message);
+          setStatus(message, true);
         }
-        if (dateFrom > dateTo) {
-          if (strict) setStatus('ДАТА НАЧАЛА АКТА НЕ МОЖЕТ БЫТЬ ПОЗЖЕ ДАТЫ ОКОНЧАНИЯ.', true);
-          return strict ? null : params;
+        return null;
+      };
+      if (state.employeeSalaryReconciliationPeriodMode === 'dates') {
+        const dateFrom = String(els.employeeSalaryReconciliationDateFromInput?.value ?? state.employeeSalaryReconciliationDateFrom ?? '').trim();
+        const dateTo = String(els.employeeSalaryReconciliationDateToInput?.value ?? state.employeeSalaryReconciliationDateTo ?? '').trim();
+        if (!dateFrom || !dateTo) return invalidPeriod('УКАЖИТЕ ДАТЫ НАЧАЛА И ОКОНЧАНИЯ АКТА.');
+        if (dateFrom.length !== 10 || dateTo.length !== 10) return invalidPeriod('УКАЖИТЕ ДАТЫ С ЧЕТЫРЁХЗНАЧНЫМ ГОДОМ.');
+        if (dateFrom > dateTo) return invalidPeriod('ДАТА НАЧАЛА АКТА НЕ МОЖЕТ БЫТЬ ПОЗЖЕ ДАТЫ ОКОНЧАНИЯ.');
+        // Date inputs use ISO days. Both endpoints count toward the server's limit.
+        if (Date.parse(dateTo) - Date.parse(dateFrom) >= 366 * 86400000) {
+          return invalidPeriod('ПЕРИОД АКТА НЕ ДОЛЖЕН ПРЕВЫШАТЬ 366 ДНЕЙ.');
         }
         params.set('date_from', dateFrom);
         params.set('date_to', dateTo);
       } else {
-        const days = employeeSalaryReconciliationNormalizedDays({ strict });
-        if (days === null) return null;
+        const raw = String(els.employeeSalaryReconciliationDaysInput?.value ?? state.employeeSalaryReconciliationDays ?? '').trim();
+        if (!raw) return invalidPeriod('УКАЖИТЕ КОЛИЧЕСТВО ДНЕЙ ДЛЯ АКТА.');
+        const days = Number.parseInt(raw, 10);
+        if (!Number.isFinite(days) || String(days) !== raw.replace(/^\+/, '')) {
+          return invalidPeriod('КОЛИЧЕСТВО ДНЕЙ ДОЛЖНО БЫТЬ ЦЕЛЫМ ЧИСЛОМ.');
+        }
+        if (days < 1 || days > 366) return invalidPeriod('ПЕРИОД АКТА ДОЛЖЕН БЫТЬ ОТ 1 ДО 366 ДНЕЙ.');
         params.set('days', String(days));
       }
       return params;
@@ -460,29 +452,17 @@
 
     function syncEmployeeSalaryReconciliationPeriodUi() {
       const mode = state.employeeSalaryReconciliationPeriodMode === 'dates' ? 'dates' : 'days';
-      state.employeeSalaryReconciliationPeriodMode = mode;
-      const days = employeeSalaryReconciliationNormalizedDays();
-      state.employeeSalaryReconciliationDays = String(days);
-      if (els.employeeSalaryReconciliationPeriodMode) {
-        els.employeeSalaryReconciliationPeriodMode.value = mode;
-      }
-      if (els.employeeSalaryReconciliationDaysInput) {
-        els.employeeSalaryReconciliationDaysInput.value = state.employeeSalaryReconciliationDays;
-      }
-      if (!state.employeeSalaryReconciliationDateTo) {
-        state.employeeSalaryReconciliationDateTo = employeeSalaryReconciliationTodayInputValue();
-      }
-      if (!state.employeeSalaryReconciliationDateFrom) {
-        state.employeeSalaryReconciliationDateFrom = employeeSalaryReconciliationDefaultDateFrom(days);
-      }
-      if (state.employeeSalaryReconciliationDateFrom > state.employeeSalaryReconciliationDateTo) {
-        state.employeeSalaryReconciliationDateTo = state.employeeSalaryReconciliationDateFrom;
-      }
-      if (els.employeeSalaryReconciliationDateFromInput) {
-        els.employeeSalaryReconciliationDateFromInput.value = state.employeeSalaryReconciliationDateFrom;
-      }
-      if (els.employeeSalaryReconciliationDateToInput) {
-        els.employeeSalaryReconciliationDateToInput.value = state.employeeSalaryReconciliationDateTo;
+      const days = state.employeeSalaryReconciliationDays ?? '30';
+      // Null means the dialog has not been initialized. An empty field is an edit.
+      state.employeeSalaryReconciliationDateTo ??= employeeSalaryReconciliationTodayInputValue();
+      state.employeeSalaryReconciliationDateFrom ??= employeeSalaryReconciliationDefaultDateFrom(days);
+      for (const [field, value] of [
+        [els.employeeSalaryReconciliationPeriodMode, mode],
+        [els.employeeSalaryReconciliationDaysInput, days],
+        [els.employeeSalaryReconciliationDateFromInput, state.employeeSalaryReconciliationDateFrom],
+        [els.employeeSalaryReconciliationDateToInput, state.employeeSalaryReconciliationDateTo],
+      ]) {
+        if (field && field.value !== value) field.value = value;
       }
       const dateMode = mode === 'dates';
       if (els.employeeSalaryReconciliationDaysField) {
@@ -497,11 +477,15 @@
     }
 
     function handleEmployeeSalaryReconciliationPeriodChange() {
-      state.employeeSalaryReconciliationPeriodMode = els.employeeSalaryReconciliationPeriodMode?.value === 'dates' ? 'dates' : 'days';
-      state.employeeSalaryReconciliationDays = String(employeeSalaryReconciliationNormalizedDays() ?? 30);
-      state.employeeSalaryReconciliationDateFrom = String(els.employeeSalaryReconciliationDateFromInput?.value || state.employeeSalaryReconciliationDateFrom || '').trim();
-      state.employeeSalaryReconciliationDateTo = String(els.employeeSalaryReconciliationDateToInput?.value || state.employeeSalaryReconciliationDateTo || '').trim();
-      syncEmployeeSalaryReconciliationPeriodUi();
+      const mode = els.employeeSalaryReconciliationPeriodMode?.value === 'dates' ? 'dates' : 'days';
+      const modeChanged = mode !== state.employeeSalaryReconciliationPeriodMode;
+      state.employeeSalaryReportOpenRequest = null;
+      state.employeeSalaryReconciliationPeriodMode = mode;
+      state.employeeSalaryReconciliationDays = els.employeeSalaryReconciliationDaysInput.value;
+      state.employeeSalaryReconciliationDateFrom = els.employeeSalaryReconciliationDateFromInput.value;
+      state.employeeSalaryReconciliationDateTo = els.employeeSalaryReconciliationDateToInput.value;
+      setEmployeeMoneyFeedback(els.employeeSalaryReconciliationPeriodModal);
+      if (modeChanged) syncEmployeeSalaryReconciliationPeriodUi();
     }
 
     function confirmDiscardEmployeeChanges() {
@@ -1014,6 +998,7 @@
     }
 
     function renderEmployeeSalaryReconciliationPeriodDialog() {
+      setEmployeeMoneyFeedback(els.employeeSalaryReconciliationPeriodModal);
       const employee = selectedEmployeeSalaryReconciliationReportRecord();
       if (els.employeeSalaryReconciliationPeriodTitle) {
         els.employeeSalaryReconciliationPeriodTitle.textContent = employee ? String(employee.name || 'СОТРУДНИК').toUpperCase() : 'СОТРУДНИК';
@@ -1052,9 +1037,10 @@
       }
       const entry = (state.modalStack || []).find((item) => item.key === 'employee-salary-reconciliation-period');
       const isCurrent = employeeAsyncContext('employeeSalaryReportOpenRequest', 'activeEmployeeSalaryReconciliationReportId');
+      const ownsDialog = () => isCurrent() && (!entry || (state.modalStack || []).includes(entry));
       try {
-        const opened = await openEmployeeSalaryReport(requestedId);
-        if (opened && isCurrent() && (!entry || (state.modalStack || []).includes(entry))) {
+        const opened = await openEmployeeSalaryReport(requestedId, ownsDialog);
+        if (opened && ownsDialog()) {
           closeEmployeeSalaryReconciliationPeriodDialog();
         }
       } finally {
@@ -1281,7 +1267,7 @@
       }
     }
 
-    async function openEmployeeSalaryReport(employeeId) {
+    async function openEmployeeSalaryReport(employeeId, ownsDialog) {
       const requestedId = String(employeeId || '').trim();
       if (!requestedId) return false;
       if (!employeeSalaryReconciliationApiPath(requestedId, { strict: true })) return false;
@@ -1289,6 +1275,11 @@
       if (!printWindow) return false;
       try {
         const report = await loadEmployeeSalaryReconciliation(requestedId);
+        if (printWindow.closed) return false;
+        if (!ownsDialog()) {
+          printWindow.close();
+          return false;
+        }
         if (openEmployeeSalaryReconciliationPrint(report, printWindow)) {
           setStatus('АКТ СВЕРКИ ЗАРПЛАТЫ ОТКРЫТ.', false);
           return true;
@@ -1298,7 +1289,7 @@
           printWindow.close();
         } catch (_) {
         }
-        setStatus(error.message, true);
+        if (ownsDialog()) setStatus(error.message, true);
       }
       return false;
     }

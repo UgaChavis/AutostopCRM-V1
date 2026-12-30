@@ -166,6 +166,7 @@
                   + '<label class="employees-report-period__field employees-report-period__date" id="employeeSalaryReconciliationDateFromField" for="employeeSalaryReconciliationDateFromInput" hidden><span>С</span><input id="employeeSalaryReconciliationDateFromInput" type="date"></label>'
                   + '<label class="employees-report-period__field employees-report-period__date" id="employeeSalaryReconciliationDateToField" for="employeeSalaryReconciliationDateToInput" hidden><span>ПО</span><input id="employeeSalaryReconciliationDateToInput" type="date"></label>'
                 + '</div>'
+                + '<div class="employees-salary-dialog__feedback" role="alert" hidden></div>'
                 + '<div class="employees-report-period__actions">'
                   + '<button class="btn btn--accent" id="employeeSalaryReconciliationOpenButton" type="button">ОТКРЫТЬ ОТЧЕТ</button>'
                   + '<button class="btn btn--ghost" id="employeeSalaryReconciliationCancelButton" type="button">ОТМЕНА</button>'

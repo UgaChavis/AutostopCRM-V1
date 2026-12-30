@@ -1,15 +1,81 @@
 import time
 import unittest
+from urllib.parse import parse_qs, urlsplit
 
 from tests.browser_ui_support import UiBrowserTestCase
 
 
 class EmployeeReportsBrowserTests(UiBrowserTestCase):
+    def open_report_period(self):
+        self.open_employees()
+        self.page.locator(f'[data-employee-report="{self.runtime.employee_id}"]').click()
+        dialog = self.page.locator("#employeeSalaryReconciliationPeriodModal.is-open")
+        dialog.wait_for()
+        requests = []
+
+        def observe(request):
+            url = urlsplit(request.url)
+            if url.path == "/api/get_employee_salary_reconciliation":
+                requests.append(parse_qs(url.query))
+
+        self.page.on("request", observe)
+        return dialog, requests
+
+    def assert_invalid_report_period(self, dialog, requests):
+        dialog.locator("#employeeSalaryReconciliationOpenButton").click()
+        self.assertTrue(dialog.get_by_role("alert").is_visible())
+        self.assertEqual(len(self.page.context.pages), 1)
+        self.assertEqual(requests, [])
+
+    def assert_valid_report_period(self, dialog, requests, **expected):
+        self.assertFalse(dialog.get_by_role("alert").is_visible())
+        with self.page.expect_popup() as popup:
+            dialog.locator("#employeeSalaryReconciliationOpenButton").click()
+        popup.value.locator("table").first.wait_for()
+        popup.value.close()
+        dialog.wait_for(state="hidden")
+        self.assertEqual(requests, [{"employee_id": [self.runtime.employee_id], **expected}])
+
+    def test_report_does_not_replace_invalid_or_cleared_day_count(self):
+        dialog, requests = self.open_report_period()
+        days = dialog.locator("#employeeSalaryReconciliationDaysInput")
+        self.assertEqual(days.input_value(), "30")
+        for value in ("", "0", "1.5", "367"):
+            with self.subTest(days=value):
+                days.fill(value)
+                self.assertEqual(days.input_value(), value)
+                self.assert_invalid_report_period(dialog, requests)
+        days.fill("366")
+        self.assert_valid_report_period(dialog, requests, days=["366"])
+
+    def test_report_preserves_both_dates_until_the_range_is_valid(self):
+        dialog, requests = self.open_report_period()
+        mode = dialog.locator("#employeeSalaryReconciliationPeriodMode")
+        mode.select_option("dates")
+        start = dialog.locator("#employeeSalaryReconciliationDateFromInput")
+        end = dialog.locator("#employeeSalaryReconciliationDateToInput")
+        start.fill("2026-01-01")
+        for value in ("2025-12-31", "", "2027-01-02"):
+            with self.subTest(end=value):
+                end.fill(value)
+                mode.select_option("days")
+                mode.select_option("dates")
+                self.assertEqual(start.input_value(), "2026-01-01")
+                self.assertEqual(end.input_value(), value)
+                self.assert_invalid_report_period(dialog, requests)
+        end.fill("2027-01-01")
+        self.assert_valid_report_period(
+            dialog, requests, date_from=["2026-01-01"], date_to=["2027-01-01"]
+        )
+
     def test_old_print_reply_cannot_close_a_new_period_dialog(self):
         self.assert_new_period_survives_old_reply(self.runtime.salary_reset_employee_id)
 
     def test_old_print_reply_cannot_close_a_reopened_period_for_the_same_employee(self):
         self.assert_new_period_survives_old_reply(self.runtime.employee_id)
+
+    def test_old_print_reply_cannot_close_a_period_edited_in_place(self):
+        self.assert_new_period_survives_old_reply(None)
 
     def assert_new_period_survives_old_reply(self, new_employee_id):
         self.open_employees()
@@ -26,8 +92,9 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
             self.page.locator("#employeeSalaryReconciliationOpenButton").click()
         popup = popup_info.value
         self.wait_held(held)
-        self.page.locator("#employeeSalaryReconciliationCancelButton").click()
-        self.page.locator(f'[data-employee-report="{new_employee_id}"]').click()
+        if new_employee_id is not None:
+            self.page.locator("#employeeSalaryReconciliationCancelButton").click()
+            self.page.locator(f'[data-employee-report="{new_employee_id}"]').click()
         self.page.locator("#employeeSalaryReconciliationDaysInput").fill("7")
         route, response = held.pop()
         route.fulfill(response=response)
@@ -38,7 +105,7 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#employeeSalaryReconciliationDaysInput").input_value(), "7"
         )
-        popup.close()
+        self.assertTrue(popup.is_closed())
 
     def open_employees(self):
         self.load_board()
@@ -66,6 +133,12 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.evaluate("state.modalStack.at(-1)?.key"), "clients")
 
     def test_print_reply_after_logout_cannot_display_previous_salary_data(self):
+        self.assert_pending_report_closes_on_access_loss(logout=True)
+
+    def test_print_reply_is_discarded_when_employee_access_is_lost(self):
+        self.assert_pending_report_closes_on_access_loss(logout=False)
+
+    def assert_pending_report_closes_on_access_loss(self, *, logout):
         self.open_employees()
         held = []
 
@@ -81,10 +154,15 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
             self.page.locator("#employeeSalaryReconciliationOpenButton").click()
         popup = popup_info.value
         self.wait_held(held)
-        self.page.evaluate("clearOperatorSession()")
+        self.assertTrue(self.page.evaluate("operatorCanViewEmployees()"))
+        if logout:
+            self.page.evaluate("clearOperatorSession()")
+        else:
+            self.page.evaluate("revokeOperatorPermission(EMPLOYEES_READ_ACCESS_PERMISSION)")
+            self.assertFalse(self.page.evaluate("operatorCanViewEmployees()"))
         route, response = held.pop()
         route.fulfill(response=response)
-        self.page.wait_for_timeout(300)
+        self.page.wait_for_function("!state.employeeSalaryReportOpenRequest")
         self.assertTrue(popup.is_closed())
 
     def test_mobile_reentry_reads_a_peers_new_salary_balance(self):

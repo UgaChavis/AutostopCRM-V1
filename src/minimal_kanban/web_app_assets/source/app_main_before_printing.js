@@ -357,8 +357,8 @@
       employeeSalarySheet: null,
       employeeSalaryReconciliationPeriodMode: 'days',
       employeeSalaryReconciliationDays: '30',
-      employeeSalaryReconciliationDateFrom: '',
-      employeeSalaryReconciliationDateTo: '',
+      employeeSalaryReconciliationDateFrom: null,
+      employeeSalaryReconciliationDateTo: null,
       employeeSalaryActionKind: '',
       employeeSalaryActionDraft: '',
       employeeSalaryAdvanceOpen: false,
@@ -2183,7 +2183,9 @@
       els.employeeSalaryReconciliationPeriodMode?.addEventListener('change', handleEmployeeSalaryReconciliationPeriodChange);
       els.employeeSalaryReconciliationDaysInput?.addEventListener('input', handleEmployeeSalaryReconciliationPeriodChange);
       els.employeeSalaryReconciliationDaysInput?.addEventListener('change', handleEmployeeSalaryReconciliationPeriodChange);
+      els.employeeSalaryReconciliationDateFromInput?.addEventListener('input', handleEmployeeSalaryReconciliationPeriodChange);
       els.employeeSalaryReconciliationDateFromInput?.addEventListener('change', handleEmployeeSalaryReconciliationPeriodChange);
+      els.employeeSalaryReconciliationDateToInput?.addEventListener('input', handleEmployeeSalaryReconciliationPeriodChange);
       els.employeeSalaryReconciliationDateToInput?.addEventListener('change', handleEmployeeSalaryReconciliationPeriodChange);
       els.employeeSalaryReconciliationOpenButton?.addEventListener('click', openSelectedEmployeeSalaryReconciliationPrint);
       els.employeeSalaryReconciliationCancelButton?.addEventListener('click', closeEmployeeSalaryReconciliationPeriodDialog);
