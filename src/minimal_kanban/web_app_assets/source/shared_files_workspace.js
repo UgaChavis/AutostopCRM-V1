@@ -344,19 +344,6 @@
       return files;
     }
 
-    function filesFromSharedFilesPasteEvent(event) {
-      const clipboardData = event?.clipboardData;
-      const directFiles = Array.from(clipboardData?.files || []).filter(Boolean);
-      if (directFiles.length) return directFiles;
-      const files = [];
-      Array.from(clipboardData?.items || []).forEach((item) => {
-        if (item.kind !== 'file') return;
-        const file = item.getAsFile();
-        if (file) files.push(file);
-      });
-      return files;
-    }
-
     function sharedFilesClipboardFallbackAllowed(error) {
       const code = String(error?.code || '').trim();
       return code === 'clipboard_empty' || code === 'clipboard_unavailable';
@@ -453,7 +440,7 @@
 
     async function handleSharedFilesPaste(event) {
       if (!els.sharedFilesModal?.classList.contains('is-open')) return;
-      const files = filesFromSharedFilesPasteEvent(event);
+      const files = filesFromTransfer(event.clipboardData);
       if (!files.length) return;
       event.preventDefault();
       event.stopPropagation();
@@ -545,7 +532,7 @@
     }
 
     async function handleSharedFilesDrop(event) {
-      const files = Array.from(event.dataTransfer?.files || []).filter(Boolean);
+      const files = filesFromTransfer(event.dataTransfer);
       els.sharedFilesDesktop?.classList.remove('is-drop-target');
       if (!files.length) return;
       event.preventDefault();

@@ -222,7 +222,7 @@ class WebAssetsTests(unittest.TestCase):
             BOARD_WEB_APP_HTML,
         )
         self.assertIn("async function pasteSharedFilesFromSystemClipboard()", BOARD_WEB_APP_HTML)
-        self.assertIn("function filesFromSharedFilesPasteEvent(event)", BOARD_WEB_APP_HTML)
+        self.assertIn("filesFromTransfer(event.clipboardData);", BOARD_WEB_APP_HTML)
         self.assertIn("function handleSharedFilesContextMenu(event)", BOARD_WEB_APP_HTML)
         self.assertIn("function handleSharedFilesPaste(event)", BOARD_WEB_APP_HTML)
         self.assertIn("function handleSharedFilesDrop(event)", BOARD_WEB_APP_HTML)
@@ -3448,7 +3448,9 @@ class WebAssetsTests(unittest.TestCase):
         )
         self.assertIn("async function refreshActiveCardFiles(", BOARD_WEB_APP_HTML)
         self.assertIn("async function removeActiveCardAttachment(attachmentId)", BOARD_WEB_APP_HTML)
-        self.assertIn("function collectClipboardAttachmentFiles(event)", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "filesFromTransfer(event.clipboardData, { includeText: true })", BOARD_WEB_APP_HTML
+        )
         self.assertIn("function clipboardAttachmentName(prefix, extension)", BOARD_WEB_APP_HTML)
         self.assertIn("function normalizeUploadableAttachmentFile(file)", BOARD_WEB_APP_HTML)
         self.assertIn("function attachmentValidationMessage()", BOARD_WEB_APP_HTML)

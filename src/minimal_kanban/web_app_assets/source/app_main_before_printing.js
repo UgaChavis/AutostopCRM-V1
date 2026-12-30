@@ -10315,24 +10315,14 @@
       return new File([file], fileName, { type: finalMimeType, lastModified: file.lastModified || Date.now() });
     }
 
-    function collectClipboardAttachmentFiles(event) {
-      const files = [];
-      const items = Array.from(event.clipboardData?.items || []);
-      items.forEach((item) => {
-        if (item.kind !== 'file') return;
-        const file = item.getAsFile();
-        if (!file) return;
-        const normalizedMime = normalizeAttachmentMimeType(file.type);
-        if (!String(file.name || '').trim() && ATTACHMENT_MIME_TO_EXTENSION[normalizedMime]) {
-          const prefix = normalizedMime.startsWith('image/') ? 'clipboard-image' : 'attachment';
-          const generatedName = clipboardAttachmentName(prefix, ATTACHMENT_MIME_TO_EXTENSION[normalizedMime]);
-          files.push(new File([file], generatedName, { type: file.type || attachmentMimeTypeFromExtension(ATTACHMENT_MIME_TO_EXTENSION[normalizedMime]), lastModified: Date.now() }));
-          return;
-        }
-        files.push(file);
-      });
-      if (files.length) return files;
-      const text = event.clipboardData?.getData('text/plain') || '';
+    function filesFromTransfer(transfer, { includeText = false } = {}) {
+      const direct = Array.from(transfer?.files || []).filter(Boolean);
+      if (direct.length) return direct;
+      const items = Array.from(transfer?.items || []).filter((item) => item.kind === 'file');
+      if (items.length) return items.map((item) => item.getAsFile?.()).filter(Boolean);
+      // A file description is not a substitute for an unreadable file.
+      if (!includeText || Array.from(transfer?.types || []).includes('Files')) return [];
+      const text = transfer?.getData?.('text/plain') || '';
       if (!text.trim()) return [];
       return [new File([text], clipboardTextAttachmentName(), { type: 'text/plain' })];
     }

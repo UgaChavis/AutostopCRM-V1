@@ -26,6 +26,32 @@ class SharedFilesBrowserTests(UiBrowserTestCase):
             headers={"X-Operator-Session": self.session_token},
         ).json()["data"]["files"]
 
+    def test_item_only_drop_and_native_paste_each_save_one_shared_file(self) -> None:
+        self.open_shared()
+        self.page.wait_for_function("els.sharedFilesModal.dataset.sharedFilesReady === 'true'")
+        existing = [f["original_name"] for f in self.listed_files()]
+        desktop = self.page.locator("#sharedFilesDesktop")
+        desktop.evaluate("""target => {
+            const data = new DataTransfer();
+            data.setData('text/plain', 'A description is not a file.');
+            target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: data }));
+            data.items.add(new File(['a'], 'paste.txt', { type: 'text/plain' }));
+            target.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, clipboardData: data }));
+        }""")
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        desktop.evaluate("""target => {
+            const file = new File(['b'], 'drop.txt', { type: 'text/plain' });
+            const e = new MouseEvent('drop', { bubbles: true, cancelable: true });
+            const data = { items: [{ kind: 'file', getAsFile: () => file }] };
+            Object.defineProperty(e, 'dataTransfer', { value: data });
+            target.dispatchEvent(e);
+        }""")
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.assertEqual(self.writes.count("upload_shared_file"), 2)
+        self.assertCountEqual(
+            [f["original_name"] for f in self.listed_files()], [*existing, "paste.txt", "drop.txt"]
+        )
+
     def test_shared_picker_cannot_cross_operator_sessions(self) -> None:
         paths = self.local_files("previous-session.txt")
         self.open_shared()

@@ -13,6 +13,43 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class CardFilesBrowserTests(UiBrowserTestCase):
+    def test_clipboard_and_drop_keep_files_instead_of_their_text_description(self) -> None:
+        card_id = self.create_card("SYNTHETIC TRANSFER")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.locator('#cardModal [data-tab="files"]').click()
+        dropzone = self.page.locator("#fileDropzone")
+
+        def send(mode):
+            dropzone.evaluate(
+                """(target, mode) => {
+                  const file = new File(['document'], mode + '.txt', { type: 'text/plain' });
+                  const transfer = {
+                    files: ['direct', 'both'].includes(mode) ? [file] : [],
+                    items: ['direct', 'text'].includes(mode) ? [] : [
+                      { kind: 'file', getAsFile: () => mode === 'missing' ? null : file }
+                    ],
+                    getData: () => 'Description only'
+                  };
+                  const drop = mode === 'drop';
+                  const event = new Event(drop ? 'drop' : 'paste', { bubbles: true, cancelable: true });
+                  Object.defineProperty(event, drop ? 'dataTransfer' : 'clipboardData', { value: transfer });
+                  target.dispatchEvent(event);
+                }""",
+                mode,
+            )
+            self.page.wait_for_function("!state.cardFilesMutationRequest")
+
+        for mode in ("direct", "both", "items", "drop", "missing", "text"):
+            send(mode)
+        names = [a["file_name"] for a in self.stored_card(card_id)["attachments"]]
+        self.assertEqual(self.writes.count("add_card_attachment"), 5)
+        self.assertEqual(sum(name.startswith("clipboard-") for name in names), 1)
+        self.assertCountEqual(
+            [name for name in names if not name.startswith("clipboard-")],
+            ["direct.txt", "both.txt", "items.txt", "drop.txt"],
+        )
+
     def test_partial_file_read_preserves_card_and_draft_for_both_roles(self) -> None:
         card_id = self.create_card(
             "Synthetic file read",

@@ -53,13 +53,13 @@
         els.fileDropzone.classList.remove('is-active');
         return;
       }
-      await uploadProvidedFiles(event.dataTransfer.files);
+      await uploadProvidedFiles(filesFromTransfer(event.dataTransfer));
     }
 
     async function handleFileDropzonePaste(event) {
       event.preventDefault();
       if (!requireSavedCardForFiles()) return;
-      const files = collectClipboardAttachmentFiles(event);
+      const files = filesFromTransfer(event.clipboardData, { includeText: true });
       if (!files.length) {
         setStatus('В БУФЕРЕ НЕТ ФАЙЛА ИЛИ ТЕКСТА ДЛЯ ВЛОЖЕНИЯ.', true);
         return;
