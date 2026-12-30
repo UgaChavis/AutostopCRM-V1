@@ -48,6 +48,29 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
         days.fill("366")
         self.assert_valid_report_period(dialog, requests, days=["366"])
 
+    def test_untouched_report_dates_count_both_ends_across_new_year(self):
+        self.page.clock.set_fixed_time(
+            self.page.evaluate("new Date(2027, 0, 1, 12).getTime() / 1000")
+        )
+        dialog, requests = self.open_report_period()
+        mode = dialog.locator("#employeeSalaryReconciliationPeriodMode")
+        for days, start in (("30", "2026-12-03"), ("1", "2027-01-01"), ("366", "2026-01-01")):
+            with self.subTest(days=days):
+                mode.select_option("days")
+                dialog.locator("#employeeSalaryReconciliationDaysInput").fill(days)
+                mode.select_option("dates")
+                self.assertEqual(
+                    dialog.locator("#employeeSalaryReconciliationDateFromInput").input_value(),
+                    start,
+                )
+                self.assertEqual(
+                    dialog.locator("#employeeSalaryReconciliationDateToInput").input_value(),
+                    "2027-01-01",
+                )
+        self.assert_valid_report_period(
+            dialog, requests, date_from=["2026-01-01"], date_to=["2027-01-01"]
+        )
+
     def test_report_preserves_both_dates_until_the_range_is_valid(self):
         dialog, requests = self.open_report_period()
         mode = dialog.locator("#employeeSalaryReconciliationPeriodMode")

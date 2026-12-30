@@ -394,19 +394,6 @@
       ].join('-');
     }
 
-    function employeeSalaryReconciliationTodayInputValue() {
-      return employeeSalaryReconciliationDateInputValue(new Date());
-    }
-
-    function employeeSalaryReconciliationDefaultDateFrom(daysValue) {
-      const rawDaysValue = daysValue === undefined || daysValue === null || daysValue === '' ? '30' : daysValue;
-      const days = Number.parseInt(String(rawDaysValue), 10);
-      const safeDays = Number.isFinite(days) && days > 0 ? Math.min(days, 366) : 30;
-      const date = new Date();
-      date.setDate(date.getDate() - safeDays);
-      return employeeSalaryReconciliationDateInputValue(date);
-    }
-
     function employeeSalaryReconciliationQueryParams(employeeId, { strict = false } = {}) {
       const requestedId = String(employeeId || '').trim();
       if (!requestedId) return null;
@@ -453,18 +440,26 @@
     function syncEmployeeSalaryReconciliationPeriodUi() {
       const mode = state.employeeSalaryReconciliationPeriodMode === 'dates' ? 'dates' : 'days';
       const days = state.employeeSalaryReconciliationDays ?? '30';
-      // Null means the dialog has not been initialized. An empty field is an edit.
-      state.employeeSalaryReconciliationDateTo ??= employeeSalaryReconciliationTodayInputValue();
-      state.employeeSalaryReconciliationDateFrom ??= employeeSalaryReconciliationDefaultDateFrom(days);
+      const dateMode = mode === 'dates';
+      // Derive untouched dates from the day count. An explicitly cleared date stays empty.
+      let from = state.employeeSalaryReconciliationDateFrom;
+      let to = state.employeeSalaryReconciliationDateTo;
+      if (dateMode && from == null && to == null) {
+        const count = Number(days);
+        const span = Number.isInteger(count) && count >= 1 && count <= 366 ? count : 30;
+        const date = new Date();
+        to = employeeSalaryReconciliationDateInputValue(date);
+        date.setDate(date.getDate() - (span - 1));
+        from = employeeSalaryReconciliationDateInputValue(date);
+      }
       for (const [field, value] of [
         [els.employeeSalaryReconciliationPeriodMode, mode],
         [els.employeeSalaryReconciliationDaysInput, days],
-        [els.employeeSalaryReconciliationDateFromInput, state.employeeSalaryReconciliationDateFrom],
-        [els.employeeSalaryReconciliationDateToInput, state.employeeSalaryReconciliationDateTo],
+        [els.employeeSalaryReconciliationDateFromInput, from ?? ''],
+        [els.employeeSalaryReconciliationDateToInput, to ?? ''],
       ]) {
         if (field && field.value !== value) field.value = value;
       }
-      const dateMode = mode === 'dates';
       if (els.employeeSalaryReconciliationDaysField) {
         els.employeeSalaryReconciliationDaysField.hidden = dateMode;
       }
@@ -476,14 +471,17 @@
       }
     }
 
-    function handleEmployeeSalaryReconciliationPeriodChange() {
+    function handleEmployeeSalaryReconciliationPeriodChange(event) {
       const mode = els.employeeSalaryReconciliationPeriodMode?.value === 'dates' ? 'dates' : 'days';
       const modeChanged = mode !== state.employeeSalaryReconciliationPeriodMode;
       state.employeeSalaryReportOpenRequest = null;
       state.employeeSalaryReconciliationPeriodMode = mode;
       state.employeeSalaryReconciliationDays = els.employeeSalaryReconciliationDaysInput.value;
-      state.employeeSalaryReconciliationDateFrom = els.employeeSalaryReconciliationDateFromInput.value;
-      state.employeeSalaryReconciliationDateTo = els.employeeSalaryReconciliationDateToInput.value;
+      if (event.target === els.employeeSalaryReconciliationDateFromInput
+          || event.target === els.employeeSalaryReconciliationDateToInput) {
+        state.employeeSalaryReconciliationDateFrom = els.employeeSalaryReconciliationDateFromInput.value;
+        state.employeeSalaryReconciliationDateTo = els.employeeSalaryReconciliationDateToInput.value;
+      }
       setEmployeeMoneyFeedback(els.employeeSalaryReconciliationPeriodModal);
       if (modeChanged) syncEmployeeSalaryReconciliationPeriodUi();
     }
