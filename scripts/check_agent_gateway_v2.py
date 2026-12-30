@@ -76,7 +76,7 @@ STORE_OWNER_REQUIRED_READ_CONTRACTS = (
     (
         STORE_OWNER_READ_PROBE_OPERATION,
         frozenset(),
-        frozenset({"isActive", "page", "pageSize"}),
+        frozenset({"isActive", "page", "pageSize", "q"}),
     ),
     (
         "list_customer_orders_page_api_v1_customers_orders_page_get",
@@ -129,6 +129,7 @@ STORE_OWNER_REQUIRED_READ_QUERY_SCHEMAS = {
         "isActive": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
         "page": {"maximum": 100000, "minimum": 1, "type": "integer"},
         "pageSize": {"maximum": 100, "minimum": 1, "type": "integer"},
+        "q": {"anyOf": [{"maxLength": 200, "type": "string"}, {"type": "null"}]},
     },
     "list_customer_orders_page_api_v1_customers_orders_page_get": {
         "archived": {"type": "boolean"},

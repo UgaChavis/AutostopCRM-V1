@@ -364,7 +364,7 @@ class AgentGatewayV2SmokeProbeTests(unittest.IsolatedAsyncioTestCase):
             (
                 "list_manufacturers_api_v1_manufacturers_get",
                 frozenset(),
-                frozenset({"isActive", "page", "pageSize"}),
+                frozenset({"isActive", "page", "pageSize", "q"}),
             ),
             (
                 "list_customer_orders_page_api_v1_customers_orders_page_get",
@@ -402,6 +402,7 @@ class AgentGatewayV2SmokeProbeTests(unittest.IsolatedAsyncioTestCase):
                 "isActive": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
                 "page": {"maximum": 100000, "minimum": 1, "type": "integer"},
                 "pageSize": {"maximum": 100, "minimum": 1, "type": "integer"},
+                "q": {"anyOf": [{"maxLength": 200, "type": "string"}, {"type": "null"}]},
             },
             "list_customer_orders_page_api_v1_customers_orders_page_get": {
                 "archived": {"type": "boolean"},
@@ -541,6 +542,20 @@ class AgentGatewayV2SmokeProbeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             all(call["name"] == module.STORE_OWNER_CAPABILITIES_NAME for call in raw_calls)
         )
+
+        def query_drift_handler(name: str, arguments: dict):
+            result = handler(name, arguments)
+            if (
+                name == "call_raw_capability"
+                and arguments["arguments"]["operation_id"]
+                == module.STORE_OWNER_READ_PROBE_OPERATION
+            ):
+                query = result.structuredContent["data"]["input_contract"]["query_parameters"]
+                query["properties"] = {**query["properties"], "q": {"type": "string"}}
+            return result
+
+        with self.assertRaisesRegex(RuntimeError, "store owner capability contract is invalid"):
+            await module._store_owner_read_checks(ScriptSession(query_drift_handler), {})
 
         def path_drift_handler(name: str, arguments: dict):
             result = handler(name, arguments)
