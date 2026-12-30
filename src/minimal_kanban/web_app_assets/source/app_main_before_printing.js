@@ -238,6 +238,7 @@
       repairOrderPaymentCashboxesRequest: null,
       repairOrderLoading: false,
       repairOrderWriteReady: false,
+      repairOrderConflictMessage: '',
       repairOrderInitialPayloadKey: '',
       repairOrderWorkSalaryRow: null,
       modalStack: [],
@@ -2656,7 +2657,7 @@
         mobileRepairOrderTab: 'client', mobileRepairOrderLoading: false, mobileRepairOrderSaving: false,
         repairOrderMutationRequest: null, repairOrderSaveInFlight: false, repairOrderSavePromise: null,
         repairOrderOpenRequest: null, repairOrderPaymentCashboxesRequest: null,
-        repairOrderLoading: false, repairOrderWriteReady: false,
+        repairOrderLoading: false, repairOrderWriteReady: false, repairOrderConflictMessage: '',
         repairOrderPaymentVerificationPending: '',
         repairOrderWriteVerificationPending: '',
         repairOrdersFilter: 'open', repairOrdersQuery: '', repairOrdersRemoteQuery: '',
@@ -10999,13 +11000,11 @@
       const hasUnsavedChanges = repairOrderModalHasUnsavedChanges(rows);
       if (!els.repairOrderSaveButton) return;
       els.repairOrderSaveButton.classList.toggle('is-dirty', hasUnsavedChanges);
-      els.repairOrderSaveButton.setAttribute(
-        'aria-label',
-        hasUnsavedChanges ? 'Сохранить несохраненные изменения заказ-наряда' : 'Сохранить заказ-наряд'
-      );
-      els.repairOrderSaveButton.title = hasUnsavedChanges
+      const label = hasUnsavedChanges
         ? 'Сохранить несохраненные изменения заказ-наряда'
         : 'Сохранить заказ-наряд';
+      els.repairOrderSaveButton.setAttribute('aria-label', label);
+      els.repairOrderSaveButton.title = state.repairOrderConflictMessage || label;
     }
 
     function scheduleRepairOrderSaveDirtyStateSync(rows) {
@@ -11780,7 +11779,9 @@
         ? ''
         : (verificationPending
           ? repairOrderVerificationMessage()
-          : (writeBlocked ? 'Дождитесь актуальной версии заказ-наряда.' : repairOrderCloseBlockedMessage()));
+          : (writeBlocked
+            ? state.repairOrderConflictMessage || 'Дождитесь актуальной версии заказ-наряда.'
+            : repairOrderCloseBlockedMessage()));
     }
 
     function repairOrderCardDefaults(card) {
@@ -11936,7 +11937,7 @@
     function beginRepairOrderMutation(cardId = '', { validateDates = true } = {}) {
       if (state.inventoryMaterialSaving) return null;
       if (state.repairOrderLoading || state.repairOrderWriteReady === false) {
-        setStatus('ДОЖДИТЕСЬ АКТУАЛЬНОЙ ВЕРСИИ ЗАКАЗ-НАРЯДА.', true);
+        setStatus(state.repairOrderConflictMessage || 'ДОЖДИТЕСЬ АКТУАЛЬНОЙ ВЕРСИИ ЗАКАЗ-НАРЯДА.', true);
         return null;
       }
       if (repairOrderNeedsVerification(cardId || state.activeCard?.id || state.editingId || '')) {
@@ -12448,7 +12449,7 @@
     async function openRepairOrderPaymentsModal() {
       if (state.repairOrderPaymentCashboxesRequest) return;
       if (state.repairOrderLoading || state.repairOrderWriteReady === false) {
-        setStatus('ДОЖДИТЕСЬ АКТУАЛЬНОЙ ВЕРСИИ ЗАКАЗ-НАРЯДА.', true);
+        setStatus(state.repairOrderConflictMessage || 'ДОЖДИТЕСЬ АКТУАЛЬНОЙ ВЕРСИИ ЗАКАЗ-НАРЯДА.', true);
         return;
       }
       ensureRepairOrderPaymentsModalUi();
@@ -12783,12 +12784,13 @@
         || Object.keys(order?.active_correction || {}).length
         || savedOrder?.correction_active
         || Object.keys(savedOrder?.active_correction || {}).length);
-      const busy = Boolean(state.repairOrderMutationRequest || state.repairOrderLoading)
-        || state.repairOrderWriteReady === false
+      const pending = Boolean(state.repairOrderMutationRequest || state.repairOrderLoading)
         || repairOrderNeedsVerification();
+      const busy = pending || state.repairOrderWriteReady === false;
       const paymentVerificationPending = repairOrderPaymentNeedsVerification();
+      // Keep a rejected draft accessible for copying, without enabling another write.
       els.repairOrderModal?.querySelectorAll('input, textarea, select').forEach((control) => {
-        control.disabled = busy || closed;
+        control.disabled = closed || pending || (busy && !state.repairOrderConflictMessage);
       });
       els.repairOrderPaymentsModal?.querySelectorAll('.repair-order-payments-form input, .repair-order-payments-form select').forEach((control) => {
         control.disabled = busy || closed;
@@ -12900,6 +12902,7 @@
       state.repairOrderOpenRequest = request;
       state.repairOrderLoading = true;
       state.repairOrderWriteReady = false;
+      state.repairOrderConflictMessage = '';
       const editingContext = captureCardEditingContext();
       let order = repairOrderCardDraft(state.activeCard, preloadedRepairOrderData?.card?.repair_order || state.activeCard?.repair_order || {});
       const cardId = String(state.activeCard?.id || state.editingId || '').trim();
@@ -12982,6 +12985,7 @@
       state.repairOrderPaymentCashboxesRequest = null;
       state.repairOrderLoading = false;
       state.repairOrderWriteReady = false;
+      state.repairOrderConflictMessage = '';
       state.repairOrderSaveInFlight = false;
       state.repairOrderSavePromise = null;
       if (state.inventoryRequests) state.inventoryRequests.material = null;
@@ -13130,6 +13134,11 @@
             const message = conflict
               ? 'Карточка изменилась. Правки не сохранены. Скопируйте их и откройте наряд заново.'
               : error.message;
+            if (conflict) {
+              state.repairOrderWriteReady = false;
+              state.repairOrderConflictMessage = message;
+              state.fullCardCache?.delete(state.activeCard?.id || state.editingId);
+            }
             if (els.repairOrderSaveWarning && (conflict || repairOrderWriteNeedsVerification())) {
               els.repairOrderSaveWarning.textContent = message;
               els.repairOrderSaveWarning.classList.remove('hidden');
@@ -13438,6 +13447,7 @@
       state.repairOrderPaymentCashboxesRequest = null;
       state.repairOrderLoading = false;
       state.repairOrderWriteReady = false;
+      state.repairOrderConflictMessage = '';
       state.repairOrderSaveInFlight = false;
       state.repairOrderSavePromise = null;
       state.activeCard = null;
