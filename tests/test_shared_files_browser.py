@@ -26,6 +26,28 @@ class SharedFilesBrowserTests(UiBrowserTestCase):
             headers={"X-Operator-Session": self.session_token},
         ).json()["data"]["files"]
 
+    def test_shared_picker_cannot_cross_operator_sessions(self) -> None:
+        paths = self.local_files("previous-session.txt")
+        self.open_shared()
+        self.page.wait_for_function("els.sharedFilesModal.dataset.sharedFilesReady === 'true'")
+        for button in ("sharedFilesUploadButton", "mobileSharedFilesUploadButton"):
+            with self.subTest(button=button):
+                with self.page.expect_file_chooser() as picker:
+                    self.page.locator("#" + button).evaluate("el => el.click()")
+                self.page.evaluate("state.viewerStateGeneration++")
+                picker.value.set_files(paths)
+                self.page.wait_for_function(
+                    "!state.sharedFilesMutationRequest && !state.mobileSharedFilesRequest"
+                )
+                self.assertNotIn("upload_shared_file", self.writes)
+                self.assertEqual(picker.value.element.evaluate("el => el.value"), "")
+        with self.page.expect_file_chooser() as current:
+            self.page.locator("#sharedFilesUploadButton").click()
+        with self.page.expect_request("**/api/upload_shared_file"):
+            current.value.set_files(paths)
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.assertEqual(self.writes.count("upload_shared_file"), 1)
+
     def test_partial_upload_retries_only_the_unfinished_file(self) -> None:
         paths = self.local_files("partial-first.txt", "partial-second.txt")
         self.open_shared()

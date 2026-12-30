@@ -6106,9 +6106,9 @@
       return updatedCard;
     }
 
-    function bindCardFilePicker(input, captureOwner, upload) {
+    function bindFilePicker(input, captureOwner, upload) {
       if (!input) return;
-      // The native chooser may return after the operator has switched cards.
+      // The native chooser can outlive the card, draft or operator session.
       let ownsPicker = null;
       input.addEventListener('click', () => { ownsPicker = captureOwner(); });
       input.addEventListener('cancel', () => { ownsPicker = null; });
@@ -8618,7 +8618,7 @@
       els.mobileCardRepairOrderButton?.addEventListener('click', openMobileCardRepairOrder);
       els.mobileCardTabs?.addEventListener('click', handleMobileCardTabsClick);
       els.mobileCardFileAddButton?.addEventListener('click', openMobileCardFilePicker);
-      bindCardFilePicker(els.mobileCardFileInput, () => captureMobileCardContext().isCurrent, uploadMobileCardFiles);
+      bindFilePicker(els.mobileCardFileInput, () => captureMobileCardContext().isCurrent, uploadMobileCardFiles);
       els.mobileCardJournalRefreshButton?.addEventListener('click', () => loadMobileCardJournal({ force: true }));
       els.mobileCardDetail?.addEventListener('click', handleMobileCardDetailClick);
       els.mobileCardDetail?.addEventListener('input', handleMobileCardDetailInput);
@@ -8665,7 +8665,7 @@
       els.mobileArchivePanel?.addEventListener('click', handleMobileArchiveClick);
       els.mobileSharedFilesBackButton?.addEventListener('click', closeMobileMorePanel);
       els.mobileSharedFilesUploadButton?.addEventListener('click', () => els.mobileSharedFilesInput?.click());
-      els.mobileSharedFilesInput?.addEventListener('change', uploadMobileSharedFiles);
+      bindFilePicker(els.mobileSharedFilesInput, () => captureViewerRequestContext().isCurrent, uploadMobileSharedFiles);
       els.mobileSharedFilesPanel?.addEventListener('click', handleMobileSharedFilesClick);
     }
 

@@ -615,7 +615,7 @@
     els.cashboxJournalText.addEventListener('click', handleCashJournalLoadMoreClick);
     els.cashboxJournalDownloadButton.addEventListener('click', downloadCashJournal);
     els.sharedFilesUploadButton.addEventListener('click', () => els.sharedFilesInput.click());
-    els.sharedFilesInput.addEventListener('change', () => uploadSharedFiles(els.sharedFilesInput.files));
+    bindFilePicker(els.sharedFilesInput, () => captureViewerRequestContext().isCurrent, uploadSharedFiles);
     els.sharedFilesOpenButton.addEventListener('click', openActiveSharedFile);
     els.sharedFilesDownloadButton.addEventListener('click', downloadActiveSharedFile);
     els.sharedFilesRenameButton.addEventListener('click', renameActiveSharedFile);
@@ -700,9 +700,11 @@
     els.displayDashboardEmojiPalette?.addEventListener('click', handleDisplayDashboardToolbarClick);
     els.displayDashboardFontSize?.addEventListener('change', handleDisplayDashboardFontSize);
     els.displayDashboardEmojiButton?.addEventListener('click', toggleDisplayDashboardEmojiPalette);
-    els.displayDashboardImageInput?.addEventListener('change', () => {
-      addDisplayDashboardImages(els.displayDashboardImageInput.files);
-    });
+    bindFilePicker(els.displayDashboardImageInput, () => {
+      const viewer = captureViewerRequestContext();
+      const draft = state.displayDashboardContextGeneration;
+      return () => viewer.isCurrent() && state.displayDashboardContextGeneration === draft;
+    }, addDisplayDashboardImages);
     els.displayDashboardMessageImages?.addEventListener('click', removeDisplayDashboardImage);
     els.displayDashboardMessageSaveButton?.addEventListener('click', saveDisplayDashboardMessage);
     els.extraBoardColumnToggleButton?.addEventListener('click', toggleExtraBoardColumn);
@@ -769,7 +771,7 @@
     els.archiveAction.addEventListener('click', archiveActiveCard);
     els.restoreAction.addEventListener('click', restoreActiveCard);
     els.uploadButton.addEventListener('click', uploadFiles);
-    bindCardFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);
+    bindFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);
     els.fileDropzone.addEventListener('click', openFilePickerFromDropzone);
     els.fileDropzone.addEventListener('keydown', handleFileDropzoneKeydown);
     els.fileDropzone.addEventListener('beforeinput', handleFileDropzoneBeforeInput);

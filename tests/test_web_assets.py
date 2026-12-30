@@ -714,7 +714,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertNotIn(
             "if (target === 'files') return openSharedFilesModal();", BOARD_WEB_APP_HTML
         )
-        self.assertIn("els.mobileSharedFilesInput?.addEventListener('change'", BOARD_WEB_APP_HTML)
+        self.assertIn("bindFilePicker(els.mobileSharedFilesInput,", BOARD_WEB_APP_HTML)
         self.assertIn(".mobile-shared-file-row", BOARD_WEB_APP_HTML)
         self.assertIn(".mobile-shared-files-panel", BOARD_WEB_APP_HTML)
 
@@ -3471,7 +3471,7 @@ class WebAssetsTests(unittest.TestCase):
             "await removeActiveCardAttachment(target.dataset.removeFile);", BOARD_WEB_APP_HTML
         )
         self.assertIn(
-            "bindCardFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);",
+            "bindFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);",
             BOARD_WEB_APP_HTML,
         )
         self.assertIn(

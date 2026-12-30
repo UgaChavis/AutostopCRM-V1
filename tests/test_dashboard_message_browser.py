@@ -73,6 +73,24 @@ class DashboardMessageBrowserTests(UiBrowserTestCase):
             ),
         )
 
+    def test_picker_from_closed_draft_cannot_attach_to_replacement(self) -> None:
+        self.open_editor()
+        button = self.page.locator('label[for="displayDashboardImageInput"]')
+        image = {"name": "previous.png", "mimeType": "image/png", "buffer": PNG_1X1_BYTES}
+        with self.page.expect_file_chooser() as previous:
+            button.click()
+        self.page.locator('[data-close="display-dashboard-message"]').first.click()
+        self.page.locator("#editDisplayDashboardMessageButton").click()
+        self.page.locator("#displayDashboardMessageModal.is-open").wait_for()
+        self.page.wait_for_function("Boolean(state.displayDashboardMessage)")
+        previous.value.set_files(image)
+        self.assertEqual(self.page.evaluate("state.displayDashboardPendingImages.length"), 0)
+        with self.page.expect_file_chooser() as current:
+            button.click()
+        current.value.set_files(image)
+        self.assertEqual(self.page.evaluate("state.displayDashboardPendingImages.length"), 1)
+        self.assertNotIn("upload_shared_file", self.writes)
+
     def test_pending_save_locks_fields_close_and_double_click(self) -> None:
         self.open_editor()
         self.add_images()
