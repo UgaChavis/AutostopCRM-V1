@@ -596,7 +596,8 @@ class DocsAuditTests(unittest.TestCase):
             parse = module.visible_markdown_anchors
 
             def update_after_first_read(text):
-                if text == "# First\n":
+                # The bounded reader preserves the platform's original line endings.
+                if text.splitlines() == ["# First"]:
                     guide.write_text("# Next\n", encoding="utf-8")
                 return parse(text)
 
