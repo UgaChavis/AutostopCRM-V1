@@ -5626,7 +5626,7 @@
       }
       const viewer = captureViewerRequestContext();
       try {
-        await loadOperatorProfile();
+        await loadOperatorProfile({ boardOnly: true });
       } catch (error) {
         if (viewer.isCurrent()) setStatus(error.message, true);
       }

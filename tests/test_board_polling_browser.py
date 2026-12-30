@@ -105,8 +105,15 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
         )
 
     def test_board_profile_poll_cannot_replace_the_full_profile_on_open(self):
-        self.load_board()
+        with self.page.expect_request("**/api/get_operator_profile*") as resumed:
+            self.load_board()
+        self.assertTrue(resumed.value.url.endswith("/api/get_operator_profile?view=board"))
         self.page.wait_for_function("!state.operatorProfileRequest")
+        self.assertTrue(
+            self.page.evaluate(
+                "!('stats' in state.operatorProfile) && !('recent_actions' in state.operatorProfile)"
+            )
+        )
         fields = self.page.evaluate(
             "async () => Object.keys(await refreshOperatorProfileIfDue({force: true}))"
         )
