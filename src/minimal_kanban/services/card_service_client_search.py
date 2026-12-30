@@ -11,6 +11,7 @@ from ..models import Card, ClientProfile, normalize_text
 from ..performance import measure_timing
 
 _NON_DIGITS = re.compile(r"\D+")
+_SINGLE_PHONE = re.compile(r"[\d\s()+-]+")
 _PHONE_FRAGMENT = re.compile(r"\d[\d\s()+-]{7,}\d")
 _COMPACT_VALUE = re.compile(r"[\W_]+")
 _PHONE_PATTERN = re.compile(
@@ -69,6 +70,7 @@ class CardServiceClientSearchMixin:
         *,
         vehicle_fields: list[str] | None = None,
         normalized_fields: dict[str, str] | None = None,
+        digits_by_value: dict[str, str] | None = None,
     ) -> set[str]:
         values = {
             client.name(),
@@ -95,11 +97,13 @@ class CardServiceClientSearchMixin:
                 normalized = self._normalize_search_text(value)
             if normalized:
                 keys.add(normalized)
-            keys.update(self._phone_match_keys(value))
+            digits = digits_by_value[value] if digits_by_value is not None else None
+            if digits is None or len(digits) >= 7:
+                keys.update(self._phone_match_keys(value, digits=digits))
         return keys
 
     def _client_search_numbers(
-        self, client: ClientProfile, vehicle_fields: list[str]
+        self, client: ClientProfile, vehicle_fields: list[str], digits_by_value: dict[str, str]
     ) -> tuple[str, set[str]]:
         profile_fields = (
             client.name(),
@@ -109,12 +113,12 @@ class CardServiceClientSearchMixin:
             client.ogrn,
             client.contact_person,
         )
-        parts = [_NON_DIGITS.sub("", str(v)) if v else "" for v in profile_fields]
+        parts = [digits_by_value[v] for v in profile_fields]
         # Only the profile and phones can produce a direct match. Vehicle
         # numbers are searchable but must never earn the direct phone score.
         direct = set(parts)
         for phone in [client.phone, *client.phones]:
-            digits = _NON_DIGITS.sub("", str(phone or ""))
+            digits = digits_by_value[phone]
             direct.add(digits)
             if len(digits) < 7:
                 continue
@@ -122,7 +126,7 @@ class CardServiceClientSearchMixin:
             if len(digits) >= 10:
                 last_ten = digits[-10:]
                 parts.extend([last_ten, "7" + last_ten, "8" + last_ten])
-        parts.extend(_NON_DIGITS.sub("", str(v)) if v else "" for v in vehicle_fields)
+        parts.extend(digits_by_value[v] for v in vehicle_fields)
 
         digits_values: set[str] = set()
         for digits in direct:
@@ -160,15 +164,19 @@ class CardServiceClientSearchMixin:
             normalized_values.update(self._phone_match_keys(value))
         return normalized_values
 
-    def _phone_match_keys(self, value: Any) -> set[str]:
+    def _phone_match_keys(self, value: Any, *, digits: str | None = None) -> set[str]:
         text = str(value or "")
         # A substring cannot contain more digits than the entire field.
-        digits = _NON_DIGITS.sub("", text)
+        if digits is None:
+            digits = _NON_DIGITS.sub("", text)
         if len(digits) < 7:
             return set()
         candidates = {digits}
-        for pattern in (_PHONE_PATTERN, _PHONE_FRAGMENT):
-            candidates.update(_NON_DIGITS.sub("", part) for part in pattern.findall(text))
+        # A single run of phone characters with at most eleven digits
+        # can only yield the same digits from either extraction pattern.
+        if len(digits) > 11 or not _SINGLE_PHONE.fullmatch(text):
+            for pattern in (_PHONE_PATTERN, _PHONE_FRAGMENT):
+                candidates.update(_NON_DIGITS.sub("", part) for part in pattern.findall(text))
         keys: set[str] = set()
         for digits in candidates:
             if len(digits) < 7:
@@ -180,8 +188,9 @@ class CardServiceClientSearchMixin:
         return keys
 
     def _phone_search_variants(self, value: Any) -> set[str]:
-        text = str(value or "")
-        digits = _NON_DIGITS.sub("", text)
+        return self._phone_variants_for_digits(_NON_DIGITS.sub("", str(value or "")))
+
+    def _phone_variants_for_digits(self, digits: str) -> set[str]:
         if len(digits) < 3:
             return set()
         variants = {digits}
@@ -276,10 +285,18 @@ class CardServiceClientSearchMixin:
             compact_searchable = [
                 _COMPACT_VALUE.sub("", value) for value in normalized_fields.values() if value
             ]
+            # Reuse extracted digits only within this profile. Keep repeated
+            # fields in their original order for scoring and boundaries.
+            digits_by_value = {
+                v: _NON_DIGITS.sub("", str(v)) if v else ""
+                for v in dict.fromkeys((*fields, *vehicle_fields, *client.phones, *client.emails))
+            }
             phone_variants: set[str] = set()
             for phone in {client.phone, *client.phones}:
-                phone_variants.update(self._phone_search_variants(phone))
-            digits_blob, direct_digits = self._client_search_numbers(client, vehicle_fields)
+                phone_variants.update(self._phone_variants_for_digits(digits_by_value[phone]))
+            digits_blob, direct_digits = self._client_search_numbers(
+                client, vehicle_fields, digits_by_value
+            )
             index[client.id] = {
                 "searchable": searchable,
                 "searchable_counts": self._search_value_counts(searchable),
@@ -289,10 +306,13 @@ class CardServiceClientSearchMixin:
                 "digits_blob": digits_blob,
                 "direct_digit_values": direct_digits,
                 "match_keys": self._client_match_keys(
-                    client, vehicle_fields=vehicle_fields, normalized_fields=normalized_fields
+                    client,
+                    vehicle_fields=vehicle_fields,
+                    normalized_fields=normalized_fields,
+                    digits_by_value=digits_by_value,
                 ),
                 "phone_variants": phone_variants,
-                "phone_digits": " ".join(_NON_DIGITS.sub("", phone) for phone in client.phones),
+                "phone_digits": " ".join(digits_by_value[phone] for phone in client.phones),
             }
 
         self._client_search_index_cache = (signature, index)

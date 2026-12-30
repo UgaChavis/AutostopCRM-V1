@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
 from minimal_kanban.models import ClientProfile
+from minimal_kanban.services import card_service_client_search as search
 from minimal_kanban.storage import json_store, readonly_context_snapshot
 
 
@@ -201,6 +202,45 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertEqual(entry["vehicle_searchable_counts"]["повтор"], 2)
         self.assertEqual(sum(c.args[0] == "Повтор" for c in normalize.call_args_list), 1)
         normalize_vin.assert_called_once_with(vin)
+
+    def test_index_reuses_phone_digits_without_joining_separate_fields(self):
+        first = "+7 (000) 123-45-67"
+        second = "8 000 456-78-90"
+        client = ClientProfile.from_dict(
+            {
+                "id": "phones",
+                "display_name": first,
+                "phone": first,
+                "phones": [first, second],
+                "contact_person": "доб. 2 / 111-22-33-44",
+                "emails": ["demo123@example.invalid", "test456@example.invalid"],
+            }
+        )
+        with patch.object(search, "_NON_DIGITS", wraps=search._NON_DIGITS) as digits:
+            entry = self.service._client_search_index_for([client])[client.id]
+        for phone in client.phones:
+            self.assertEqual(sum(c.args[1] == phone for c in digits.sub.call_args_list), 1)
+        self.assertEqual(entry["phone_digits"], "70001234567 80004567890")
+        self.assertNotIn("678000", entry["digits_blob"])
+        self.assertIn("111223344", entry["match_keys"])
+        self.assertEqual(entry["match_keys"], self.service._client_match_keys(client))
+        self.assertEqual(
+            entry["phone_variants"],
+            self.service._phone_search_variants(first)
+            | self.service._phone_search_variants(second),
+        )
+
+    def test_embedded_phone_and_extension_keep_separate_and_combined_match_keys(self):
+        self.assertEqual(
+            self.service._phone_match_keys("+7 (000) 123-45-67"),
+            {"70001234567", "0001234567", "80001234567"},
+        )
+        for value in ("+7 (000) 123-45-67 99", "8 000 123-45-67 / 99"):
+            with self.subTest(value=value):
+                keys = self.service._phone_match_keys(value)
+                self.assertIn("70001234567", keys)
+                self.assertIn("0001234567", keys)
+                self.assertTrue({"7000123456799", "8000123456799"} & keys)
 
     def test_profile_index_reuse_requires_unchanged_search_fields(self) -> None:
         client = self.service.create_client(
