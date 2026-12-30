@@ -35,6 +35,41 @@ from minimal_kanban.storage.json_store import JsonStore  # noqa: E402
 
 
 class ListEmployeesSnapshotTests(unittest.TestCase):
+    def test_personal_reports_only_normalize_the_requested_employees_shifts(self):
+        staff = [
+            self.service.save_employee({"name": name, "salary_mode": "none"})["employee"]["id"]
+            for name in ("First", "Second")
+        ]
+        for employee_id in staff:
+            self.service.create_employee_shift_accrual(
+                {
+                    "employee_id": employee_id,
+                    "created_at": "2026-11-20T12:00:00+07:00",
+                    "amount_minor": 100,
+                }
+            )
+        selected = {"employee_id": staff[1], "month": "2026-11"}
+        for read, payload, expected in [
+            (self.service.get_employee_salary_report, selected, staff[1:]),
+            (
+                self.service.get_employee_salary_reconciliation,
+                {"employee_id": staff[1], "date_from": "2026-11-01", "date_to": "2026-11-30"},
+                staff[1:],
+            ),
+            (self.service.get_payroll_report, selected, staff[1:]),
+            (self.service.get_payroll_report, {"month": "2026-11"}, staff),
+        ]:
+            with self.subTest(read=read.__name__, selected=len(expected)):
+                with patch.object(
+                    self.service,
+                    "_normalized_employee_shift_accrual",
+                    wraps=self.service._normalized_employee_shift_accrual,
+                ) as normalize:
+                    read(payload)
+                self.assertCountEqual(
+                    [call.args[0]["employee_id"] for call in normalize.call_args_list], expected
+                )
+
     def test_salary_report_uses_one_snapshot_while_new_accrual_is_saved(self) -> None:
         self._check_accrual_report_snapshot(
             self.service.get_employee_salary_report,

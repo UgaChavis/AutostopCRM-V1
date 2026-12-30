@@ -640,14 +640,14 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             bundle = self._store.read_bundle()
             employees = self._employees_from_settings(bundle["settings"])
             employees_by_id = {item["id"]: item for item in employees}
-            shift_accruals = self._employee_shift_accruals_from_settings(
-                bundle["settings"], employees_by_id=employees_by_id
-            )
             repair_order_accruals = self._employee_repair_order_accruals_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id
             )
             month = self._validated_payroll_month(payload.get("month"))
             employee_id = normalize_text(payload.get("employee_id"), default="", limit=64)
+            shift_accruals = self._employee_shift_accruals_from_settings(
+                bundle["settings"], employees_by_id=employees_by_id, employee_id=employee_id or None
+            )
             month_key = month.replace("-", "")
             # Postings are dated independently of the order's closing month.
             # Their presence can also suppress an older accrual for the same order.
@@ -1239,9 +1239,6 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             bundle = self._store.read_bundle()
             employees = self._employees_from_settings(bundle["settings"])
             employees_by_id = {item["id"]: item for item in employees}
-            shift_accruals = self._employee_shift_accruals_from_settings(
-                bundle["settings"], employees_by_id=employees_by_id
-            )
             repair_order_accruals = self._employee_repair_order_accruals_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id
             )
@@ -1254,6 +1251,9 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                     payload,
                     now=model_helpers.utc_now(),
                 )
+            )
+            shift_accruals = self._employee_shift_accruals_from_settings(
+                bundle["settings"], employees_by_id=employees_by_id, employee_id=employee_id
             )
             snapshot = detach_salary_ledger_inputs(bundle, employee_id=employee_id)
         report = self._build_employee_salary_reconciliation(
@@ -1860,9 +1860,6 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             bundle = self._store.read_bundle()
             employees = self._employees_from_settings(bundle["settings"])
             employees_by_id = {item["id"]: item for item in employees}
-            shift_accruals = self._employee_shift_accruals_from_settings(
-                bundle["settings"], employees_by_id=employees_by_id
-            )
             repair_order_accruals = self._employee_repair_order_accruals_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id
             )
@@ -1874,7 +1871,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                     details={"field": "employee_id"},
                 )
             month = self._validated_payroll_month(payload.get("month"))
-            employee = next((item for item in employees if item["id"] == employee_id), None)
+            employee = employees_by_id.get(employee_id)
             if employee is None:
                 self._fail(
                     "not_found",
@@ -1882,6 +1879,9 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                     status_code=404,
                     details={"employee_id": employee_id},
                 )
+            shift_accruals = self._employee_shift_accruals_from_settings(
+                bundle["settings"], employees_by_id=employees_by_id, employee_id=employee_id
+            )
             month_key = month.replace("-", "")
             cards = detach_salary_report_cards(
                 card
