@@ -226,6 +226,9 @@ const state={viewerStateGeneration:1,operatorSessionToken:'S'};
 const requests=[],events=[];
 function loadOperatorProfile(){return new Promise((_resolve,reject)=>requests.push(reject));}
 function updateOperatorButton(){}
+function setOperatorLoginGateOpen(open){assert.equal(open,true);}
+function openOperatorLoginModal(){events.push('login');}
+function setOperatorLoginFeedback(message,{tone}){events.push([message,tone]);}
 function setStatus(message){events.push(message);}
 function clearOperatorSession(){throw new Error('network failures must not clear an active session');}
 """
@@ -237,14 +240,14 @@ function clearOperatorSession(){throw new Error('network failures must not clear
   requests.shift()(new Error('network'));
   await startup;
   assert.equal(state.operatorSessionToken,'S');
-  assert.deepEqual(events,['network']);
+  assert.deepEqual(events,['login',['network','error'],'network']);
   const stale=bootstrapOperatorSession();
   state.viewerStateGeneration++;
   state.operatorSessionToken='T';
   requests.shift()(new Error('old network error'));
   await stale;
   assert.equal(state.operatorSessionToken,'T');
-  assert.deepEqual(events,['network']);
+  assert.deepEqual(events,['login',['network','error'],'network']);
 })().catch(error=>{console.error(error);process.exitCode=1});
 """
         )

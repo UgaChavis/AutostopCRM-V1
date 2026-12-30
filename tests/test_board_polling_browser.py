@@ -104,6 +104,44 @@ class BoardPollingBrowserTests(UiBrowserTestCase):
             "!state.cashboxNotificationSeenPromise && state.cashboxNotification?.initialized === true"
         )
 
+    def hold_startup_profile(self):
+        path = "**/api/get_operator_profile*"
+        held = []
+        self.page.route(path, lambda route: held.append(route))
+        with self.page.expect_request(path):
+            self.page.goto(self.runtime.browser_url, wait_until="domcontentloaded")
+        self.page.wait_for_function("state.snapshot && window.__AUTOSTOP_UI_BOUND__")
+        self.page.evaluate("stopSnapshotPolling()")
+        self.assertEqual(len(held), 1)
+        return held[0]
+
+    def test_first_clients_click_waits_for_the_restored_operator(self) -> None:
+        profile = self.hold_startup_profile()
+        clients = self.page.locator("#clientsButton")
+        self.assertTrue(clients.is_hidden())
+        self.assertTrue(self.page.locator(".shell").evaluate("shell => shell.inert"))
+        self.assertTrue(self.page.locator("#identityModal").is_hidden())
+        self.page.evaluate("void refreshOperatorProfileIfDue({force: true})")
+        self.assertTrue(self.page.evaluate("state.operatorProfileRequest.boardOnly"))
+        profile.continue_()
+        clients.click()
+        self.page.locator("#clientsModal.is-open").wait_for()
+        self.assertTrue(self.page.locator("#cashboxesModal").is_hidden())
+        self.assertTrue(self.page.locator("#identityModal").is_hidden())
+
+    def test_profile_network_failure_keeps_session_and_recovers_the_board(self) -> None:
+        profile = self.hold_startup_profile()
+        profile.abort("failed")
+        self.page.locator("#identityModal.is-open").wait_for()
+        self.assertEqual(self.page.locator("#identityMeta").get_attribute("data-tone"), "error")
+        self.assertTrue(self.page.evaluate("Boolean(state.operatorSessionToken)"))
+        self.assertTrue(self.page.locator("#clientsButton").is_hidden())
+        self.page.unroute("**/api/get_operator_profile*")
+        self.page.evaluate("refreshOperatorProfileIfDue({force: true})")
+        self.assertTrue(self.page.locator("#identityModal").is_hidden())
+        self.assertTrue(self.page.locator("#clientsButton").is_visible())
+        self.assertFalse(self.page.locator(".shell").evaluate("shell => shell.inert"))
+
     def test_board_profile_poll_cannot_replace_the_full_profile_on_open(self):
         with self.page.expect_request("**/api/get_operator_profile*") as resumed:
             self.load_board()

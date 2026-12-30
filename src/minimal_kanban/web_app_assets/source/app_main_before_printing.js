@@ -3088,6 +3088,9 @@
 
     function refreshOperatorProfileIfDue({ force = false } = {}) {
       if (!state.operatorSessionToken || document.hidden) return null;
+      // Polling must not replace an in-flight board bootstrap with a full profile.
+      const pending = state.operatorProfileRequest;
+      if (pending?.isCurrent()) return pending.promise.catch(() => null);
       if (!force && state.operatorProfile && Date.now() - state.operatorProfileRefreshAttemptAt < 30000) return null;
       const boardOnly = Boolean(state.operatorProfile) && !isModalOpen('operator-profile');
       return loadOperatorProfile({ boardOnly }).catch(() => null);
@@ -5626,11 +5629,16 @@
         openOperatorLoginModal();
         return;
       }
+      // The snapshot can arrive first. Only renderOperatorProfile knows the actor and permissions.
+      setOperatorLoginGateOpen(true);
       const viewer = captureViewerRequestContext();
       try {
         await loadOperatorProfile({ boardOnly: true });
       } catch (error) {
-        if (viewer.isCurrent()) setStatus(error.message, true);
+        if (!viewer.isCurrent()) return;
+        openOperatorLoginModal();
+        setOperatorLoginFeedback(error.message, { tone: 'error' });
+        setStatus(error.message, true);
       }
     }
 
