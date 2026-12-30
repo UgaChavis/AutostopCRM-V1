@@ -496,17 +496,15 @@ def check_site(site_url: str, *, expect_https: bool = False) -> dict[str, Any]:
     return result
 
 
-def check_api_surface(base_url: str, *, bearer_token: str | None = None) -> dict[str, Any]:
+def check_api_surface(
+    base_url: str, *, bearer_token: str | None = None, operator_session: str = ""
+) -> dict[str, Any]:
     result: dict[str, Any] = {
         "checked": bool(base_url),
         "ok": False,
         "base_url": base_url,
         "surface_kind": "unknown",
-        "health": None,
-        "board_context": None,
-        "board_snapshot": None,
-        "wall": None,
-        "repair_orders": None,
+        "statuses": {},
         "summary": {},
         "error": None,
     }
@@ -516,33 +514,39 @@ def check_api_surface(base_url: str, *, bearer_token: str | None = None) -> dict
 
     try:
         health_status, health = _api_request(base_url, "/api/health", bearer_token=bearer_token)
+        headers = {"X-Operator-Session": operator_session} if operator_session else None
         context_status, board_context = _api_request(
-            base_url, "/api/get_board_context", bearer_token=bearer_token
+            base_url, "/api/get_board_context", bearer_token=bearer_token, headers=headers
         )
         snapshot_status, board_snapshot = _api_request(
             base_url,
             "/api/get_board_snapshot?compact=1&include_archive=0",
             bearer_token=bearer_token,
+            headers=headers,
         )
         wall_status, wall = _api_request(
             base_url,
             "/api/get_gpt_wall?compact=1&include_archived=0&event_limit=10",
             bearer_token=bearer_token,
+            headers=headers,
         )
         repair_status, repair_orders = _api_request(
             base_url,
             "/api/list_repair_orders?compact=true&redact_private=true",
             bearer_token=bearer_token,
+            headers=headers,
         )
-    except Exception as exc:  # pragma: no cover
-        result["error"] = str(exc)
+    except Exception:
+        result["error"] = "api_request_failed"
         return result
 
-    result["health"] = health
-    result["board_context"] = board_context
-    result["board_snapshot"] = board_snapshot
-    result["wall"] = wall
-    result["repair_orders"] = repair_orders
+    result["statuses"] = {
+        "health": health_status,
+        "board_context": context_status,
+        "board_snapshot": snapshot_status,
+        "wall": wall_status,
+        "repair_orders": repair_status,
+    }
 
     context_payload = ((board_context or {}).get("data") or {}).get("context") or {}
     snapshot_payload = (board_snapshot or {}).get("data") or {}
@@ -583,17 +587,16 @@ def check_operator_auth(
     password: str | None,
     bearer_token: str | None = None,
     expect_admin: bool = False,
+    probe_api: bool = False,
 ) -> dict[str, Any]:
     result: dict[str, Any] = {
         "checked": bool(base_url and username and password),
         "ok": False,
         "base_url": base_url,
         "surface_kind": "unknown",
-        "username": str(username or "").strip(),
         "expect_admin": bool(expect_admin),
-        "login": None,
-        "profile": None,
-        "users": None,
+        "users_visible": 0,
+        "logout_ok": None,
         "is_admin": False,
         "has_security_payload": False,
         "using_default_admin_credentials": False,
@@ -604,6 +607,7 @@ def check_operator_auth(
         result["error"] = "operator_credentials_not_provided"
         return result
 
+    operator_headers = None
     try:
         login_status, login_payload = _api_request(
             base_url,
@@ -612,7 +616,6 @@ def check_operator_auth(
             payload={"username": username, "password": password},
             bearer_token=bearer_token,
         )
-        result["login"] = login_payload
         if login_status != 200 or not _envelope_ok(login_payload):
             result["error"] = "operator_login_failed"
             return result
@@ -620,7 +623,7 @@ def check_operator_auth(
         session_token = (((login_payload or {}).get("data") or {}).get("session") or {}).get(
             "token", ""
         )
-        if not session_token:
+        if not isinstance(session_token, str) or not session_token.strip():
             result["error"] = "operator_session_missing"
             return result
 
@@ -631,7 +634,6 @@ def check_operator_auth(
             headers=operator_headers,
             bearer_token=bearer_token,
         )
-        result["profile"] = profile_payload
         if profile_status != 200 or not _envelope_ok(profile_payload):
             result["error"] = "operator_profile_failed"
             return result
@@ -660,16 +662,40 @@ def check_operator_auth(
                 headers=operator_headers,
                 bearer_token=bearer_token,
             )
-            result["users"] = users_payload
             if users_status != 200 or not _envelope_ok(users_payload):
                 result["error"] = "operator_user_listing_failed"
                 return result
+            result["users_visible"] = len((users_payload.get("data") or {}).get("users") or [])
 
+        if probe_api:
+            result["api_surface"] = check_api_surface(
+                base_url, bearer_token=bearer_token, operator_session=session_token
+            )
         result["ok"] = True
-        return result
-    except Exception as exc:  # pragma: no cover
-        result["error"] = str(exc)
-        return result
+    except Exception:
+        result["error"] = "operator_request_failed"
+    finally:
+        if operator_headers is not None:
+            try:
+                status, logout = _api_request(
+                    base_url,
+                    "/api/logout_operator",
+                    method="POST",
+                    payload={},
+                    headers=operator_headers,
+                    bearer_token=bearer_token,
+                )
+                result["logout_ok"] = (
+                    status == 200
+                    and _envelope_ok(logout)
+                    and (logout.get("data") or {}).get("logged_out") is True
+                )
+            except Exception:
+                result["logout_ok"] = False
+            if not result["logout_ok"]:
+                result["ok"] = False
+                result["error"] = result["error"] or "operator_logout_failed"
+    return result
 
 
 def check_public_read_protection(site_url: str, *, require_https: bool = False) -> dict[str, Any]:
@@ -1052,7 +1078,7 @@ def _print_operator_auth(report: dict[str, Any]) -> None:
         return
     print(f"base_url: {report.get('base_url') or '<not found>'}")
     print(f"surface_kind: {report.get('surface_kind') or '<unknown>'}")
-    print(f"username: {report.get('username') or '<empty>'}")
+    print(f"logout_ok: {report.get('logout_ok')}")
     if report.get("ok"):
         print("status: ok")
         print(f"is_admin: {report.get('is_admin')}")
@@ -1060,8 +1086,7 @@ def _print_operator_auth(report: dict[str, Any]) -> None:
         print(f"using_default_admin_credentials: {report.get('using_default_admin_credentials')}")
         if report.get("warning"):
             print(f"warning: {report.get('warning')}")
-        users_payload = ((report.get("users") or {}).get("data") or {}).get("users") or []
-        print(f"users_visible: {len(users_payload)}")
+        print(f"users_visible: {report.get('users_visible', 0)}")
     else:
         print("status: failed")
         print(f"error: {report.get('error')}")
@@ -1244,26 +1269,27 @@ def main() -> int:
     api_probe_kind = _classify_probe_url(api_probe_url)
 
     site_surface = check_site(site_url, expect_https=args.expect_https)
-    if api_probe_kind == "public" and not local_api_token:
-        api_surface = check_api_surface("")
-        api_surface.update(
-            {
-                "base_url": api_probe_url,
-                "surface_kind": api_probe_kind,
-                "error": "public_api_credentials_not_provided",
-            }
-        )
-    else:
-        api_surface = check_api_surface(api_probe_url, bearer_token=local_api_token or None)
-        api_surface["surface_kind"] = api_probe_kind
+    public_without_token = api_probe_kind == "public" and not local_api_token
     operator_auth = check_operator_auth(
         api_probe_url,
         username=operator_username,
         password=operator_password,
         bearer_token=local_api_token or None,
         expect_admin=args.expect_admin,
+        probe_api=not public_without_token,
     )
     operator_auth["surface_kind"] = api_probe_kind
+    if public_without_token:
+        api_surface = check_api_surface("")
+        api_surface["error"] = "public_api_credentials_not_provided"
+    elif operator_auth["checked"]:
+        api_surface = operator_auth.pop("api_surface", None)
+        if api_surface is None:
+            api_surface = check_api_surface("")
+            api_surface["error"] = "operator_verification_failed"
+    else:
+        api_surface = check_api_surface(api_probe_url, bearer_token=local_api_token or None)
+    api_surface.update(base_url=api_probe_url, surface_kind=api_probe_kind)
     public_auth_site_url = "" if args.skip_public_write_protection else site_url
     public_read_protection = check_public_read_protection(
         public_auth_site_url, require_https=args.expect_https
@@ -1282,7 +1308,10 @@ def main() -> int:
         "operator_auth": operator_auth,
         "public_read_protection": public_read_protection,
         "public_write_protection": public_write_protection,
-        "mcp_surface": mcp_surface,
+        "mcp_surface": {
+            **{key: value for key, value in mcp_surface.items() if not key.endswith("_data")},
+            "runtime_readiness": (mcp_surface.get("runtime_data") or {}).get("status"),
+        },
     }
 
     if args.json:
@@ -1303,7 +1332,11 @@ def main() -> int:
     checked_sections = [
         ("site_surface", site_surface.get("checked"), site_surface.get("ok")),
         ("api_surface", api_surface.get("checked"), api_surface.get("ok")),
-        ("operator_auth", operator_auth.get("checked"), operator_auth.get("ok")),
+        (
+            "operator_auth",
+            args.expect_admin or operator_auth.get("checked"),
+            operator_auth.get("ok"),
+        ),
         (
             "public_read_protection",
             public_read_protection.get("checked"),

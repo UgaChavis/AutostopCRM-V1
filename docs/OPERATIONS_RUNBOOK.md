@@ -1004,6 +1004,13 @@ docker compose exec -T autostopcrm python scripts/check_mcp_oauth.py --mcp-url h
 docker compose exec -T autostopcrm python scripts/docs_audit.py --format text
 ```
 
+With operator credentials, the diagnostic logs in once and uses that session
+for the board, wall and repair order reads. Public access probes remain
+anonymous. The diagnostic checks logout even after a failed read.
+`--strict --expect-admin` also fails if operator credentials are missing.
+JSON shows route statuses and counts and omits session tokens, operator lists,
+board content and raw MCP tool responses.
+
 The public connector check requires successful CRM API health and board
 context probes. During maintenance the read probes may pass while the report
 shows `runtime_readiness: degraded`.

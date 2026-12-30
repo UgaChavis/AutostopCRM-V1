@@ -132,6 +132,153 @@ class LiveConnectorMcpTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual("mcp_runtime_probe_failed", result["error"])
 
 
+class LiveConnectorSessionTests(unittest.TestCase):
+    url = "http://127.0.0.1:41731"
+
+    def setUp(self):
+        self.module = load_live_connector_module()
+        self.calls = []
+        self.failed_route = ""
+        self.bearer = "synthetic-bearer"
+
+    def request(self, base_url, path, *, headers=None, bearer_token=None, **kwargs):
+        route = path.split("?")[0].removeprefix("/api/")
+        self.calls.append(route)
+        if route in ("get_cards", "create_sticky"):
+            self.assertIsNone(headers)
+            self.assertIsNone(bearer_token)
+            return 401, {"ok": False, "error": {"code": "unauthorized"}}
+        self.assertEqual(base_url, self.url)
+        self.assertEqual(bearer_token, self.bearer or None)
+        if route in ("login_operator", "health"):
+            self.assertIsNone(headers)
+        elif headers != {"X-Operator-Session": "synthetic-session"}:
+            return 401, {"ok": False, "error": {"code": "unauthorized"}}
+        if route == self.failed_route:
+            return 503, {"ok": False, "error": {"message": "synthetic-private"}}
+        if self.failed_route == "exception-" + route:
+            raise OSError("synthetic-private")
+        if route == "logout_operator":
+            self.assertEqual(kwargs["method"], "POST")
+        data = {
+            "login_operator": {"session": {"token": "synthetic-session"}},
+            "logout_operator": {"logged_out": self.failed_route != "logout_not_confirmed"},
+            "get_operator_profile": {"user": {"is_admin": True}, "security": {}},
+            "list_operator_users": {"users": [{"name": "synthetic-private"}]},
+            "get_board_snapshot": {"cards": [{"title": "synthetic-private"}]},
+            "get_gpt_wall": {"meta": {"active_cards": 1}},
+            "list_repair_orders": {"repair_orders": [{"id": "synthetic-private"}]},
+        }
+        return 200, {"ok": True, "data": data.get(route, {})}
+
+    def probe(self, *, credentials=True):
+        module = self.module
+        output = io.StringIO()
+        arguments = [
+            "check_live_connector.py",
+            "--strict",
+            "--json",
+            "--expect-admin",
+            "--local-api-url",
+            self.url,
+            "--site-url",
+            "https://synthetic.invalid",
+        ]
+        with (
+            patch.object(module, "_api_request", side_effect=self.request),
+            patch.object(
+                module, "load_settings", return_value=module.IntegrationSettings.defaults()
+            ),
+            patch.object(module, "_resolve_local_api_token", return_value=self.bearer),
+            patch.object(module, "_resolve_mcp_token", return_value=""),
+            patch.object(module, "check_site", return_value={"ok": True, "checked": True}),
+            patch.object(
+                module,
+                "check_mcp",
+                return_value={
+                    "ok": True,
+                    "checked": True,
+                    "digest_data": {"card": "synthetic-private"},
+                    "runtime_data": {"status": "degraded"},
+                },
+            ),
+            patch.dict(
+                module.os.environ,
+                {
+                    "AUTOSTOP_SMOKE_OPERATOR_USERNAME": "synthetic-user" if credentials else "",
+                    "AUTOSTOP_SMOKE_OPERATOR_PASSWORD": "synthetic-password" if credentials else "",
+                },
+            ),
+            patch.object(sys, "argv", arguments),
+            patch.object(sys, "stdout", output),
+        ):
+            code = module.main()
+        return code, json.loads(output.getvalue())
+
+    def test_local_session_reads_board_once_and_keeps_public_checks_anonymous(self):
+        code, data = self.probe()
+        self.assertEqual(code, 0)
+        self.assertTrue(data["operator_auth"]["logout_ok"])
+        self.assertEqual(data["api_surface"]["summary"]["snapshot_cards"], 1)
+        self.assertEqual(data["mcp_surface"]["runtime_readiness"], "degraded")
+        self.assertTrue(data["public_read_protection"]["ok"])
+        self.assertTrue(data["public_write_protection"]["ok"])
+        self.assertEqual(self.calls.count("login_operator"), 1)
+        self.assertEqual(self.calls.count("logout_operator"), 1)
+        for name in (
+            "get_board_context",
+            "get_board_snapshot",
+            "get_gpt_wall",
+            "list_repair_orders",
+        ):
+            self.assertEqual(self.calls.count(name), 1)
+            self.assertLess(self.calls.index("login_operator"), self.calls.index(name))
+            self.assertLess(self.calls.index(name), self.calls.index("logout_operator"))
+        self.assertNotIn("synthetic-", json.dumps(data))
+
+    def test_local_operator_without_service_bearer(self):
+        self.bearer = ""
+        code, data = self.probe()
+        self.assertEqual(code, 0)
+        self.assertEqual(data["api_surface"]["statuses"]["board_snapshot"], 200)
+        self.assertTrue(data["operator_auth"]["logout_ok"])
+
+    def test_expect_admin_requires_credentials_even_if_service_reads_succeed(self):
+        with patch.object(
+            self.module, "check_api_surface", return_value={"ok": True, "checked": True}
+        ):
+            code, data = self.probe(credentials=False)
+        self.assertEqual(code, 1)
+        self.assertNotIn("login_operator", self.calls)
+        self.assertFalse(data["operator_auth"]["checked"])
+
+    def test_failures_stay_visible_and_only_issued_session_is_closed(self):
+        for fail in (
+            "login_operator",
+            "get_operator_profile",
+            "list_operator_users",
+            "get_board_snapshot",
+            "exception-get_gpt_wall",
+            "logout_operator",
+            "exception-logout_operator",
+            "logout_not_confirmed",
+        ):
+            with self.subTest(route=fail):
+                self.calls.clear()
+                self.failed_route = fail
+                code, data = self.probe()
+                self.assertEqual(code, 1)
+                self.assertEqual(self.calls.count("logout_operator"), int(fail != "login_operator"))
+                if fail in ("login_operator", "get_operator_profile", "list_operator_users"):
+                    self.assertNotIn("get_board_context", self.calls)
+                if fail in ("get_board_snapshot", "exception-get_gpt_wall"):
+                    self.assertTrue(data["operator_auth"]["ok"])
+                    self.assertFalse(data["api_surface"]["ok"])
+                else:
+                    self.assertFalse(data["operator_auth"]["ok"])
+                self.assertNotIn("synthetic-", json.dumps(data))
+
+
 class LiveConnectorOutputTests(unittest.TestCase):
     def test_emit_output_writes_json_as_utf8_even_on_legacy_console(self) -> None:
         module = load_live_connector_module()
