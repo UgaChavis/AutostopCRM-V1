@@ -7,6 +7,7 @@ from typing import Any
 
 from ..models import parse_business_datetime
 from ..repair_order import RepairOrder
+from .finance_audit_payment_fixes import TransactionReferences
 
 DEFAULT_NOTE_RE = re.compile(r"заказ-наряд\s*№\s*(?P<number>\S+)", re.IGNORECASE)
 MAX_REPAIR_ORDER_NUMBER_DIGITS = 12
@@ -263,11 +264,10 @@ def _append_payment_number_issues(
     order_cards: list[tuple[dict[str, Any], dict[str, Any]]],
     issues: list[dict[str, Any]],
 ) -> None:
-    transactions_by_id = {
-        _text(transaction.get("id")): transaction
-        for transaction in _state_transactions(state)
-        if _text(transaction.get("id"))
-    }
+    references = TransactionReferences(
+        [row for row in _state_transactions(state) if _text(row.get("id"))],
+        get_id=lambda row: _text(row.get("id")),
+    )
     for card, order in order_cards:
         payments = order.get("payments")
         if not isinstance(payments, list):
@@ -282,13 +282,19 @@ def _append_payment_number_issues(
             transaction_id = _text(payment.get("cash_transaction_id"))
             if not transaction_id:
                 continue
-            transaction = transactions_by_id.get(transaction_id)
-            if transaction is None:
+            matches = references.matches(transaction_id)
+            if len(matches) != 1:
                 issues.append(
                     _issue(
-                        "payment_transaction_missing",
-                        "warning",
-                        "Оплата заказ-наряда ссылается на отсутствующее движение кассы.",
+                        "payment_cash_transaction_ambiguous"
+                        if matches
+                        else "payment_transaction_missing",
+                        "error" if matches else "warning",
+                        (
+                            "Ссылка оплаты неоднозначна. Требуется сверка."
+                            if matches
+                            else "Оплата заказ-наряда ссылается на отсутствующее движение кассы."
+                        ),
                         card_id=card.get("id", ""),
                         repair_order_number=order.get("number", ""),
                         data={
@@ -298,6 +304,7 @@ def _append_payment_number_issues(
                     )
                 )
                 continue
+            transaction = matches[0]
             note_match = DEFAULT_NOTE_RE.fullmatch(_text(transaction.get("note")).casefold())
             if note_match is None:
                 continue

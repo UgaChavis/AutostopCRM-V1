@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from operator import attrgetter
 
 from ..models import CashTransaction, normalize_text, short_entity_id
 from .card_service_cashbox_cancellation import (
@@ -9,18 +10,19 @@ from .card_service_cashbox_cancellation import (
 )
 
 
-class TransactionReferences:
-    """Resolve stored references with the same precedence as the transaction resolver."""
+class TransactionReferences[T]:
+    """Resolve model and stored transaction references with the same precedence."""
 
-    def __init__(self, transactions: list[CashTransaction]):
+    def __init__(self, transactions: list[T], *, get_id: Callable[[T], str] = attrgetter("id")):
         self.transactions = transactions
-        self.exact: dict[str, list[CashTransaction]] = {}
+        self.get_id = get_id
+        self.exact: dict[str, list[T]] = {}
         for transaction in transactions:
-            self.exact.setdefault(transaction.id, []).append(transaction)
-        self.folded: dict[str, list[CashTransaction]] | None = None
-        self.short: dict[str, list[CashTransaction]] | None = None
+            self.exact.setdefault(get_id(transaction), []).append(transaction)
+        self.folded: dict[str, list[T]] | None = None
+        self.short: dict[str, list[T]] | None = None
 
-    def matches(self, value: str) -> list[CashTransaction]:
+    def matches(self, value: str) -> list[T]:
         requested = normalize_text(value, default="")
         if not requested or len(requested) > 128:
             return []
@@ -31,8 +33,9 @@ class TransactionReferences:
             self.short = {}
             self.folded = {}
             for transaction in self.transactions:
-                self.folded.setdefault(transaction.id.upper(), []).append(transaction)
-                key = short_entity_id(transaction.id, prefix="CT").upper()
+                transaction_id = self.get_id(transaction)
+                self.folded.setdefault(transaction_id.upper(), []).append(transaction)
+                key = short_entity_id(transaction_id, prefix="CT").upper()
                 self.short.setdefault(key, []).append(transaction)
         key = requested.upper()
         short = self.short.get(key, [])

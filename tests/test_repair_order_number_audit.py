@@ -156,6 +156,56 @@ class RepairOrderNumberAuditTests(unittest.TestCase):
         self.assertIn("payment_note_number_mismatch", codes)
         self.assertFalse(any(issue["card_id"] == "card-empty-skeleton" for issue in data["issues"]))
 
+    def test_number_audit_uses_unique_cash_reference_and_preserves_exact_priority(self):
+        module = load_repair_order_number_audit_module()
+        first = {"id": "01234567-abcd-1000", "note": "Заказ-наряд №19"}
+        second = {"id": "01234567-abcd-2000", "note": "Заказ-наряд №20"}
+        alias = "CT-01234567"
+        literal = {**second, "id": alias}
+        ambiguous = "payment_cash_transaction_ambiguous"
+        cases = (
+            (alias, [first], []),
+            (alias.lower(), [second], ["payment_note_number_mismatch"]),
+            (alias, [first, second], [ambiguous]),
+            (alias, [second, first], [ambiguous]),
+            (alias, [first, literal], ["payment_note_number_mismatch"]),
+            (alias.lower(), [first, literal], [ambiguous]),
+            (first["id"], [first, second], []),
+            (first["id"], [first, {**second, "id": first["id"]}], [ambiguous]),
+            ("missing", [first], ["payment_transaction_missing"]),
+            ("", [second], []),
+        )
+        for reference, movements, expected in cases:
+            with self.subTest(reference=reference, expected=expected):
+                state = {
+                    "cards": [
+                        {
+                            "id": "card-1",
+                            "repair_order": {
+                                "number": "19",
+                                "payment_history": [
+                                    {
+                                        "id": "payment-1",
+                                        "amount": "100.00",
+                                        "cashTransactionId": reference,
+                                    }
+                                ],
+                            },
+                        }
+                    ],
+                    "cash_transactions": [None, {}, *movements],
+                }
+                before = json.dumps(state)
+                report = module.build_audit(state)["data"]
+                self.assertEqual(json.dumps(state), before)
+                self.assertEqual([i["code"] for i in report["issues"]], expected)
+                self.assertEqual(report["summary"]["safe_fix_count"], 0)
+                if expected == [ambiguous]:
+                    info = report["issues"][0]["data"]
+                    self.assertEqual(info["payment_id"], "payment-1")
+                    self.assertEqual(info["cash_transaction_id"], reference)
+                    self.assertNotIn("transaction_note", info)
+
     def test_same_timestamp_orders_are_sorted_by_number_before_inversion_check(self) -> None:
         module = load_repair_order_number_audit_module()
         payload = module.build_audit(

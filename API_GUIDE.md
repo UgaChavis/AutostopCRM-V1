@@ -447,7 +447,10 @@ compatibility endpoint `/api/correct_repair_order_number` is not a maintenance
 writer: it always returns HTTP 409 with
 `repair_order_number_immutable`. `/api/repair_order_number_audit` and
 `scripts/repair_order_number_audit.py` are read-only diagnostics; there is no
-supported API/MCP correction flow.
+supported API/MCP correction flow. The audit checks payment notes against the
+exact cash transaction ID first, then a unique short ID. Ambiguous references
+produce `payment_cash_transaction_ambiguous` without selecting a transaction.
+Missing references produce `payment_transaction_missing`.
 
 `list_ready_unpaid_cards` includes ready vehicles with an outstanding balance
 or a waiting-for-payment tag. Use `payment_followup_reason=balance_due` for the
