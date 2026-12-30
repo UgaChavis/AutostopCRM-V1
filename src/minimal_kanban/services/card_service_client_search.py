@@ -26,10 +26,19 @@ def _prepared_search_variant(variant: str) -> tuple[tuple[str, ...] | None, str]
 
 
 @lru_cache(maxsize=128)
-def _required_search_term(variant: str) -> str:
-    # Exact, substring, unordered word and compact matches all require each
-    # alphanumeric run. The longest is usually the most selective filter.
-    return max(_COMPACT_VALUE.split(variant), key=len)
+def _required_search_terms(variant: str) -> tuple[str, tuple[str, ...]]:
+    # A compact, reordered or partial match still needs every alphanumeric
+    # run. Try the longest first so most candidates fail immediately.
+    runs = dict.fromkeys(_COMPACT_VALUE.split(variant))
+    longest, *others = sorted(runs, key=len, reverse=True)
+    return longest, tuple(others)
+
+
+def _contains_search_terms(text: str, terms: tuple[str, ...]) -> bool:
+    for term in terms:
+        if term not in text:
+            return False
+    return True
 
 
 class CardServiceClientSearchMixin:
@@ -431,9 +440,9 @@ class CardServiceClientSearchMixin:
         client_search_index: dict[str, dict[str, Any]],
         related_search_index_by_client_id: dict[str, dict[str, Any]],
     ) -> list[tuple[int, ClientProfile]]:
-        # The necessary substring depends only on the query. Most profiles
-        # miss it, but their phone numbers and related cards can still match.
-        terms = [(v, _required_search_term(v)) for v in query_variants if v]
+        # The required terms depend only on the query. Most profiles
+        # miss some, but their phone numbers and related cards can still match.
+        terms = [(v, *_required_search_terms(v)) for v in query_variants if v]
         ranked: list[tuple[int, ClientProfile]] = []
         for client in clients:
             indexed = client_search_index.get(client.id)
@@ -457,14 +466,16 @@ class CardServiceClientSearchMixin:
     def _score_client_text_match(
         self,
         indexed: dict[str, Any],
-        terms: list[tuple[str, str]],
+        terms: list[tuple[str, str, tuple[str, ...]]],
         query_digits: str,
         query_phone_variants: set[str],
     ) -> int:
         compact_text = indexed.get("compact_searchable_text", "")
         score = 0
-        for variant, required in terms:
-            if required not in compact_text:
+        for variant, required, others in terms:
+            if required not in compact_text or (
+                others and not _contains_search_terms(compact_text, others)
+            ):
                 continue
             score += self._score_client_text_variant(
                 variant,

@@ -31,8 +31,9 @@ from ..storage.json_store import StateFileCorruptedError
 from ..vehicle_profile import normalize_vehicle_text
 from .card_service_client_search import (
     CardServiceClientSearchMixin,
+    _contains_search_terms,
     _prepared_search_variant,
-    _required_search_term,
+    _required_search_terms,
 )
 from .readonly_context_helpers import _least_retention_pressure, client_readonly_related_cards
 
@@ -1658,10 +1659,14 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         compact_text = indexed_fields.get("compact_searchable_text")
         score = 0
         for variant in query_variants:
-            if not variant or (
-                compact_text is not None and _required_search_term(variant) not in compact_text
-            ):
+            if not variant:
                 continue
+            if compact_text is not None:
+                required, others = _required_search_terms(variant)
+                if required not in compact_text or (
+                    others and not _contains_search_terms(compact_text, others)
+                ):
+                    continue
             score += self._score_client_related_search_variant(
                 variant,
                 related_searchable=related_searchable,

@@ -65,6 +65,20 @@ class ClientSearchPhoneNameTests(unittest.TestCase):
         self.assertTrue({"79000000001", "89000000002", "7900000000189000000002"} <= keys)
         self.assertFalse(self.service._phone_match_keys("номер 123-456"))
 
+    def test_common_words_do_not_force_field_scoring_when_another_run_is_absent(self):
+        self.service.create_client({"display_name": "Synthetic Fleet 1234"})
+        phone_match = self.service.create_client(
+            {"display_name": "Example", "phone": "+7 000 000 98 76"}
+        )["client"]
+        with patch.object(
+            self.service,
+            "_score_client_text_variant",
+            wraps=self.service._score_client_text_variant,
+        ) as score:
+            result = self.service.search_clients({"query": "Synthetic Fleet 9876"})
+        self.assertEqual([row["id"] for row in result["clients"]], [phone_match["id"]])
+        score.assert_not_called()
+
     def test_text_with_non_ascii_letters_does_not_become_a_numeric_query(self) -> None:
         clients = {
             name: self.service.create_client({"display_name": name})["client"]["id"]
@@ -222,6 +236,14 @@ class ClientSearchPhoneNameTests(unittest.TestCase):
             "jtdbr-32e720123456",
             "А Н Н А",
             "автомобиль 2026 ф123",
+            "COROLLA Toyota",
+            "TOY OTA COROLLA",
+            "анна 9876",
+            "Toyota_неизвестно",
+            "Toyota TOYOTA",
+            "Королла Тойота",
+            "TOY---OTA",
+            "_",
             "NoMatchingProfile123",
             "",
             "Иванова",
