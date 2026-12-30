@@ -6106,6 +6106,23 @@
       return updatedCard;
     }
 
+    function bindCardFilePicker(input, captureOwner, upload) {
+      if (!input) return;
+      // The native chooser may return after the operator has switched cards.
+      let ownsPicker = null;
+      input.addEventListener('click', () => { ownsPicker = captureOwner(); });
+      input.addEventListener('cancel', () => { ownsPicker = null; });
+      input.addEventListener('change', () => {
+        const isCurrent = ownsPicker;
+        ownsPicker = null;
+        if (isCurrent && !isCurrent()) {
+          input.value = '';
+          return;
+        }
+        upload(input.files);
+      });
+    }
+
     function openMobileCardFilePicker() {
       const cardId = String(state.mobileCardId || '').trim();
       if (!cardId) return setStatus('СНАЧАЛА СОХРАНИТЕ КАРТОЧКУ.', true);
@@ -8601,7 +8618,7 @@
       els.mobileCardRepairOrderButton?.addEventListener('click', openMobileCardRepairOrder);
       els.mobileCardTabs?.addEventListener('click', handleMobileCardTabsClick);
       els.mobileCardFileAddButton?.addEventListener('click', openMobileCardFilePicker);
-      els.mobileCardFileInput?.addEventListener('change', () => uploadMobileCardFiles());
+      bindCardFilePicker(els.mobileCardFileInput, () => captureMobileCardContext().isCurrent, uploadMobileCardFiles);
       els.mobileCardJournalRefreshButton?.addEventListener('click', () => loadMobileCardJournal({ force: true }));
       els.mobileCardDetail?.addEventListener('click', handleMobileCardDetailClick);
       els.mobileCardDetail?.addEventListener('input', handleMobileCardDetailInput);

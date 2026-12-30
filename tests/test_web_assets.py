@@ -3471,7 +3471,7 @@ class WebAssetsTests(unittest.TestCase):
             "await removeActiveCardAttachment(target.dataset.removeFile);", BOARD_WEB_APP_HTML
         )
         self.assertIn(
-            "els.fileInput.addEventListener('change', () => uploadProvidedFiles(els.fileInput.files));",
+            "bindCardFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);",
             BOARD_WEB_APP_HTML,
         )
         self.assertIn(

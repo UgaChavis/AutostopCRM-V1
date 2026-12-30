@@ -33,6 +33,44 @@ class CardFileUploadGuardBrowserTests(UiBrowserTestCase):
         self.page.locator("#fileInput").set_input_files(self.upload)
         self.page.wait_for_function("!state.cardFilesMutationRequest")
 
+    def test_desktop_file_picker_cannot_follow_another_card(self):
+        self.check_picker_owner(mobile=False)
+
+    def test_mobile_file_picker_cannot_follow_another_card(self):
+        self.check_picker_owner(mobile=True)
+
+    def check_picker_owner(self, *, mobile):
+        first = self.create_card("SYNTHETIC PICKER A")
+        second = self.create_card("SYNTHETIC PICKER B")
+        self.load_board()
+
+        def open_files(card):
+            if mobile:
+                self.open_mobile(card)
+            else:
+                self.open_card(card)
+                self.page.locator('#cardModal [data-tab="files"]').click()
+
+        def choose():
+            with self.page.expect_file_chooser() as picker:
+                self.page.locator("#mobileCardFileAddButton" if mobile else "#fileDropzone").click()
+            return picker.value
+
+        open_files(first)
+        old = choose()
+        self.page.evaluate("closeMobileCardDetail()" if mobile else "closeCardModal()")
+        open_files(second)
+        idle = "!state.mobileCardFilesBusy" if mobile else "!state.cardFilesMutationRequest"
+        old.set_files(self.upload)
+        self.page.wait_for_function(idle)
+        self.assertNotIn("add_card_attachment", self.writes)
+        self.assertFalse(self.stored_card(first)["attachments"])
+        self.assertFalse(self.stored_card(second)["attachments"])
+        choose().set_files(self.upload)
+        self.page.wait_for_function(idle)
+        self.assertEqual(self.writes.count("add_card_attachment"), 1)
+        self.assertEqual(len(self.stored_card(second)["attachments"]), 1)
+
     def test_mobile_unknown_blocks_desktop_and_reload(self):
         card_id = self.create_card("SYNTHETIC MOBILE UNKNOWN")
         self.load_board()

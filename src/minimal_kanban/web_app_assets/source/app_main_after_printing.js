@@ -769,7 +769,7 @@
     els.archiveAction.addEventListener('click', archiveActiveCard);
     els.restoreAction.addEventListener('click', restoreActiveCard);
     els.uploadButton.addEventListener('click', uploadFiles);
-    els.fileInput.addEventListener('change', () => uploadProvidedFiles(els.fileInput.files));
+    bindCardFilePicker(els.fileInput, captureCardEditingContext, uploadProvidedFiles);
     els.fileDropzone.addEventListener('click', openFilePickerFromDropzone);
     els.fileDropzone.addEventListener('keydown', handleFileDropzoneKeydown);
     els.fileDropzone.addEventListener('beforeinput', handleFileDropzoneBeforeInput);
