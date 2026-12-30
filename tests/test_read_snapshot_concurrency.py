@@ -59,6 +59,13 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
         )
         self.assertEqual(result["repair_orders"][0]["card_id"], self.card_id)
 
+    def test_file_list_uses_an_independent_snapshot_while_an_unrelated_writer_is_busy(self):
+        result = self.assert_read_ignores_service_lock(
+            lambda: self.service.list_card_attachments({"card_id": self.card_id})
+        )
+        self.assertEqual(result["card"]["title"], "BEFORE")
+        self.assertEqual(result["attachments"], [])
+
     def test_card_search_does_not_queue_behind_an_unrelated_service_operation(self):
         result = self.assert_read_ignores_service_lock(
             lambda: self.service.search_cards({"query": "BEFORE"})
@@ -172,6 +179,28 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
         self.assertEqual(snapshot.call_count, 2)
 
     def test_order_read_retries_after_concurrent_attachment_removal(self):
+        result = self._read_during_removal(
+            self.service.get_repair_order, {"create_if_missing": False}
+        )
+        self.assertEqual(result["card"]["attachments"], [])
+
+    def test_file_list_retries_after_concurrent_removal_without_delaying_the_writer(self):
+        result = self._read_during_removal(self.service.list_card_attachments)
+        self.assertEqual(result["attachments"], [])
+        self.assertEqual(result["card"]["attachments"], [])
+        self.assertEqual(result["meta"]["missing_on_disk"], 0)
+
+    def test_file_lock_mode_rechecks_vanished_files_without_using_stat_signatures(self):
+        with patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True):
+            result = self._read_during_removal(self.service.list_card_attachments)
+        self.assertEqual(result["attachments"], [])
+        self.assertEqual(result["meta"]["missing_on_disk"], 0)
+
+    def test_card_read_retries_after_concurrent_attachment_removal(self):
+        result = self._read_during_removal(self.service.get_card)
+        self.assertTrue(result["card"]["attachments"][0]["removed"])
+
+    def _read_during_removal(self, read, options=None):
         attachment = self.service.add_card_attachment(
             {
                 "card_id": self.card_id,
@@ -193,10 +222,7 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
             patch.object(self.service, "_attachment_exists_on_disk", side_effect=paused_probe),
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
-            reader = pool.submit(
-                self.service.get_repair_order,
-                {"card_id": self.card_id, "create_if_missing": False},
-            )
+            reader = pool.submit(read, {"card_id": self.card_id, **(options or {})})
             try:
                 self.assertTrue(probing.wait(2))
                 writer = pool.submit(
@@ -206,7 +232,7 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
                 writer.result(timeout=4)
             finally:
                 release.set()
-            self.assertEqual(reader.result(timeout=5)["card"]["attachments"], [])
+            return reader.result(timeout=5)
 
     def assert_parse_allows_commit(self, snapshot, *, requires_file_lock=False):
         parsing, release, committed = threading.Event(), threading.Event(), threading.Event()

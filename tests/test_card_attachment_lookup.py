@@ -145,3 +145,5 @@ class CardAttachmentLookupTests(CardServiceCase):
         with patch.object(self.store, "_read_single_card_snapshot", return_value=corrupt):
             with self.assertRaises(StateFileCorruptedError):
                 self.service.get_card(payload)
+            with self.assertRaises(StateFileCorruptedError):
+                self.service.list_card_attachments(payload)

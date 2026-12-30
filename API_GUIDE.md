@@ -226,6 +226,11 @@ classifies `bootstrap` and `ack` as guarded checkpoint writes.
 
 ## Card Attachments
 
+`list_card_attachments` reports `exists_on_disk` on each list entry and
+`meta.missing_on_disk` for active attachments without an accessible file.
+Removed entries have `exists_on_disk=false` and do not increase this count.
+Listing reads metadata only. A later file read still checks availability.
+
 `add_card_attachment` publishes file bytes before committing attachment metadata.
 A `state_write_conflict` (409) rejects the metadata write and attempts to remove
 only that upload's new file. A filesystem cleanup failure is logged and preserves

@@ -31,6 +31,7 @@ from ..models import (
 )
 from ..storage.limited_io import is_regular_file, read_bytes_limited
 from .errors import ServiceError
+from .readonly_context_helpers import list_card_attachment_metadata
 
 _ALLOWED_ATTACHMENT_EXTENSIONS = (
     ".png",
@@ -320,30 +321,9 @@ class CardAttachmentsMixin:
     def list_card_attachments(self, payload: dict | None = None) -> dict:
         payload = dict(payload or {})
         include_removed = normalize_bool(payload.get("include_removed"), default=False)
-        with self._lock:
-            bundle = self._store.read_bundle()
-            card = self._find_card(bundle["cards"], payload.get("card_id"))
-            attachments = card.attachments if include_removed else card.active_attachments()
-            items = [
-                self._attachment_agent_dict(card.id, attachment)
-                for attachment in attachments
-                if include_removed or not attachment.removed
-            ]
-            return {
-                "card": self._serialize_card(
-                    card,
-                    bundle["events"],
-                    column_labels=self._column_labels(bundle["columns"]),
-                ),
-                "attachments": items,
-                "meta": {
-                    "card_id": card.id,
-                    "include_removed": include_removed,
-                    "total": len(items),
-                    "read_tool": "read_card_attachment",
-                    "metadata_tool": "get_card_attachment",
-                },
-            }
+        return list_card_attachment_metadata(
+            self, payload.get("card_id"), include_removed=include_removed
+        )
 
     def get_card_attachment(self, payload: dict | None = None) -> dict:
         payload = dict(payload or {})

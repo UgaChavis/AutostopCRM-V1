@@ -7436,6 +7436,8 @@ class ApiServerAuthTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertEqual(listed["data"]["attachments"][0]["content_kind"], "text")
+        self.assertTrue(listed["data"]["attachments"][0]["exists_on_disk"])
+        self.assertEqual(listed["data"]["meta"]["missing_on_disk"], 0)
 
         status, metadata = self.request(
             "/api/get_card_attachment",

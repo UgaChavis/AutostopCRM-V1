@@ -10,6 +10,7 @@ from minimal_kanban.models import Attachment
 from minimal_kanban.services import card_attachments, card_service
 from minimal_kanban.services.card_service import CardService
 from minimal_kanban.services.errors import ServiceError
+from minimal_kanban.storage import json_store
 from minimal_kanban.storage.json_store import JsonStore
 
 
@@ -108,6 +109,43 @@ class CardAttachmentPersistenceTests(CardServiceCase):
             files = self.service.get_card({"card_id": self.card_id})["card"]
         exists.assert_called_once()
         self.assertTrue(files["attachments"][0]["exists_on_disk"])
+
+    def test_file_list_reports_missing_files_without_opening_or_hashing_them(self) -> None:
+        original = self.state_file.read_bytes()
+        for present in (True, False):
+            if not present:
+                self.path.unlink()
+            with (
+                self.subTest(present=present),
+                patch.object(self.service, "_attachment_file_sha256") as hash_file,
+                patch.object(
+                    self.service,
+                    "_attachment_exists_on_disk",
+                    wraps=self.service._attachment_exists_on_disk,
+                ) as exists,
+            ):
+                result = self.service.list_card_attachments({"card_id": self.card_id})
+                self.assertEqual(result["meta"]["total"], 1)
+                self.assertIs(result["attachments"][0]["exists_on_disk"], present)
+                self.assertIs(result["card"]["attachments"][0]["exists_on_disk"], present)
+                self.assertEqual(result["meta"]["missing_on_disk"], int(not present))
+                self.assertNotIn("sha256", result["attachments"][0])
+                self.assertNotIn("stored_name", result["attachments"][0])
+                retried = not present and json_store._SNAPSHOT_REQUIRES_FILE_LOCK
+                self.assertEqual(exists.call_count, 2 if retried else 1)
+                hash_file.assert_not_called()
+                self.assertEqual(self.state_file.read_bytes(), original)
+
+    def test_file_list_never_counts_a_removed_attachment_as_a_missing_file(self) -> None:
+        self.service.remove_card_attachment(self.payload)
+        self.assertEqual(self.service.list_card_attachments(self.payload)["attachments"], [])
+        with patch.object(self.service, "_attachment_exists_on_disk") as exists:
+            history = self.service.list_card_attachments({**self.payload, "include_removed": True})
+        exists.assert_not_called()
+        self.assertEqual(history["meta"]["missing_on_disk"], 0)
+        self.assertTrue(history["attachments"][0]["removed"])
+        self.assertFalse(history["attachments"][0]["exists_on_disk"])
+        self.assertEqual(history["card"]["attachments"], [])
 
     def test_legacy_constant_imports_reexport_the_single_attachment_policy(self) -> None:
         names = [

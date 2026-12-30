@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from copy import deepcopy
 
 from ..models import normalize_actor_name, parse_datetime
+from ..storage import json_store
 from ..storage.json_store import StateFileCorruptedError
 from .errors import ServiceError
 from .operator_visibility import visible_audit_event_sources, visible_audit_events
@@ -190,28 +191,80 @@ def repair_order_response(
     )
 
 
-def get_readonly_repair_order(service, payload):
-    card_id = payload.get("card_id")
-    actor_name, _ = service._audit_identity(payload, default_source="ui")
+def read_card_with_file_status(service, card_id, render, *, check_files=True):
+    """Probe files without blocking a writer. Retry once if their metadata changed."""
     store = service._store
 
     def read():
         bundle = store._read_single_card_snapshot(card_id)
         card = service._find_card(bundle["cards"], card_id)
-        warnings = checked_card_warnings(bundle, card)
-        service._ensure_repair_order_state_supported(card)
-        return card, repair_order_response(
-            service, card, bundle["columns"], bundle["events"], actor_name, read_warnings=warnings
-        )
+        return card, render(bundle, card)
 
-    signature = store._repair_order_file_signature()
+    if not check_files:
+        return read()[1]
+    locked = json_store._SNAPSHOT_REQUIRES_FILE_LOCK
+    signature = None if locked else store._repair_order_file_signature()
     card, result = read()
-    # The attachment status check reads disk. A local removal or repair may
-    # have replaced state between capturing the card and checking its files.
-    if card.active_attachments() and signature != store._repair_order_file_signature():
+    if not card.active_attachments():
+        return result
+    # Files can disappear between the snapshot and the disk probe. In file-lock
+    # mode a stat signature is unreliable, so recheck a negative probe directly.
+    if locked:
+        retry = any(
+            not item.get("removed") and item.get("exists_on_disk") is False
+            for item in result["card"]["attachments"]
+        )
+    else:
+        retry = signature != store._repair_order_file_signature()
+    if retry:
         with service._lock:
             return read()[1]
     return result
+
+
+def get_readonly_repair_order(service, payload):
+    actor_name, _ = service._audit_identity(payload, default_source="ui")
+
+    def render(bundle, card):
+        warnings = checked_card_warnings(bundle, card)
+        service._ensure_repair_order_state_supported(card)
+        return repair_order_response(
+            service, card, bundle["columns"], bundle["events"], actor_name, read_warnings=warnings
+        )
+
+    return read_card_with_file_status(service, payload.get("card_id"), render)
+
+
+def list_card_attachment_metadata(service, card_id, *, include_removed):
+    def render(bundle, card):
+        bundle.require_card(card, include_attachments=True)
+        warnings = bundle.card_warnings(card) + bundle.card_link_warnings(card)
+        data = service._serialize_card(
+            card, bundle["events"], column_labels=service._column_labels(bundle["columns"])
+        )
+        # Use the very same stat result for the detailed list and the card.
+        available = {item["id"]: item["exists_on_disk"] for item in data["attachments"]}
+        items = []
+        for attachment in card.attachments:
+            if attachment.removed and not include_removed:
+                continue
+            item = service._attachment_agent_dict(card.id, attachment)
+            item["exists_on_disk"] = not attachment.removed and available.get(attachment.id, False)
+            items.append(item)
+        return {
+            **detached_card_response(data, warnings),
+            "attachments": items,
+            "meta": {
+                "card_id": card.id,
+                "include_removed": include_removed,
+                "total": len(items),
+                "missing_on_disk": sum(not exists for exists in available.values()),
+                "read_tool": "read_card_attachment",
+                "metadata_tool": "get_card_attachment",
+            },
+        }
+
+    return read_card_with_file_status(service, card_id, render)
 
 
 def detached_card_response(card, read_warnings):
