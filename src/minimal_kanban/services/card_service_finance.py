@@ -2732,51 +2732,52 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         return "\n".join(lines).strip()
 
     def _cash_journal_display_rows(self, entries: list[dict[str, object]]) -> list[dict[str, str]]:
-        rows: list[dict[str, str]] = []
-        used_ids: set[str] = set()
+        groups: dict[tuple[str, ...], list[dict[str, object]]] = {}
         for item in entries:
-            item_id = str(item.get("id") or "")
-            if item_id in used_ids:
+            if item.get("source_label") != "перемещение" or not item.get("id"):
                 continue
-            transfer_pair = self._cash_journal_transfer_pair(item, entries, used_ids)
-            if transfer_pair is not None:
-                source, target = transfer_pair
-                used_ids.update({str(source.get("id") or ""), str(target.get("id") or "")})
-                rows.append(self._cash_journal_transfer_row(source, target))
+            group = item.get("transfer_group_id")
+            related = item.get("related_transaction_id")
+            if group:
+                key = ("group", str(group))
+            elif related:
+                key = ("pair", *sorted((str(item["id"]), str(related))))
+            else:
                 continue
-            used_ids.add(item_id)
-            rows.append(self._cash_journal_operation_row(item))
-        return rows
+            groups.setdefault(key, []).append(item)
 
-    def _cash_journal_transfer_pair(
-        self,
-        item: dict[str, object],
-        entries: list[dict[str, object]],
-        used_ids: set[str],
-    ) -> tuple[dict[str, object], dict[str, object]] | None:
-        if item.get("source_label") != "перемещение":
-            return None
-        related_id = str(item.get("related_transaction_id") or "")
-        transfer_group_id = str(item.get("transfer_group_id") or "")
-        for candidate in entries:
-            candidate_id = str(candidate.get("id") or "")
-            if candidate_id in used_ids or candidate_id == str(item.get("id") or ""):
+        # Conflicting links or amounts must remain visible as separate postings.
+        peers = {}
+        for group_entries in groups.values():
+            if len(group_entries) != 2:
                 continue
-            if candidate.get("source_label") != "перемещение":
+            a, b = group_entries
+            if (
+                a["id"] == b["id"]
+                or a["direction"] == b["direction"]
+                or not a["amount_minor"]
+                or a["amount_minor"] != b["amount_minor"]
+                or (a.get("cashbox_id") and a["cashbox_id"] == b.get("cashbox_id"))
+                or (a.get("related_transaction_id") and a["related_transaction_id"] != b["id"])
+                or (b.get("related_transaction_id") and b["related_transaction_id"] != a["id"])
+            ):
                 continue
-            same_related = related_id and candidate_id == related_id
-            same_group = (
-                transfer_group_id
-                and str(candidate.get("transfer_group_id") or "") == transfer_group_id
-            )
-            if not same_related and not same_group:
+            peers[a["id"]] = b
+            peers[b["id"]] = a
+
+        rows: list[dict[str, str]] = []
+        used_ids = set()
+        for item in entries:
+            if item["id"] in used_ids:
                 continue
-            if candidate.get("direction") == item.get("direction"):
+            peer = peers.get(item["id"])
+            if peer is None:
+                rows.append(self._cash_journal_operation_row(item))
                 continue
-            source = item if item.get("direction") == "expense" else candidate
-            target = item if item.get("direction") == "income" else candidate
-            return source, target
-        return None
+            used_ids.add(peer["id"])
+            source, target = (item, peer) if item["direction"] == "expense" else (peer, item)
+            rows.append(self._cash_journal_transfer_row(source, target))
+        return rows
 
     def _cash_journal_transfer_row(
         self, source: dict[str, object], target: dict[str, object]

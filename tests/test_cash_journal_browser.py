@@ -4,6 +4,44 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class CashJournalBrowserTests(UiBrowserTestCase):
+    def test_transfers_require_consistent_links_and_unambiguous_legacy_peers(self):
+        self.load_board()
+        self.page.locator("#cashboxesButton").click()
+        self.page.locator("#cashboxesModal.is-open").wait_for()
+        self.page.locator("#cashboxJournalButton").click()
+        self.page.wait_for_function("state.cashboxJournalData?.meta?.schema_version")
+        visible = self.page.locator("#cashboxJournalText .cashbox-journal-operation-row")
+        item = {
+            "business_date": "2026-12-31",
+            "source_label": "перемещение",
+            "time_short": "19:00",
+            "amount_minor": 100,
+        }
+        out = dict(item, id="out", direction="expense", cashbox_name="A", note="Перемещение в B")
+        inc = dict(item, id="in", direction="income", cashbox_name="B", note="Перемещение из A")
+        linked = dict(out, transfer_group_id="g", related_transaction_id="in")
+        peer = dict(inc, transfer_group_id="g", related_transaction_id="out")
+        for entries, count in [
+            ([linked, peer], 1),
+            ([linked, dict(peer, amount_minor=200)], 2),
+            ([linked, dict(peer, related_transaction_id="another")], 2),
+            ([dict(linked, related_transaction_id="missing"), inc], 2),
+            ([out, dict(out, id="second"), inc], 3),
+            ([out, dict(inc, id="second"), inc], 3),
+            ([out, inc], 1),
+        ]:
+            for rows in (entries, entries[::-1]):
+                with self.subTest(entries=rows):
+                    self.page.evaluate(
+                        """entries => {
+                          state.cashboxJournalData.entries = entries;
+                          state.cashboxJournalData.days = [{key: entries[0].business_date}];
+                          document.querySelector('#cashboxJournalLedgerButton').click();
+                        }""",
+                        rows,
+                    )
+                    self.assertEqual(visible.count(), count)
+
     def test_transfer_pairs_and_period_filter(self):
         def entry(identifier, direction, date, cashbox, name, **extra):
             return {

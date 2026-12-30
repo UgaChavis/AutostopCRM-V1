@@ -146,6 +146,31 @@ class CashJournalPagesTests(CardServiceCase):
         self.assertEqual(first["totals"]["external_income_minor"], 0)
         self.assertEqual(first["totals"]["transfer_expense_minor"], 200)
 
+    def test_export_preserves_both_amounts_of_inconsistent_transfers(self):
+        for incoming, related in [(200, "out"), (100, "another")]:
+            with self.subTest(incoming=incoming, related=related):
+                self.seed(
+                    self.tx(
+                        "out",
+                        self.midnight,
+                        direction="expense",
+                        transfer_group_id="g",
+                        related_transaction_id="in",
+                    ),
+                    self.tx(
+                        "in",
+                        self.midnight,
+                        incoming,
+                        box="b",
+                        transfer_group_id="g",
+                        related_transaction_id=related,
+                    ),
+                )
+                journal = self.journal({"export_markdown": True})
+                self.assertNotIn("A → B", journal["markdown"])
+                for entry in self.journal({"page_size": 2})["entries"]:
+                    self.assertIn(f"| {entry['signed_amount_display']} |", journal["markdown"])
+
     def test_invalid_cursor_reset_after_update_and_period_expiration(self):
         old = self.tx("old", self.now - timedelta(days=90))
         new = self.tx("new", self.midnight)

@@ -137,7 +137,8 @@
 
     function cashJournalLegacyTransferPairMatches(item, candidate) {
       if (item?.source_label !== 'перемещение' || candidate?.source_label !== 'перемещение') return false;
-      if (candidate?.direction === item?.direction) return false;
+      if (candidate?.direction === item?.direction || item.id === candidate.id) return false;
+      if (item.cashbox_id && item.cashbox_id === candidate.cashbox_id) return false;
       const sameDate = cashJournalEntryDateKey(candidate) === cashJournalEntryDateKey(item);
       const sameTime = String(candidate?.time_short || '') === String(item?.time_short || '');
       const amountMinor = finiteNumber(item?.amount_minor);
@@ -157,49 +158,59 @@
       return Boolean(sourcePeer || targetPeer);
     }
 
-    function cashJournalFindTransferPair(item, entries, usedIds) {
-      const itemId = String(item?.id || '');
-      if (item?.source_label !== 'перемещение' || usedIds.has(itemId)) return null;
-      const relatedId = String(item?.related_transaction_id || '');
-      const transferGroupId = String(item?.transfer_group_id || '');
-      for (const candidate of entries) {
-        const candidateId = String(candidate?.id || '');
-        if (!candidateId || candidateId === itemId || usedIds.has(candidateId)) continue;
-        if (candidate?.source_label !== 'перемещение') continue;
-        const sameRelated = relatedId && candidateId === relatedId;
-        const sameGroup = transferGroupId && String(candidate?.transfer_group_id || '') === transferGroupId;
-        if (!sameRelated && !sameGroup) continue;
-        if (candidate?.direction === item?.direction) continue;
-        const source = item?.direction === 'expense' ? item : candidate;
-        const target = item?.direction === 'income' ? item : candidate;
-        return { source, target };
+    function cashJournalTransferBuckets(entries) {
+      const buckets = new Map();
+      const byItem = new Map();
+      for (const item of entries) {
+        if (item?.source_label !== 'перемещение' || !item.id) continue;
+        let key;
+        if (item.transfer_group_id) key = ['group', item.transfer_group_id];
+        else if (item.related_transaction_id) key = ['pair', ...[item.id, item.related_transaction_id].sort()];
+        else key = ['legacy', cashJournalEntryDateKey(item), item.time_short, item.amount_minor];
+        const token = JSON.stringify(key);
+        if (!buckets.has(token)) buckets.set(token, []);
+        const peers = buckets.get(token);
+        peers.push(item);
+        byItem.set(item, peers);
       }
-      const legacyCandidates = entries.filter((candidate) => {
-        const candidateId = String(candidate?.id || '');
-        if (!candidateId || candidateId === itemId || usedIds.has(candidateId)) return false;
-        return cashJournalLegacyTransferPairMatches(item, candidate);
-      });
+      return byItem;
+    }
+
+    function cashJournalTransferPeer(item, entries) {
+      if (!entries || entries.length < 2) return null;
+      if (item.transfer_group_id || item.related_transaction_id) {
+        if (entries.length !== 2) return null;
+        const other = entries[0] === item ? entries[1] : entries[0];
+        if (other.id === item.id || other.direction === item.direction
+            || other.amount_minor !== item.amount_minor || !item.amount_minor
+            || (item.cashbox_id && item.cashbox_id === other.cashbox_id)
+            || (item.related_transaction_id && item.related_transaction_id !== other.id)
+            || (other.related_transaction_id && other.related_transaction_id !== item.id)) return null;
+        return other;
+      }
+      // Never let row order resolve ambiguous legacy transfers.
+      const legacyCandidates = entries.filter(candidate => cashJournalLegacyTransferPairMatches(item, candidate));
       if (legacyCandidates.length === 1) {
-        const candidate = legacyCandidates[0];
-        const source = item?.direction === 'expense' ? item : candidate;
-        const target = item?.direction === 'income' ? item : candidate;
-        return { source, target };
+        const peer = legacyCandidates[0];
+        if (!entries.some(other => other !== item && cashJournalLegacyTransferPairMatches(peer, other))) return peer;
       }
       return null;
     }
 
     function cashJournalDisplayRows(entries) {
       const sourceEntries = Array.isArray(entries) ? entries : [];
+      const buckets = cashJournalTransferBuckets(sourceEntries);
       const rows = [];
       const usedIds = new Set();
       sourceEntries.forEach((item) => {
         const itemId = String(item?.id || '');
         if (itemId && usedIds.has(itemId)) return;
-        const transferPair = cashJournalFindTransferPair(item, sourceEntries, usedIds);
-        if (transferPair) {
-          if (transferPair.source?.id) usedIds.add(String(transferPair.source.id));
-          if (transferPair.target?.id) usedIds.add(String(transferPair.target.id));
-          rows.push({ kind: 'transfer', ...transferPair });
+        const peer = cashJournalTransferPeer(item, buckets.get(item));
+        if (peer) {
+          usedIds.add(itemId);
+          usedIds.add(String(peer.id));
+          const [source, target] = item.direction === 'expense' ? [item, peer] : [peer, item];
+          rows.push({ kind: 'transfer', source, target });
           return;
         }
         if (itemId) usedIds.add(itemId);
@@ -396,7 +407,7 @@
 
     function cashJournalDayCompactSummaryHtml(day) {
       const balanceMinor = finiteNumber(day?.balance_minor);
-      const operationCount = finiteNumber(day?.count, cashJournalDisplayRows(day?.entries || []).length);
+      const operationCount = finiteNumber(day?.count, day?.entries?.length || 0);
       const balanceText = String(day?.balance_display || cashJournalSignedAmountDisplay(balanceMinor));
       const sign = balanceMinor < 0 ? 'negative' : 'positive';
       return '<span data-balance-sign="' + escapeHtml(sign) + '">' + escapeHtml(balanceText) + ' · ' + escapeHtml(String(operationCount)) + ' оп.</span>';
