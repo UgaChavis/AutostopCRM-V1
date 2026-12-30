@@ -100,6 +100,44 @@ class ColdCardTests(CardServiceCase):
                 inputs(self.store, third.context_state)
                 self.assertEqual(digest.call_count, before + 2)
 
+    def test_search_reuses_only_the_verified_client_list_between_writes(self):
+        from unittest.mock import patch
+
+        from minimal_kanban.storage import readonly_context_snapshot as snapshots
+
+        self.enterContext(patch.object(snapshots.sys, "platform", "linux"))
+        self.service.create_client({"display_name": "Before"})
+        self.service.create_card({"title": "Initial"})
+        data = orjson.loads(self.state_file.read_bytes())
+
+        def read(previous=None):
+            raw = detached_context(
+                orjson.dumps(data), data, previous.context_state if previous else {}
+            )
+            source = snapshots.CommittedCardSource(self.store, raw, previous=previous)
+            with (
+                patch.object(self.store, "_committed_card_source", (None, None, source)),
+                patch.object(snapshots, "_input_digest", wraps=snapshots._input_digest) as digest,
+            ):
+                view = snapshots.build_search_snapshot(self.store, source.context_state)
+            checks = sum(call.args[0] is raw["clients"] for call in digest.call_args_list)
+            return source, view, checks
+
+        first, before, checks = read()
+        self.assertEqual(checks, 1)
+        data["cards"][0]["title"] = "Edited"
+        second, current, checks = read(first)
+        self.assertEqual(checks, 0)
+        self.assertEqual(current["cards"][0].title, "Edited")
+        data["clients"][0]["display_name"] = "After"
+        third, changed, checks = read(second)
+        self.assertEqual(checks, 1)
+        self.assertEqual(changed["clients"][0].display_name, "After")
+        self.assertEqual(before["clients"][0].display_name, "Before")
+        self.assertEqual(current["clients"][0].display_name, "Before")
+        self.assertEqual(read(third)[2], 0)
+        self.assertEqual(read()[2], 1)
+
     def test_private_indexes_follow_verified_rows_and_retire_changed_references(self):
         from minimal_kanban.storage.readonly_context_snapshot import CommittedCardSource
 
@@ -160,6 +198,13 @@ class ColdCardTests(CardServiceCase):
         saved = orjson.dumps(initial)
         committed = detached_context(saved, initial, first.context_state)
         second = snapshots.CommittedCardSource(self.store, committed, previous=first)
+        with (
+            patch.object(self.store, "_committed_card_source", (None, None, second)),
+            patch.object(snapshots, "_input_digest", wraps=snapshots._input_digest) as digest,
+        ):
+            inputs = snapshots._card_inputs(self.store, second.context_state)
+        self.assertEqual(inputs, snapshots._card_inputs(self.store, initial))
+        self.assertEqual(digest.call_count, 65)  # Columns and one changed batch.
         for index, domain in enumerate(domains):
             with (
                 self.subTest(domain=domain),

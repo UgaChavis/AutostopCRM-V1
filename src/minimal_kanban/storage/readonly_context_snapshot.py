@@ -78,11 +78,13 @@ def _safe_to_detach_shallow_json(value, *, source=None):
         pass
     else:
         return False
-    # Runtime and recursion checks above apply to every call. Only the tree
-    # walk is shared, within one detached and verified read-only generation.
+    # Runtime and recursion checks apply even when the tree was checked earlier.
     if source is not None and source.shallow_cards is value:
         return True
-    if not _is_shallow_json(value):
+    pending = value
+    if isinstance(source, CommittedCardSource) and source.context_state["cards"] is value:
+        pending = source.unchecked_cards
+    if not _is_shallow_json(pending):
         return False
     if source is not None:
         source.shallow_cards = value
@@ -520,9 +522,23 @@ class CommittedCardSource:
         # Reuse its private read indexes, never the prior projection cache.
         old = previous.context_state if previous is not None else {}
         self._cards = defaultdict(list)
-        self._clients = previous._clients if clients is old.get("clients") else _index(clients)
+        same_clients = clients is old.get("clients")
+        self._clients = previous._clients if same_clients else _index(clients)
+        self.client_digest = previous.client_digest if same_clients else None
+        # Detached JSON batches have no shared containers with newly decoded
+        # rows. Preserve the list level when checking depth on the changed rows.
+        old_cards = old.get("cards", ())
+        checked = previous is not None and previous.shallow_cards is old_cards
+        prior_keys = previous.card_inputs[1] if previous and previous.card_inputs else ()
+        self.unchecked_cards = [] if checked else cards
+        self.known_card_keys = {}
         self._positions = {}
         for position, card in enumerate(cards):
+            if position < len(old_cards) and card is old_cards[position]:
+                if prior_keys:
+                    self.known_card_keys[position] = prior_keys[position]
+            elif checked:
+                self.unchecked_cards.append(card)
             card_id = normalize_text(card.get("id"), limit=128)
             if card_id:
                 self._cards[card_id].append(card)
@@ -725,15 +741,20 @@ def _card_inputs(store, state):
     source = committed_source_for(store, state)
     if source is not None and source.card_inputs is not None:
         return source.card_inputs
+    known = source.known_card_keys if source is not None else {}
     try:
         inputs = (
             _input_digest(state.get("columns")),
-            tuple(_input_digest(row, native=source is not None) for row in rows),
+            tuple(
+                known.get(i) or _input_digest(row, native=source is not None)
+                for i, row in enumerate(rows)
+            ),
         )
     except (TypeError, ValueError, RecursionError):
         return None
     if source is not None:
         source.card_inputs = inputs
+        source.known_card_keys = {}
     return inputs
 
 
@@ -838,11 +859,20 @@ def read_locked_search_snapshot(store, domains):
     return snapshot
 
 
+def _client_input_digest(store, state):
+    source = committed_source_for(store, state)
+    if source is None:
+        return _input_digest(state.get("clients"))
+    if source.client_digest is None:
+        source.client_digest = _input_digest(state.get("clients"))
+    return source.client_digest
+
+
 @measure_timing("client_search_snapshot")
 def build_search_snapshot(store, state):
     card_inputs = _card_inputs(store, state)
     try:
-        digest = (_input_digest(state.get("clients")), card_inputs) if card_inputs else None
+        digest = (_client_input_digest(store, state), card_inputs) if card_inputs else None
     except (TypeError, ValueError, RecursionError):
         digest = None
     cached = store._search_snapshot

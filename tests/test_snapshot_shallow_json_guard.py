@@ -115,6 +115,39 @@ class SnapshotShallowJsonGuardTests(unittest.TestCase):
             self.assertTrue(check(rows, source=SimpleNamespace(shallow_cards=None)))
             self.assertEqual(walk.call_count, 4)
 
+    def test_verified_batches_skip_only_previously_checked_card_rows(self):
+        import orjson
+
+        from minimal_kanban.storage.committed_context import detached_context
+
+        store = FakeStore()
+        data = {"cards": [{"id": str(i)} for i in range(129)]}
+
+        def commit(previous=None):
+            state = detached_context(
+                orjson.dumps(data), data, previous.context_state if previous else {}
+            )
+            return snapshots.CommittedCardSource(store, state, previous=previous)
+
+        check = snapshots._safe_to_detach_shallow_json
+        first = commit()
+        self.assertTrue(check(first.context_state["cards"], source=first))
+        data["cards"][71]["payload"] = nested_containers(31)
+        second = commit(first)
+        rows = second.context_state["cards"]
+        with patch.object(snapshots, "_is_shallow_json", wraps=snapshots._is_shallow_json) as walk:
+            self.assertFalse(check(rows, source=second))
+            self.assertEqual(walk.call_args.args[0], rows[64:128])
+        unchecked = commit(second)
+        self.assertFalse(check(unchecked.context_state["cards"], source=unchecked))
+        data["cards"][71]["payload"] = nested_containers(30)
+        third = commit(second)
+        self.assertTrue(check(third.context_state["cards"], source=third))
+        self.assertFalse(check(rows, source=third))
+        fourth = commit(third)
+        with patch.object(self.runtime, "gettrace", lambda: True):
+            self.assertFalse(check(fourth.context_state["cards"], source=fourth))
+
     def test_shared_containers_and_cycles_require_deepcopy(self):
         shared_list = []
         shared_dict = {"value": 1}
