@@ -830,7 +830,7 @@
         if (!isCurrent()) return;
         const text = String(data?.markdown || data?.text || 'ЗА ВЫБРАННЫЙ ПЕРИОД ДВИЖЕНИЙ НЕТ.');
         const blob = new Blob([text.trim() + '\n'], { type: 'text/markdown;charset=utf-8' });
-        const fileName = 'cash-journal-' + new Date().toISOString().slice(0, 10) + '.md';
+        const fileName = 'cash-journal-' + cashJournalDateKey(new Date()) + '.md';
         triggerBlobDownload(blob, fileName);
         setStatus('ЖУРНАЛ СКАЧАН.', false);
       } catch (error) {

@@ -147,8 +147,12 @@ class CashJournalBrowserTests(UiBrowserTestCase):
             "ordinary synthetic income", self.page.locator("#cashboxJournalText").inner_text()
         )
         self.page.locator('[data-close="cashbox-journal"]').click()
+        session = self.context.new_cdp_session(self.page)
+        session.send("Emulation.setTimezoneOverride", {"timezoneId": "Asia/Krasnoyarsk"})
+        self.page.clock.set_fixed_time("2026-12-31T17:05:00Z")
         with self.page.expect_download() as download:
             self.page.locator("#cashboxJournalDownloadButton").click()
+        self.assertEqual(download.value.suggested_filename, "cash-journal-2027-01-01.md")
         self.assertEqual(
             download.value.path().read_text(encoding="utf-8"), journal["markdown"] + "\n"
         )
