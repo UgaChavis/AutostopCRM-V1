@@ -25,6 +25,7 @@ from ..repair_order import (
     RepairOrderRow,
     normalize_repair_order_payments,
 )
+from ..services.bundle_copy import detach
 from .json_store import (
     StateFileCorruptedError,
     _validate_cash_transaction_ids,
@@ -218,6 +219,17 @@ def _search_cards_before_retention(raw_cards, columns):
         raise StateFileCorruptedError("Исходная запись карточки повреждена.") from None
 
 
+def _detached_events(store, rows):
+    if not _safe_to_detach_shallow_json(rows):
+        return store._normalize_events({"events": deepcopy(rows)})[0]
+    # AuditEvent.from_dict builds a new model. Only details can retain mutable
+    # input, so copy that tree after applying the shared retention policy.
+    events, _ = store._normalize_events({"events": rows})
+    for event in events:
+        event.details = detach(event.details, {})
+    return events
+
+
 class ReadonlyContextSnapshot(dict):
     def __init__(
         self,
@@ -260,7 +272,7 @@ class ReadonlyContextSnapshot(dict):
             and len(self._raw_events) <= AUDIT_EVENT_RETENTION_LIMIT
         ):
             return committed[2].events_for_card(store, card_id)
-        events, _ = store._normalize_events({"events": deepcopy(self._raw_events)})
+        events = _detached_events(store, self._raw_events)
         return [event for event in events if event.card_id == card_id]
 
     def profile_client_candidates(self, store, requested_id):
@@ -609,8 +621,7 @@ class CommittedCardSource:
         return snapshot
 
     def events_for_card(self, store, card_id):
-        rows = deepcopy(self._events_by_card.get(card_id, []))
-        return store._normalize_events({"events": rows})[0]
+        return _detached_events(store, self._events_by_card.get(card_id, []))
 
     def for_card(self, store, requested_id):
         key = str(requested_id) if requested_id else ""
@@ -1058,11 +1069,7 @@ def build_context_snapshot(
         else:
             profile_clients = raw_clients
     stickies = store._normalize_stickies(state)[0] if "stickies" in domains else []
-    events = (
-        store._normalize_events({"events": deepcopy(state.get("events", []))})[0]
-        if "events" in domains
-        else []
-    )
+    events = _detached_events(store, state.get("events", [])) if "events" in domains else []
     settings = store._normalize_settings(state)[0] if "settings" in domains else {}
     if domains == ("client_search", "clients"):
         # The compact client list never uses or indexes historical events.
