@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import os
 import unittest
-from datetime import UTC, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import patch
 
 if __package__:
@@ -157,6 +157,29 @@ class ModelsTests(unittest.TestCase):
         )
 
         self.assertEqual(card.deadline_total_seconds, 31_536_000)
+
+    def test_card_timer_fields_describe_one_instant_across_expiry(self) -> None:
+        deadline = datetime(2027, 1, 1, tzinfo=UTC)
+        card = Card.from_dict(
+            {
+                "id": "timer-boundary",
+                "deadline_timestamp": deadline.isoformat(),
+                "deadline_total_seconds": 100,
+            }
+        )
+        for compact in (False, True):
+            with self.subTest(compact=compact):
+                clock = [deadline - timedelta(seconds=1)] + [deadline] * 10
+                with patch("minimal_kanban.models.utc_now", side_effect=clock):
+                    data = card.to_dict(compact=compact)
+                self.assertEqual(data["remaining_seconds"], 1)
+                self.assertEqual(data["status"], "critical")
+                self.assertEqual(data["remaining_ratio"], 0.01)
+                self.assertEqual(data["deadline_progress_ratio"], 0.99)
+                self.assertEqual(data["deadline_progress_bucket"], 19)
+                self.assertEqual(data["deadline_heat_color"], deadline_heat_color_for_bucket(19))
+                self.assertTrue(data["is_blinking"])
+                self.assertEqual(card.to_dict(deadline, compact=compact)["status"], "expired")
 
     def test_card_timer_state_defaults_legacy_to_running_and_supports_inactive(self) -> None:
         legacy = Card.from_dict({"id": "legacy-card", "title": "Старый таймер"})

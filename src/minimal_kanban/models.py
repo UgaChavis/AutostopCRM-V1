@@ -1024,6 +1024,18 @@ def deadline_heat_glow_color_for_bucket(bucket: int) -> str:
     return _rgb_to_rgba(deadline_heat_rgb_for_bucket(bounded_bucket), 0.04 + (ratio * 0.24))
 
 
+# The palette depends only on the 21 progress steps, never on a card or viewer.
+_DEADLINE_PALETTE = tuple(
+    (
+        deadline_heat_color_for_bucket(bucket),
+        deadline_heat_border_color_for_bucket(bucket),
+        deadline_heat_ring_color_for_bucket(bucket),
+        deadline_heat_glow_color_for_bucket(bucket),
+    )
+    for bucket in range(DEADLINE_HEAT_BUCKET_COUNT + 1)
+)
+
+
 def format_remaining_seconds(seconds: int) -> str:
     total_seconds = _normalize_non_negative_seconds(seconds)
     days, remainder = divmod(total_seconds, 24 * 3600)
@@ -1774,6 +1786,14 @@ class ClientProfile:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class _TimerReading:
+    remaining: int
+    ratio: float
+    status: Status
+    blinking: bool
+
+
 @dataclass(slots=True)
 class Card:
     id: str
@@ -1879,20 +1899,33 @@ class Card:
             reference_time = utc_now()
         return max(0, int((self.deadline_datetime() - reference_time).total_seconds()))
 
-    def remaining_ratio(self, reference_time: datetime | None = None) -> float:
+    def _timer_reading(self, reference_time: datetime | None) -> _TimerReading:
         if not self.timer_is_running():
-            return 1.0
+            return _TimerReading(0, 1.0, "ok", False)
+        remaining = self.remaining_seconds(reference_time)
+        if remaining <= 0:
+            return _TimerReading(0, 0.0, "expired", True)
         total = _normalize_positive_seconds(
             self.deadline_total_seconds, default=DEFAULT_DEADLINE_TOTAL_SECONDS
         )
-        return self.remaining_seconds(reference_time) / total
+        ratio = remaining / total
+        status: Status = "ok"
+        if ratio <= CRITICAL_THRESHOLD_RATIO:
+            status = "critical"
+        elif ratio <= WARNING_THRESHOLD_RATIO:
+            status = "warning"
+        return _TimerReading(remaining, ratio, status, ratio <= BLINK_THRESHOLD_RATIO)
 
-    def deadline_progress_ratio(self, reference_time: datetime | None = None) -> float:
+    def remaining_ratio(self, reference_time: datetime | None = None) -> float:
+        return self._timer_reading(reference_time).ratio
+
+    def _deadline_progress(self, remaining: int) -> float:
         if not self.timer_is_running():
             return 0.0
-        return calculate_deadline_progress_ratio(
-            self.remaining_seconds(reference_time), self.deadline_total_seconds
-        )
+        return calculate_deadline_progress_ratio(remaining, self.deadline_total_seconds)
+
+    def deadline_progress_ratio(self, reference_time: datetime | None = None) -> float:
+        return self._deadline_progress(self.remaining_seconds(reference_time))
 
     def deadline_progress_bucket(self, reference_time: datetime | None = None) -> int:
         return calculate_deadline_progress_bucket(self.deadline_progress_ratio(reference_time))
@@ -1913,28 +1946,13 @@ class Card:
         return deadline_heat_glow_color_for_bucket(self.deadline_progress_bucket(reference_time))
 
     def status(self, reference_time: datetime | None = None) -> Status:
-        if not self.timer_is_running():
-            return "ok"
-        remaining = self.remaining_seconds(reference_time)
-        if remaining <= 0:
-            return "expired"
-        remaining_ratio = self.remaining_ratio(reference_time)
-        if remaining_ratio <= CRITICAL_THRESHOLD_RATIO:
-            return "critical"
-        if remaining_ratio <= WARNING_THRESHOLD_RATIO:
-            return "warning"
-        return "ok"
+        return self._timer_reading(reference_time).status
 
     def indicator(self, reference_time: datetime | None = None) -> Indicator:
         return indicator_from_status(self.status(reference_time))
 
     def is_blinking(self, reference_time: datetime | None = None) -> bool:
-        if not self.timer_is_running():
-            return False
-        remaining = self.remaining_seconds(reference_time)
-        if remaining <= 0:
-            return True
-        return self.remaining_ratio(reference_time) <= BLINK_THRESHOLD_RATIO
+        return self._timer_reading(reference_time).blinking
 
     def active_attachments(self) -> list[Attachment]:
         return [attachment for attachment in self.attachments if not attachment.removed]
@@ -2048,11 +2066,10 @@ class Card:
         viewer_username: str | None = None,
         compact: bool = False,
     ) -> dict:
-        remaining = self.remaining_seconds(reference_time)
-        status = self.status(reference_time)
-        remaining_ratio = self.remaining_ratio(reference_time)
-        deadline_progress_ratio = self.deadline_progress_ratio(reference_time)
-        deadline_progress_bucket = self.deadline_progress_bucket(reference_time)
+        timer = self._timer_reading(reference_time)
+        deadline_progress_ratio = self._deadline_progress(timer.remaining)
+        deadline_progress_bucket = calculate_deadline_progress_bucket(deadline_progress_ratio)
+        color, border, ring, glow = _DEADLINE_PALETTE[deadline_progress_bucket]
         attachments = self.attachments if include_removed_attachments else self.active_attachments()
         vehicle_display = self.vehicle_display()
         normalized_description = " ".join(
@@ -2086,27 +2103,21 @@ class Card:
             "signal_timestamp": self.deadline_timestamp,
             "timer_state": self.timer_state,
             "timer_active": self.timer_is_running(),
-            "remaining_seconds": remaining,
-            "remaining_ratio": remaining_ratio,
-            "remaining_display": format_remaining_seconds(remaining),
+            "remaining_seconds": timer.remaining,
+            "remaining_ratio": timer.ratio,
+            "remaining_display": format_remaining_seconds(timer.remaining),
             "deadline_progress_ratio": deadline_progress_ratio,
             "deadline_progress_percent": int(round(deadline_progress_ratio * 100)),
             "deadline_progress_bucket": deadline_progress_bucket,
             "deadline_progress_step_percent": deadline_progress_bucket
             * DEADLINE_HEAT_BUCKET_STEP_PERCENT,
-            "deadline_heat_color": deadline_heat_color_for_bucket(deadline_progress_bucket),
-            "deadline_heat_border_color": deadline_heat_border_color_for_bucket(
-                deadline_progress_bucket
-            ),
-            "deadline_heat_ring_color": deadline_heat_ring_color_for_bucket(
-                deadline_progress_bucket
-            ),
-            "deadline_heat_glow_color": deadline_heat_glow_color_for_bucket(
-                deadline_progress_bucket
-            ),
-            "status": status,
-            "indicator": indicator_from_status(status),
-            "is_blinking": self.is_blinking(reference_time),
+            "deadline_heat_color": color,
+            "deadline_heat_border_color": border,
+            "deadline_heat_ring_color": ring,
+            "deadline_heat_glow_color": glow,
+            "status": timer.status,
+            "indicator": indicator_from_status(timer.status),
+            "is_blinking": timer.blinking,
             "tags": self.tag_labels(),
             "tag_items": self.tag_items(),
             "attachment_count": len(self.active_attachments()),
