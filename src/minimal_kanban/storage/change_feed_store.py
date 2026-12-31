@@ -1330,6 +1330,9 @@ class ChangeFeedStore:
                     state=state,
                     audit_covered_entities=covered,
                     ordinal=ordinal,
+                    # Full writes and legacy repairs may change content without
+                    # advancing timestamps. Only the cached writer supplies hints.
+                    incremental=source_signatures is not None,
                     source_signatures=source_signatures,
                     card_projection_cache=card_projection_cache,
                 )

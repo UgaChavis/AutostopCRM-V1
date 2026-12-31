@@ -248,6 +248,53 @@ class ChangeFeedStorageContractTests(ChangeFeedTestCase):
             self.feed_database_bytes(),
         )
 
+    def test_full_card_write_with_unchanged_timestamp_publishes_before_restart(self) -> None:
+        service = CardService(self.store, self.logger)
+        card_id = service.create_card({"title": "Before import"})["card"]["id"]
+        before = len(self.store.change_feed_store.raw_events_for_test())
+        cards = self.store.read_cards()
+        card = next(item for item in cards if item.id == card_id)
+        stamp = card.updated_at
+        card.title = "After import"
+        self.store.write_cards(cards)
+        saved = json.loads(self.state_file.read_bytes())
+        updated = next(item for item in saved["cards"] if item["id"] == card_id)
+        self.assertEqual((updated["title"], updated["updated_at"]), (card.title, stamp))
+
+        rows = self.store.change_feed_store.raw_events_for_test()
+        self.assertEqual(
+            [(row["entity_type"], row["entity_id"], row["change_type"]) for row in rows[before:]],
+            [("card", card_id, "update")],
+        )
+        reopened = JsonStore(self.state_file, logger=self.logger)
+        self.addCleanup(reopened.change_feed_store.close)
+        reopened.read_bundle()
+        self.assertEqual(rows, reopened.change_feed_store.raw_events_for_test())
+
+    def test_legacy_client_normalization_keeps_feed_current_across_restart(self) -> None:
+        state = json.loads(self.state_file.read_bytes())
+        stamp = utc_now_iso()
+        state["clients"] = [
+            {"id": "legacy", "display_name": "Client", "created_at": stamp, "updated_at": stamp}
+        ]
+        path = self.base_dir / "legacy" / "state.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps(state), encoding="utf-8")
+        store = JsonStore(path, logger=self.logger)
+        self.addCleanup(store.change_feed_store.close)
+        store.read_bundle()
+        normalized = json.loads(path.read_bytes())["clients"][0]
+        self.assertEqual(normalized["updated_at"], stamp)
+        self.assertNotEqual(normalized, state["clients"][0])
+        rows = store.change_feed_store.raw_events_for_test()
+        self.assertEqual(
+            [row["change_type"] for row in rows if row["entity_type"] == "client"], ["update"]
+        )
+        reopened = JsonStore(path, logger=self.logger)
+        self.addCleanup(reopened.change_feed_store.close)
+        reopened.read_bundle()
+        self.assertEqual(rows, reopened.change_feed_store.raw_events_for_test())
+
     def test_durable_outbox_recovery_commits_only_matching_state_fingerprint(self) -> None:
         path = self.base_dir / "outbox.sqlite3"
         store = ChangeFeedStore(path)
