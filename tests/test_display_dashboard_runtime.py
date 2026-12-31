@@ -265,6 +265,32 @@ class DisplayDashboardRuntimeTests(unittest.TestCase):
             """
         )
 
+    def test_freshness_and_message_follow_the_report_timezone(self) -> None:
+        self._run_node(
+            r"""
+              await drainMicrotasks();
+              const generated = '2027-01-01T00:05:00+07:00';
+              const message = {body_html:'<p>QA</p>', updated_at:'2026-12-31T17:03:00Z'};
+              respond(0, generated, message);
+              await drainMicrotasks();
+              assert.match(elements.updatedAt.textContent, /00:05$/);
+              assert.match(elements.messageBoardMeta.textContent, /^01\.01.*00:03/);
+
+              const api = window.__AUTOSTOP_DISPLAY_DASHBOARD__;
+              const data = makeData(generated, message);
+              api.render({...data, timezone:'Europe/Moscow'});
+              assert.match(elements.updatedAt.textContent, /20:05$/);
+              assert.match(elements.messageBoardMeta.textContent, /^31\.12.*20:03/);
+
+              api.render({...data, timezone:'bad/zone'});
+              assert.equal(elements.updatedAt.textContent, 'ДАННЫЕ ОБНОВЛЕНЫ');
+              assert.equal(elements.messageBoardMeta.textContent, 'ОБНОВЛЕНО');
+              api.render({...data, generated_at:null, message_board:{...message, updated_at:null}});
+              assert.equal(elements.updatedAt.textContent, 'ДАННЫЕ ОБНОВЛЕНЫ');
+              assert.equal(elements.messageBoardMeta.textContent, 'ОБНОВЛЕНО');
+            """
+        )
+
     def test_unchanged_payload_updates_freshness_without_rerendering_charts(self) -> None:
         self._run_node(
             r"""

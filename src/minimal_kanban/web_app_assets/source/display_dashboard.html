@@ -575,7 +575,20 @@
         state.messageImageUrls.clear();
       }
 
-      async function renderMessageBoard(messageBoard) {
+      function dashboardTime(value, timeZone, withDate = false) {
+        if (!value || !timeZone) return '';
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return '';
+        const fields = { timeZone, hour: '2-digit', minute: '2-digit' };
+        if (withDate) Object.assign(fields, { day: '2-digit', month: '2-digit' });
+        try {
+          return new Intl.DateTimeFormat('ru-RU', fields).format(date);
+        } catch {
+          return '';
+        }
+      }
+
+      async function renderMessageBoard(messageBoard, timeZone) {
         const renderToken = ++state.messageRenderToken;
         const message = messageBoard && typeof messageBoard === 'object' ? messageBoard : {};
         const bodyHtml = String(message.body_html || '').trim();
@@ -585,14 +598,12 @@
         els.messageBoardContent.innerHTML = bodyHtml;
         els.messageBoard.dataset.hasText = bodyHtml ? 'true' : 'false';
         els.messageBoard.dataset.hasImages = imageIds.length ? 'true' : 'false';
-        const updatedAt = new Date(message.updated_at);
+        const updatedAt = dashboardTime(message.updated_at, timeZone, true);
         const updatedBy = String(message.updated_by || '').trim();
         els.messageBoardMeta.textContent = !bodyHtml && !imageIds.length
           ? 'СООБЩЕНИЙ ПОКА НЕТ'
           : [
-            Number.isNaN(updatedAt.getTime())
-              ? 'ОБНОВЛЕНО'
-              : updatedAt.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }),
+            updatedAt || 'ОБНОВЛЕНО',
             updatedBy,
           ].filter(Boolean).join(' · ').toUpperCase();
 
@@ -673,16 +684,14 @@
       function render(data) {
         state.data = data;
         els.accessState.hidden = true;
-        const generated = new Date(data.generated_at);
-        els.updatedAt.textContent = Number.isNaN(generated.getTime())
-          ? 'ДАННЫЕ ОБНОВЛЕНЫ'
-          : 'ОБНОВЛЕНО · ' + generated.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+        const generated = dashboardTime(data.generated_at, data.timezone);
+        els.updatedAt.textContent = generated ? 'ОБНОВЛЕНО · ' + generated : 'ДАННЫЕ ОБНОВЛЕНЫ';
         setStatus('АКТУАЛЬНО');
 
         const signature = dashboardRenderSignature(data);
         if (signature === state.renderSignature) return false;
         state.renderSignature = signature;
-        void renderMessageBoard(data.message_board);
+        void renderMessageBoard(data.message_board, data.timezone);
         renderWeeks(data.weeks);
         els.averageNote.textContent = 'СРЕДНЕЕ ЗА 3 НЕДЕЛИ · ' + money(data.completed_week_average);
         els.dashboard.dataset.ready = 'false';

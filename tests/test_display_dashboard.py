@@ -126,6 +126,16 @@ class DisplayDashboardServiceTests(unittest.TestCase):
         self.assertEqual([item["is_current"] for item in weeks], [False, False, False, True])
         self.assertEqual(weeks[-1]["date_to"], "2026-07-20")
 
+    def test_dashboard_uses_the_business_timezone_for_its_clock_and_label(self) -> None:
+        current = datetime.fromisoformat("2026-12-31T17:05:00+00:00")
+        with (
+            patch.dict("os.environ", AUTOSTOPCRM_BUSINESS_TIMEZONE="Europe/Moscow"),
+            patch("minimal_kanban.models.utc_now", return_value=current),
+        ):
+            data = self.service.get_display_dashboard()
+        self.assertEqual(data["timezone"], "Europe/Moscow")
+        self.assertEqual(data["generated_at"], "2026-12-31T20:05:00+03:00")
+
     def test_dashboard_v3_contains_default_message_board_and_no_payroll_data(self) -> None:
         fixed_now = datetime(2026, 7, 24, 21, 0, tzinfo=business_timezone())
         self.service.save_employee(
@@ -441,7 +451,9 @@ class DisplayDashboardWebContractTests(unittest.TestCase):
         self.assertIn("Доска механиков", DISPLAY_DASHBOARD_HTML)
         self.assertIn("Валовая выручка · 4 недели", DISPLAY_DASHBOARD_HTML)
         self.assertIn('class="message-board__content"', DISPLAY_DASHBOARD_HTML)
-        self.assertIn("renderMessageBoard(data.message_board)", DISPLAY_DASHBOARD_HTML)
+        self.assertIn(
+            "renderMessageBoard(data.message_board, data.timezone)", DISPLAY_DASHBOARD_HTML
+        )
         self.assertIn("/api/shared_file?file_id=", DISPLAY_DASHBOARD_HTML)
         self.assertIn("URL.revokeObjectURL", DISPLAY_DASHBOARD_HTML)
         self.assertIn("headers: requestHeaders()", DISPLAY_DASHBOARD_HTML)

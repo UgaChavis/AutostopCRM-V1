@@ -16,7 +16,6 @@ from ..models import Card, business_timezone, parse_business_datetime
 from ..repair_order import REPAIR_ORDER_STATUS_CLOSED
 
 DASHBOARD_VISIBLE_FIELD = "dashboard_visible"
-DISPLAY_DASHBOARD_TIMEZONE = "Asia/Krasnoyarsk"
 DISPLAY_DASHBOARD_WEEKS = 4
 DISPLAY_DASHBOARD_MESSAGE_KEY = "display_dashboard_message"
 DISPLAY_DASHBOARD_MESSAGE_SCHEMA = "display_dashboard_message.v1"
@@ -162,7 +161,7 @@ class CardServiceDashboardMixin:
             return {
                 "schema_version": "display_dashboard.v3",
                 "generated_at": local_now.isoformat(),
-                "timezone": DISPLAY_DASHBOARD_TIMEZONE,
+                "timezone": str(local_now.tzinfo),
                 "message_board": self._normalized_display_dashboard_message(
                     bundle["settings"].get(DISPLAY_DASHBOARD_MESSAGE_KEY)
                 ),
