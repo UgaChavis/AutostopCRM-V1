@@ -20,8 +20,8 @@ class CashCancellationIntegrityTests(CardServiceCase):
         self.first = self.service.create_cashbox({"name": "Synthetic first"})["cashbox"]
         self.second = self.service.create_cashbox({"name": "Synthetic second"})["cashbox"]
 
-    def _cancel_transfer(self) -> dict:
-        transferred = self.service.create_cashbox_transfer(
+    def _transfer(self) -> dict:
+        return self.service.create_cashbox_transfer(
             {
                 "from_cashbox_id": self.first["id"],
                 "to_cashbox_id": self.second["id"],
@@ -29,6 +29,9 @@ class CashCancellationIntegrityTests(CardServiceCase):
                 "note": "Synthetic transfer",
             }
         )
+
+    def _cancel_transfer(self) -> dict:
+        transferred = self._transfer()
         return self.service.cancel_cash_transaction(
             {
                 "transaction_id": transferred["source_transaction"]["id"],
@@ -36,6 +39,114 @@ class CashCancellationIntegrityTests(CardServiceCase):
                 "reason": "Synthetic cancellation",
             }
         )
+
+    def test_both_cancellations_reject_incomplete_or_inconsistent_transfers(self) -> None:
+        self._transfer()
+        bundle = self.store.read_bundle()
+        first, second = sorted(bundle["cash_transactions"], key=lambda item: item.direction)
+        third = replace(second, id="third-leg", registration_seq=0)
+        cases = {
+            "note only": [
+                replace(item, transfer_group_id="", related_transaction_id="")
+                for item in (first, second)
+            ],
+            "incoming only": [
+                replace(first, transfer_group_id="", related_transaction_id="", note="Imported"),
+                second,
+            ],
+            "incoming alias": [
+                replace(first, transfer_group_id="", related_transaction_id="", note="Imported"),
+                replace(second, related_transaction_id=first.to_dict()["short_id"].lower()),
+            ],
+            "other group": [first, replace(second, transfer_group_id="other")],
+            "peer already reversed": [
+                first,
+                second,
+                replace(
+                    third,
+                    transfer_group_id="",
+                    transaction_kind="cashbox_cancellation",
+                    related_transaction_id=second.to_dict()["short_id"],
+                ),
+            ],
+            "missing peer": [first],
+            "unknown id": [replace(first, related_transaction_id="missing"), second],
+            "wrong return id": [first, replace(second, related_transaction_id="other")],
+            "self": [replace(first, related_transaction_id=first.id), second],
+            "extra leg": [first, second, third],
+            "same box": [
+                first,
+                replace(
+                    second, cashbox_id=first.cashbox_id, created_at="2000-01-01T00:00:00+00:00"
+                ),
+            ],
+            "same direction": [first, replace(second, direction=first.direction)],
+            "amount": [first, replace(second, amount_minor=second.amount_minor + 1)],
+            "cancelled": [first, replace(second, transaction_kind="cashbox_cancelled")],
+        }
+        for case, rows in cases.items():
+            for cancel in (
+                self.service.cancel_cash_transaction,
+                self.service.cancel_last_cash_transaction,
+            ):
+                with self.subTest(case=case, cancel=cancel.__name__):
+                    self.store.write_bundle(**{**bundle, "cash_transactions": rows})
+                    before = self.state_file.read_bytes()
+                    other = self.service.get_cashbox({"cashbox_id": rows[-1].cashbox_id})
+                    with self.assertRaises(ServiceError) as caught:
+                        cancel(
+                            {
+                                "cashbox_id": first.cashbox_id,
+                                "transaction_id": first.id,
+                                "expected_related_cashbox_updated_at": other["cashbox"][
+                                    "updated_at"
+                                ],
+                                "reason": "Synthetic cancellation",
+                            }
+                        )
+                    self.assertIn(
+                        caught.exception.code,
+                        {
+                            "cashbox_transfer_pair_required",
+                            "cashbox_transfer_pair_mismatch",
+                            "validation_error",
+                        },
+                    )
+                    self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_legacy_cancel_uses_transfer_links_even_if_note_changed(self) -> None:
+        self._transfer()
+        bundle = self.store.read_bundle()
+        rows = [replace(item, note="Imported") for item in bundle["cash_transactions"]]
+        self.store.write_bundle(**{**bundle, "cash_transactions": rows})
+        result = self.service.cancel_last_cash_transaction({"cashbox_id": self.second["id"]})
+        self.assertTrue(result["meta"]["cancelled_pair"])
+        self.assertEqual(self.store.read_bundle()["cash_transactions"], [])
+
+    def test_reversal_accepts_an_unambiguous_group_without_ids_and_short_ids(self) -> None:
+        transferred = self._transfer()
+        bundle = self.store.read_bundle()
+        first, second = sorted(bundle["cash_transactions"], key=lambda item: item.direction)
+        for alias in (False, True):
+            with self.subTest(alias=alias):
+                rows = [
+                    replace(
+                        item, related_transaction_id=other.to_dict()["short_id"] if alias else ""
+                    )
+                    for item, other in ((first, second), (second, first))
+                ]
+                self.store.write_bundle(**{**bundle, "cash_transactions": rows})
+                result = self.service.cancel_cash_transaction(
+                    {
+                        "transaction_id": first.id,
+                        "expected_related_cashbox_updated_at": transferred["to_cashbox"][
+                            "updated_at"
+                        ],
+                        "reason": "Synthetic cancellation",
+                    }
+                )
+                self.assertTrue(result["meta"]["cancelled_pair"])
+                self.assertEqual(len(self.store.read_bundle()["cash_transactions"]), 4)
 
     def _reject_legacy_cancel(self, cashbox_id: str) -> None:
         before = self.state_file.read_bytes()

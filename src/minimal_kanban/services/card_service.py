@@ -7144,10 +7144,6 @@ class CardService(
         loose = [item for item in cashboxes if matches(item, exact=False)]
         return loose[0] if loose else None
 
-    def _is_cashbox_transfer_transaction(self, transaction: CashTransaction) -> bool:
-        note = normalize_text(transaction.note, default="", limit=240).casefold()
-        return note.startswith("перемещение в ") or note.startswith("перемещение из ")
-
     def _find_repair_order_payment_by_cash_transaction(
         self,
         cards: list[Card],

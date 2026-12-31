@@ -1002,7 +1002,11 @@ unrelated password or employee-binding changes do not conflict.
 - `cancel_cash_transaction` preserves the original transaction and creates
   audited reversal rows; paired transfer movements are reversed together.
   The legacy `cancel_last_cash_transaction` still removes an ordinary latest
-  movement, but rejects cancelled movements and reversal rows. Internal
+  movement, but rejects cancelled movements and reversal rows. Both commands
+  require a single transfer pair in different cashboxes with equal amounts,
+  opposite directions and consistent references. A legacy transfer note alone
+  requires manual review. Only reversal may infer an absent link from a
+  unique group. A conflicting link always blocks cancellation. Internal
   transfers and their reversals stay excluded from external journal turnover.
 - [Постраничный журнал и проверка ревизии](#постраничный-кассовый-журнал)
 - The optional desktop `get_cashbox?view=workspace` read requires the same

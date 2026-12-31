@@ -59,8 +59,6 @@ class CardServicePaymentLinksMixin:
             transaction.direction != "income"
             or transaction.amount_minor != amount_minor
             or transaction.cashbox_id != payment.cashbox_id
-            or transaction.transfer_group_id
-            or transaction.related_transaction_id
             or self._is_cashbox_transfer_transaction(transaction)
             or normalize_text(transaction.transaction_kind, default="", limit=32).casefold()
             in {"cashbox_normalization", "salary_payout", "salary_advance"}

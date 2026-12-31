@@ -1581,24 +1581,9 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         transactions = bundle["cash_transactions"]
         cashboxes = bundle["cashboxes"]
         events = bundle["events"]
-        related_transaction = self._find_cash_transaction(
-            transactions, latest_transaction.related_transaction_id
+        related_transaction = self._cancellable_transfer_peer(
+            latest_transaction, transactions, require_link=True
         )
-        if (
-            related_transaction is None
-            or not latest_transaction.transfer_group_id
-            or latest_transaction.transfer_group_id != related_transaction.transfer_group_id
-        ):
-            self._fail(
-                "cashbox_transfer_pair_required",
-                "Перемещение можно отменить только целиком. Для legacy-перемещения без связки нужна ручная сверка.",
-                status_code=409,
-                details={
-                    "transaction_id": latest_transaction.id,
-                    "cashbox_id": cashbox.id,
-                    "related_transaction_id": latest_transaction.related_transaction_id,
-                },
-            )
         related_cashbox = self._find_cashbox(cashboxes, related_transaction.cashbox_id)
         related_rows = self._cashbox_transactions(transactions, related_cashbox.id)
         if not related_rows or related_rows[0].id != related_transaction.id:

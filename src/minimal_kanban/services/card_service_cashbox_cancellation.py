@@ -80,7 +80,7 @@ class CardServiceCashboxCancellationMixin:
                     status_code=403,
                 )
             self._ensure_cash_transaction_cancellable(transaction, transactions)
-            if transaction.transfer_group_id or transaction.related_transaction_id:
+            if self._is_cashbox_transfer_transaction(transaction):
                 return self._cancel_selected_cashbox_transfer_transaction(
                     bundle=bundle,
                     cashbox=cashbox,
@@ -235,25 +235,103 @@ class CardServiceCashboxCancellationMixin:
                 "Эта операция уже является отменой или уже отменена.",
                 details={"transaction_id": transaction.id},
             )
-        existing_cancellation = next(
-            (
+        short_id = model_helpers.short_entity_id(transaction.id, prefix="CT")
+        for item in transactions:
+            ref = item.related_transaction_id
+            if not ref or (
+                ref != transaction.id
+                and (
+                    ref.upper() != short_id
+                    or self._find_cash_transaction(transactions, ref) is not transaction
+                )
+            ):
+                continue
+            if (
+                normalize_text(item.transaction_kind, default="", limit=32).casefold()
+                == _CASH_TRANSACTION_KIND_CANCELLATION
+            ):
+                self._fail(
+                    "validation_error",
+                    "Эта операция уже отменена.",
+                    details={
+                        "transaction_id": transaction.id,
+                        "cancellation_transaction_id": item.id,
+                    },
+                )
+            # A lost outgoing link must not turn one side into a manual movement.
+            if (
+                not transaction.transfer_group_id
+                or item.transfer_group_id != transaction.transfer_group_id
+            ):
+                self._fail(
+                    "cashbox_transfer_pair_mismatch",
+                    "Связь между кассовыми движениями нарушена. Нужна ручная сверка.",
+                    status_code=409,
+                    details={"transaction_id": transaction.id, "related_transaction_id": item.id},
+                )
+
+    def _is_cashbox_transfer_transaction(self, transaction: CashTransaction) -> bool:
+        if transaction.transfer_group_id or transaction.related_transaction_id:
+            return True
+        note = normalize_text(transaction.note, default="", limit=240).casefold()
+        return note.startswith(("перемещение в ", "перемещение из "))
+
+    def _cancellable_transfer_peer(
+        self,
+        transaction: CashTransaction,
+        transactions: list[CashTransaction],
+        *,
+        require_link: bool,
+    ) -> CashTransaction:
+        group = transaction.transfer_group_id
+        peers = (
+            [
                 item
                 for item in transactions
-                if item.related_transaction_id == transaction.id
-                and normalize_text(item.transaction_kind, default="", limit=32).casefold()
-                == _CASH_TRANSACTION_KIND_CANCELLATION
-            ),
-            None,
+                if item.id != transaction.id and item.transfer_group_id == group
+            ]
+            if group
+            else []
         )
-        if existing_cancellation is not None:
+        if len(peers) != 1 or (require_link and not transaction.related_transaction_id):
             self._fail(
-                "validation_error",
-                "Эта операция уже отменена.",
+                "cashbox_transfer_pair_required",
+                "Перемещение можно отменить только целиком. Без однозначной пары нужна ручная сверка.",
+                status_code=409,
                 details={
                     "transaction_id": transaction.id,
-                    "cancellation_transaction_id": existing_cancellation.id,
+                    "cashbox_id": transaction.cashbox_id,
+                    "related_transaction_id": transaction.related_transaction_id,
+                    "transfer_group_id": group,
                 },
             )
+        peer = peers[0]
+        self._ensure_cash_transaction_cancellable(peer, transactions)
+        if (
+            peer.cashbox_id == transaction.cashbox_id
+            or peer.direction == transaction.direction
+            or peer.amount_minor != transaction.amount_minor
+            or any(
+                row.related_transaction_id
+                and self._find_cash_transaction(transactions, row.related_transaction_id)
+                is not other
+                for row, other in ((transaction, peer), (peer, transaction))
+            )
+        ):
+            self._fail(
+                "cashbox_transfer_pair_mismatch",
+                "Парные операции перемещения не совпадают. Нужна ручная сверка.",
+                status_code=409,
+                details={
+                    "transaction_id": transaction.id,
+                    "related_transaction_id": peer.id,
+                    "direction": transaction.direction,
+                    "related_direction": peer.direction,
+                    "amount_minor": transaction.amount_minor,
+                    "related_amount_minor": peer.amount_minor,
+                },
+            )
+        return peer
 
     def _cancel_selected_cashbox_transfer_transaction(
         self,
@@ -270,91 +348,9 @@ class CardServiceCashboxCancellationMixin:
         transactions = bundle["cash_transactions"]
         cashboxes = bundle["cashboxes"]
         events = bundle["events"]
-        related_transaction = self._find_cash_transaction(
-            transactions, transaction.related_transaction_id
+        related_transaction = self._cancellable_transfer_peer(
+            transaction, transactions, require_link=False
         )
-        if related_transaction is None and transaction.transfer_group_id:
-            group_peers = [
-                candidate
-                for candidate in transactions
-                if candidate.id != transaction.id
-                and candidate.transfer_group_id == transaction.transfer_group_id
-                and normalize_text(candidate.transaction_kind, default="", limit=32).casefold()
-                not in {
-                    _CASH_TRANSACTION_KIND_CANCELLED,
-                    _CASH_TRANSACTION_KIND_CANCELLATION,
-                }
-            ]
-            related_transaction = group_peers[0] if len(group_peers) == 1 else None
-        if (
-            related_transaction is None
-            or not transaction.transfer_group_id
-            or transaction.transfer_group_id != related_transaction.transfer_group_id
-        ):
-            self._fail(
-                "cashbox_transfer_pair_required",
-                "Перемещение можно отменить только целиком. Для legacy-перемещения без связки нужна ручная сверка.",
-                status_code=409,
-                details={
-                    "transaction_id": transaction.id,
-                    "cashbox_id": cashbox.id,
-                    "related_transaction_id": transaction.related_transaction_id,
-                    "transfer_group_id": transaction.transfer_group_id,
-                },
-            )
-        related_kind = normalize_text(
-            related_transaction.transaction_kind,
-            default="",
-            limit=32,
-        ).casefold()
-        if related_kind in {
-            _CASH_TRANSACTION_KIND_CANCELLED,
-            _CASH_TRANSACTION_KIND_CANCELLATION,
-        }:
-            self._fail(
-                "validation_error",
-                "Связанная операция уже является отменой или уже отменена.",
-                details={
-                    "transaction_id": transaction.id,
-                    "related_transaction_id": related_transaction.id,
-                },
-            )
-        related_existing_cancellation = next(
-            (
-                item
-                for item in transactions
-                if item.related_transaction_id == related_transaction.id
-                and item.transaction_kind == _CASH_TRANSACTION_KIND_CANCELLATION
-            ),
-            None,
-        )
-        if related_existing_cancellation is not None:
-            self._fail(
-                "validation_error",
-                "Связанная операция уже отменена.",
-                details={
-                    "transaction_id": transaction.id,
-                    "related_transaction_id": related_transaction.id,
-                    "related_cancellation_transaction_id": related_existing_cancellation.id,
-                },
-            )
-        if (
-            related_transaction.direction == transaction.direction
-            or related_transaction.amount_minor != transaction.amount_minor
-        ):
-            self._fail(
-                "cashbox_transfer_pair_mismatch",
-                "Парные операции перемещения не совпадают. Нужна ручная сверка.",
-                status_code=409,
-                details={
-                    "transaction_id": transaction.id,
-                    "related_transaction_id": related_transaction.id,
-                    "direction": transaction.direction,
-                    "related_direction": related_transaction.direction,
-                    "amount_minor": transaction.amount_minor,
-                    "related_amount_minor": related_transaction.amount_minor,
-                },
-            )
         related_cashbox = self._find_cashbox(cashboxes, related_transaction.cashbox_id)
         if attestation_run_id and not (
             related_cashbox.name.startswith(f"{attestation_run_id}-")
