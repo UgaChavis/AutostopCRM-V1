@@ -61,14 +61,14 @@ def _items(value: object) -> list[dict[str, Any]]:
     return [item for item in value if isinstance(item, dict)]
 
 
+# Reuse the stored projection format across rows. The encoder retains no row data.
+_PROJECTION_JSON = json.JSONEncoder(
+    ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+)
+
+
 def _digest(value: object) -> str:
-    payload = json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
+    payload = _PROJECTION_JSON.encode(value).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 
 
@@ -107,6 +107,11 @@ def _technical_id(value: object, *, fallback: str = "") -> str:
 
 
 def _without(payload: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    if type(payload) is dict and all(type(key) is str for key in payload):
+        content = payload.copy()
+        for key in keys:
+            content.pop(key, None)
+        return content
     excluded = set(keys)
     return {str(key): value for key, value in payload.items() if key not in excluded}
 
@@ -120,6 +125,8 @@ def _lifecycle(payload: Mapping[str, Any], *, removed_field: str = "") -> str:
 
 
 def _meaningful(value: object) -> bool:
+    if value is None or type(value) in (str, int, float, bool):
+        return bool(value)
     if isinstance(value, Mapping):
         return any(
             _meaningful(item)

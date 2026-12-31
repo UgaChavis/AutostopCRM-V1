@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import sys
 import tempfile
@@ -124,6 +126,31 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
             self.assertEqual([], state[table], table)
         self.assertIn(("seen-compacted", None), state["seen_sources"])
         self.assertIn(("committed_fingerprint", "target"), state["metadata"])
+
+    def test_projection_keeps_the_stored_json_format_and_source_fields(self) -> None:
+        nested = {"кириллица": ["e\u0301", "💡", "\n", 1e-8, 2**70, False, None]}
+        client = {"updated_at": "stamp", "meta": nested, "id": "c1", "vehicles": []}
+        expected = json.dumps(
+            {"id": "c1", "meta": nested}, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        entity = projection.project_crm_state({"clients": [client]})[("client", "c1")]
+        self.assertEqual(entity.digest, hashlib.sha256(expected).hexdigest())
+        self.assertEqual(client["updated_at"], "stamp")
+        self.assertEqual(client["vehicles"], [])
+        self.assertEqual(projection._without({1: "x", "id": "y"}, "id"), {"1": "x"})
+        with self.assertRaises(ValueError):
+            projection._digest({"value": float("nan")})
+
+    def test_empty_nested_values_do_not_create_phantom_card_entities(self) -> None:
+        profile = {"status": "set", "data": [None, "", False, 0, -0.0, {"payment_method": "cash"}]}
+        card = {"id": "a", "vehicle_profile": profile, "repair_order": {"works": []}}
+        state = {"cards": [card]}
+        for value in (None, 0, "", False, True, 1, -0.5, "0", " "):
+            with self.subTest(value=value):
+                profile["data"][-1]["note"] = value
+                entities = projection.project_crm_state(state)
+                self.assertEqual(("vehicle_profile", "a") in entities, bool(value))
+                self.assertNotIn(("repair_order", "a"), entities)
 
     def test_projection_reuses_empty_and_index_routes_without_sharing_content(self) -> None:
         state = {
