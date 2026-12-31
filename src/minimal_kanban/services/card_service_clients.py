@@ -35,7 +35,6 @@ from .card_service_client_search import (
     _prepared_search_variant,
     _required_search_terms,
 )
-from .operator_visibility import visible_audit_event_sources
 from .readonly_context_helpers import _least_retention_pressure, client_readonly_related_cards
 
 
@@ -707,6 +706,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                     events,
                     column_labels=self._column_labels(bundle["columns"]),
                     include_removed_attachments=True,
+                    operator_payload=payload,
                 ),
                 "client": self._serialize_client(client, cards, include_stats=True),
                 "meta": {
@@ -1021,6 +1021,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                     events,
                     column_labels=self._column_labels(bundle["columns"]),
                     include_removed_attachments=True,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "changed": changed,
@@ -1112,7 +1113,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             column_cards = [copy(item) for item in cards if item.column == card.column]
             self._store._normalize_card_positions(column_cards)
             card = next(item for item in column_cards if item.id == card.id)
-        events = visible_audit_event_sources(payload, bundle.events_for_card(self._store, card.id))
+        events = bundle.events_for_card(self._store, card.id)
         query = normalize_text(payload.get("query"), default="", limit=240)
         if not query:
             query = " ".join(
@@ -1140,6 +1141,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 events,
                 column_labels=self._column_labels(bundle["columns"]),
                 compact=True,
+                operator_payload=payload,
             ),
             "clients": result["clients"],
             "meta": {key: result["meta"][key] for key in ("query", "total", "returned")},

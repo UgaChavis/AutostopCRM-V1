@@ -365,6 +365,7 @@ class CardServiceInventoryMixin:
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {"row_index": row_index},
             }
@@ -534,6 +535,7 @@ class CardServiceInventoryMixin:
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
                 if card is not None
                 else None,

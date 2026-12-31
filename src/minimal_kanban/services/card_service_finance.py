@@ -1016,6 +1016,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                     events,
                     column_labels=self._column_labels(bundle["columns"]),
                     include_removed_attachments=True,
+                    operator_payload=payload,
                 ),
                 "cashbox": self._serialize_cashbox(cashbox, remaining_transactions),
                 "meta": {

@@ -171,6 +171,7 @@ from .finance_read_core import FinanceReadCore
 from .operator_visibility import (
     operator_can_access_employees_cashboxes,
     preserve_restricted_repair_order_private_fields,
+    restricted_operator_event_visible,
 )
 from .ready_column import (
     READY_CARD_TAG_COLOR,
@@ -673,6 +674,7 @@ class CardService(
                             events,
                             column_labels=column_labels,
                             viewer_username=actor_name,
+                            operator_payload=payload,
                         ),
                         "replayed": True,
                     }
@@ -816,6 +818,7 @@ class CardService(
                     events,
                     column_labels=column_labels,
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
             }
 
@@ -846,6 +849,7 @@ class CardService(
                 actor_name,
                 response_mode,
                 include_removed_attachments=True,
+                operator_payload=payload,
             )
             return {
                 "card": card_payload,
@@ -914,6 +918,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "enabled": False,
@@ -1000,6 +1005,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "changed": changed,
@@ -1042,6 +1048,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "changed": False,
@@ -1187,6 +1194,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "enabled": enabled,
@@ -1279,6 +1287,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "launched": bool(launched_task_id) and not already_running,
@@ -1327,6 +1336,7 @@ class CardService(
                     column_labels=self._column_labels(columns),
                     include_removed_attachments=True,
                     viewer_username=actor_name or None,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "changed": changed,
@@ -2095,6 +2105,7 @@ class CardService(
             for field in ("vehicle", "title", "description", "deadline", "tags", "vehicle_profile")
         ):
             patch["actor_name"] = actor_name
+            patch["_operator_session"] = payload.get("_operator_session")
             updated = self.update_card(patch)
             result_card = updated.get("card")
             if (updated.get("meta") or {}).get("changed"):
@@ -2104,6 +2115,7 @@ class CardService(
                 {
                     "card_id": card_id,
                     "summary": generated_summary,
+                    "_operator_session": payload.get("_operator_session"),
                     "actor_name": actor_name,
                     "response_mode": response_mode,
                 }
@@ -2517,7 +2529,12 @@ class CardService(
                     or self._clear_legacy_repair_order_comment(selected)
                 ):
                     return read_context.repair_order_response(
-                        self, selected, stored["columns"], stored["events"], actor_name
+                        self,
+                        selected,
+                        stored["columns"],
+                        stored["events"],
+                        actor_name,
+                        operator_payload=payload,
                     )
             # Only order creation runs payment synchronization. Opening an existing
             # order may update its fields and numbering, but never stock or payments.
@@ -2574,7 +2591,7 @@ class CardService(
                     events=events,
                 )
             return read_context.repair_order_response(
-                self, card, columns, events, actor_name, created=created
+                self, card, columns, events, actor_name, created=created, operator_payload=payload
             )
 
     def update_repair_order(self, payload: dict | None = None) -> dict:
@@ -2695,7 +2712,12 @@ class CardService(
             )
             numbering_changed = self._synchronize_repair_order_numbers(cards)
             return self._finish_repair_order_update(
-                bundle, card, actor_name, source, changed=changed or numbering_changed
+                bundle,
+                card,
+                actor_name,
+                source,
+                changed=changed or numbering_changed,
+                operator_payload=payload,
             )
 
     def _finish_repair_order_update(
@@ -2705,6 +2727,7 @@ class CardService(
         actor_name: str,
         source: str,
         *,
+        operator_payload: dict | None,
         changed: bool,
         **details: object,
     ) -> dict[str, Any]:
@@ -2721,6 +2744,7 @@ class CardService(
                 bundle["events"],
                 column_labels=self._column_labels(bundle["columns"]),
                 viewer_username=actor_name,
+                operator_payload=operator_payload,
             ),
             "meta": {"changed": changed, **details},
         }
@@ -3014,7 +3038,11 @@ class CardService(
             if card.repair_order.active_correction:
                 if card.repair_order.active_correction.get("idempotency_key") == idempotency_key:
                     return self._repair_order_reopen_response(
-                        card, events, columns, actor_name=str(payload.get("actor_name") or "")
+                        card,
+                        events,
+                        columns,
+                        actor_name=str(payload.get("actor_name") or ""),
+                        operator_payload=payload,
                     )
                 self._fail(
                     "repair_order_correction_active",
@@ -3027,7 +3055,11 @@ class CardService(
                 for cycle in card.repair_order.cycles
             ):
                 response = self._repair_order_reopen_response(
-                    card, events, columns, actor_name=str(payload.get("actor_name") or "")
+                    card,
+                    events,
+                    columns,
+                    actor_name=str(payload.get("actor_name") or ""),
+                    operator_payload=payload,
                 )
                 response["meta"]["changed"] = False
                 response["meta"]["idempotent_replay"] = True
@@ -3124,7 +3156,9 @@ class CardService(
                 events=events,
                 settings=bundle["settings"],
             )
-            return self._repair_order_reopen_response(card, events, columns, actor_name=actor_name)
+            return self._repair_order_reopen_response(
+                card, events, columns, actor_name=actor_name, operator_payload=payload
+            )
 
     def _ensure_repair_order_revision(self, card: Card, payload: dict[str, Any]) -> None:
         expected = normalize_text(payload.get("expected_updated_at"), default="", limit=80)
@@ -3146,6 +3180,7 @@ class CardService(
         events: list[AuditEvent],
         columns: list[Column],
         *,
+        operator_payload: dict | None,
         actor_name: str,
     ) -> dict[str, Any]:
         return {
@@ -3155,6 +3190,7 @@ class CardService(
                 events,
                 column_labels=self._column_labels(columns),
                 viewer_username=actor_name,
+                operator_payload=operator_payload,
             ),
             "meta": {
                 "changed": True,
@@ -3225,6 +3261,7 @@ class CardService(
                 source,
                 changed=changed or numbering_changed,
                 rows=len(getattr(card.repair_order, field)),
+                operator_payload=payload,
             )
 
     def set_repair_order_status(self, payload: dict | None = None) -> dict:
@@ -3260,6 +3297,7 @@ class CardService(
                         events,
                         column_labels=self._column_labels(columns),
                         viewer_username=actor_name,
+                        operator_payload=payload,
                     ),
                     "meta": {
                         "changed": False,
@@ -3334,6 +3372,7 @@ class CardService(
                 changed=changed or numbering_changed,
                 status=card.repair_order.status,
                 cycle_number=len(card.repair_order.cycles),
+                operator_payload=payload,
             )
 
     def get_repair_order_text_download(
@@ -4371,6 +4410,7 @@ class CardService(
                 actor_name,
                 response_mode,
                 include_removed_attachments=True,
+                operator_payload=payload,
             )
             return {
                 "card": card_payload,
@@ -4431,6 +4471,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "meta": {
                     "changed": changed or numbering_changed,
@@ -4446,6 +4487,7 @@ class CardService(
                 "deadline": payload.get("deadline"),
                 "expected_updated_at": payload.get("expected_updated_at"),
                 "response_mode": payload.get("response_mode"),
+                "_operator_session": payload.get("_operator_session"),
                 "actor_name": payload.get("actor_name"),
                 "source": payload.get("source"),
             }
@@ -4512,6 +4554,7 @@ class CardService(
                 response_mode=response_mode,
                 changed=True,
                 action="restarted" if previous_state == "running" else "started",
+                operator_payload=payload,
             )
 
     def stop_card_timer(self, payload: dict) -> dict:
@@ -4555,6 +4598,7 @@ class CardService(
                 response_mode=response_mode,
                 changed=changed,
                 action="stopped" if changed else "already_inactive",
+                operator_payload=payload,
             )
 
     def set_card_indicator(self, payload: dict) -> dict:
@@ -4594,7 +4638,7 @@ class CardService(
             )
             column_labels = self._column_labels(bundle["columns"])
             card_payload = self._response_card(
-                card, events, column_labels, actor_name, response_mode
+                card, events, column_labels, actor_name, response_mode, operator_payload=payload
             )
             return {
                 "card": card_payload,
@@ -4705,6 +4749,7 @@ class CardService(
                     events,
                     column_labels=column_labels,
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "affected_column_ids": affected_column_ids,
                 "meta": {
@@ -4733,6 +4778,7 @@ class CardService(
                     affected_column_ids,
                     column_labels=column_labels,
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
             return response
 
@@ -4779,6 +4825,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(bundle["columns"]),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
             }
 
@@ -4821,6 +4868,7 @@ class CardService(
                     events,
                     column_labels=self._column_labels(columns),
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
             }
 
@@ -5121,6 +5169,7 @@ class CardService(
         card: Card,
         events: list[AuditEvent] | tuple[AuditEvent, ...] = (),
         *,
+        operator_payload: dict | None = None,
         column_labels: dict[str, str] | None = None,
         event_counts: dict[str, int] | None = None,
         include_removed_attachments: bool = False,
@@ -5131,7 +5180,13 @@ class CardService(
         if event_counts is None:
             # Batched callers pass event counts and apply the receipts together.
             card = self._response_card_for_viewer(card, viewer_username)
-            events_count = sum(1 for event in events if event.card_id == card.id)
+            include_private = operator_can_access_employees_cashboxes(operator_payload)
+            events_count = sum(
+                1
+                for event in events
+                if event.card_id == card.id
+                and (include_private or restricted_operator_event_visible(event))
+            )
         else:
             events_count = event_counts.get(card.id, 0)
         payload = card.to_dict(
@@ -5167,6 +5222,7 @@ class CardService(
         actor_name: str,
         response_mode: str,
         *,
+        operator_payload: dict | None,
         include_removed_attachments: bool = False,
         now: datetime | None = None,
     ) -> dict:
@@ -5183,6 +5239,7 @@ class CardService(
             column_labels=column_labels,
             include_removed_attachments=include_removed_attachments,
             viewer_username=actor_name,
+            operator_payload=operator_payload,
         )
 
     def _serialize_sticky(self, sticky: StickyNote) -> dict:
@@ -5190,42 +5247,6 @@ class CardService(
 
     def _column_labels(self, columns: list[Column]) -> dict[str, str]:
         return {column.id: column.label for column in columns}
-
-    def _serialize_compact_cards_for_columns(
-        self,
-        cards: list[Card],
-        events: list[AuditEvent],
-        column_ids: list[str],
-        *,
-        column_labels: dict[str, str] | None = None,
-        viewer_username: str | None = None,
-    ) -> list[dict]:
-        normalized_column_ids = [
-            str(column_id or "").strip() for column_id in column_ids if str(column_id or "").strip()
-        ]
-        if not normalized_column_ids:
-            return []
-        target_ids = set(normalized_column_ids)
-        selected_cards = [card for card in cards if not card.archived and card.column in target_ids]
-        selected_cards.sort(
-            key=lambda item: (item.column, item.position, item.created_at, item.updated_at, item.id)
-        )
-        try:
-            event_counts = Counter(event.card_id for event in events) if selected_cards else {}
-        except TypeError:
-            # Retain the original equality scan for malformed in-memory legacy events.
-            event_counts = None
-        return [
-            self._serialize_card(
-                card,
-                events,
-                column_labels=column_labels,
-                event_counts=event_counts,
-                viewer_username=viewer_username,
-                compact=True,
-            )
-            for card in self._store.cards_for_viewer(selected_cards, viewer_username)
-        ]
 
     def _ordered_cards_in_column(
         self,
@@ -5854,13 +5875,21 @@ class CardService(
         bundle: dict,
         events: list[AuditEvent],
         *,
+        operator_payload: dict | None,
         actor_name: str,
         response_mode: str,
         changed: bool,
         action: str,
     ) -> dict:
         column_labels = self._column_labels(bundle["columns"])
-        card_payload = self._response_card(card, events, column_labels, actor_name, response_mode)
+        card_payload = self._response_card(
+            card,
+            events,
+            column_labels,
+            actor_name,
+            response_mode,
+            operator_payload=operator_payload,
+        )
         return {
             "card": card_payload,
             "meta": {

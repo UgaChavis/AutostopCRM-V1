@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from ..models import normalize_text, utc_now
+from ..models import AuditEvent, Card, normalize_text, utc_now
 from .bundle_draft import BundleDraft
 from .errors import ServiceError
+from .operator_visibility import audit_event_counts, operator_can_access_employees_cashboxes
 
 
 class CardServiceBulkMixin:
@@ -148,6 +149,7 @@ class CardServiceBulkMixin:
                     actor_name,
                     response_mode,
                     now=serialized_at,
+                    operator_payload=payload,
                 )
                 serialized["bulk_move"] = item[1]
                 return serialized
@@ -187,3 +189,48 @@ class CardServiceBulkMixin:
                     },
                 },
             }
+
+    def _serialize_compact_cards_for_columns(
+        self,
+        cards: list[Card],
+        events: list[AuditEvent],
+        column_ids: list[str],
+        *,
+        operator_payload: dict | None = None,
+        column_labels: dict[str, str] | None = None,
+        viewer_username: str | None = None,
+    ) -> list[dict]:
+        normalized_column_ids = [
+            str(column_id or "").strip() for column_id in column_ids if str(column_id or "").strip()
+        ]
+        if not normalized_column_ids:
+            return []
+        target_ids = set(normalized_column_ids)
+        selected_cards = [card for card in cards if not card.archived and card.column in target_ids]
+        selected_cards.sort(
+            key=lambda item: (item.column, item.position, item.created_at, item.updated_at, item.id)
+        )
+        try:
+            event_counts = (
+                audit_event_counts(
+                    events,
+                    include_private=operator_can_access_employees_cashboxes(operator_payload),
+                )
+                if selected_cards
+                else {}
+            )
+        except TypeError:
+            # Retain the original equality scan for malformed in-memory legacy events.
+            event_counts = None
+        return [
+            self._serialize_card(
+                card,
+                events,
+                column_labels=column_labels,
+                event_counts=event_counts,
+                viewer_username=viewer_username,
+                compact=True,
+                operator_payload=operator_payload,
+            )
+            for card in self._store.cards_for_viewer(selected_cards, viewer_username)
+        ]

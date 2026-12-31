@@ -737,6 +737,43 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(suggested["data"]["card"]["events_count"], expected["events_count"])
 
+    def test_card_responses_count_the_same_events_as_the_current_viewer(self) -> None:
+        card_id, _ = self._seed_private_repair_order()
+        self._append_private_card_event(card_id)
+        bundle = self.api.service._store.read_bundle()
+        current = next(card.column for card in bundle["cards"] if card.id == card_id)
+        target = next(column.id for column in bundle["columns"] if column.id != current)
+        for action, fields in (
+            ("get_repair_order", {"create_if_missing": False}),
+            ("get_repair_order", {"create_if_missing": True}),
+            ("update_repair_order", {"repair_order": {"reason": "Test"}}),
+            ("list_card_attachments", {}),
+            ("update_card", {"description": "Test"}),
+            ("set_card_deadline", {"deadline": {"hours": 2}}),
+            ("start_card_timer", {}),
+            ("move_card", {"column": target}),
+        ):
+            with self.subTest(action=action, fields=fields):
+                status, result = self.api.request(
+                    "/api/" + action,
+                    {"card_id": card_id, **fields},
+                    headers=self.restricted_headers,
+                )
+                self.assertEqual(status, 200)
+                counts = []
+                for headers in (self.restricted_headers, self.allowed_headers):
+                    status, readback = self.api.request(
+                        f"/api/get_card?card_id={card_id}", method="GET", headers=headers
+                    )
+                    self.assertEqual(status, 200)
+                    counts.append(readback["data"]["card"]["events_count"])
+                self.assertEqual(counts[1], counts[0] + 1)
+                data = result["data"]
+                self.assertEqual(data["card"]["events_count"], counts[0])
+                if action == "move_card":
+                    moved = next(row for row in data["affected_cards"] if row["id"] == card_id)
+                    self.assertEqual(moved["events_count"], counts[0])
+
     def test_restricted_board_event_views_filter_employee_and_cashbox_events(self) -> None:
         for route in (
             "/api/get_board_events?event_limit=100",

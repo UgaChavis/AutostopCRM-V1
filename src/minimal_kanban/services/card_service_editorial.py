@@ -217,6 +217,7 @@ class CardServiceEditorialMixin:
                     receipt["changed_fields"],
                     replayed=True,
                     applied_updated_at=receipt["updated_at"],
+                    operator_payload=payload,
                 )
             self._ensure_card_expected_updated_at(card, payload)
             events = bundle["events"]
@@ -290,6 +291,7 @@ class CardServiceEditorialMixin:
                 mode,
                 changed_fields,
                 client_vehicle=client_vehicle,
+                operator_payload=payload,
             )
 
     def _editorial_result(
@@ -301,6 +303,7 @@ class CardServiceEditorialMixin:
         mode,
         changed_fields,
         *,
+        operator_payload,
         replayed=False,
         applied_updated_at=None,
         client_vehicle=None,
@@ -314,6 +317,7 @@ class CardServiceEditorialMixin:
                 self._column_labels(bundle["columns"]),
                 actor_name,
                 response_mode,
+                operator_payload=operator_payload,
             ),
             "changed": bool(changed_fields) and mode == "apply" and not replayed,
         }

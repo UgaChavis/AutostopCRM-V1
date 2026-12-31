@@ -172,7 +172,7 @@ def maybe_card_warnings(bundle, card, read_only):
 
 
 def repair_order_response(
-    service, card, columns, events, actor_name, *, created=False, read_warnings=()
+    service, card, columns, events, actor_name, *, operator_payload, created=False, read_warnings=()
 ):
     return deepcopy(
         {
@@ -184,6 +184,7 @@ def repair_order_response(
                 events,
                 column_labels=service._column_labels(columns),
                 viewer_username=actor_name,
+                operator_payload=operator_payload,
             ),
             "repair_order": card.repair_order.to_dict(),
             "meta": {"has_any_data": service._card_has_repair_order(card), "created": created},
@@ -229,18 +230,27 @@ def get_readonly_repair_order(service, payload):
         warnings = checked_card_warnings(bundle, card)
         service._ensure_repair_order_state_supported(card)
         return repair_order_response(
-            service, card, bundle["columns"], bundle["events"], actor_name, read_warnings=warnings
+            service,
+            card,
+            bundle["columns"],
+            bundle["events"],
+            actor_name,
+            read_warnings=warnings,
+            operator_payload=payload,
         )
 
     return read_card_with_file_status(service, payload.get("card_id"), render)
 
 
-def list_card_attachment_metadata(service, card_id, *, include_removed):
+def list_card_attachment_metadata(service, card_id, *, operator_payload, include_removed):
     def render(bundle, card):
         bundle.require_card(card, include_attachments=True)
         warnings = bundle.card_warnings(card) + bundle.card_link_warnings(card)
         data = service._serialize_card(
-            card, bundle["events"], column_labels=service._column_labels(bundle["columns"])
+            card,
+            bundle["events"],
+            column_labels=service._column_labels(bundle["columns"]),
+            operator_payload=operator_payload,
         )
         # Use the very same stat result for the detailed list and the card.
         available = {item["id"]: item["exists_on_disk"] for item in data["attachments"]}

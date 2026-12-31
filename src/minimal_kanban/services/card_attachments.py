@@ -236,6 +236,7 @@ class CardAttachmentsMixin:
                     column_labels=self._column_labels(bundle["columns"]),
                     include_removed_attachments=True,
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 ),
                 "attachment": attachment.to_dict(),
             }
@@ -293,6 +294,7 @@ class CardAttachmentsMixin:
                     column_labels=self._column_labels(bundle["columns"]),
                     include_removed_attachments=True,
                     viewer_username=actor_name,
+                    operator_payload=payload,
                 )
             }
 
@@ -322,7 +324,7 @@ class CardAttachmentsMixin:
         payload = dict(payload or {})
         include_removed = normalize_bool(payload.get("include_removed"), default=False)
         return list_card_attachment_metadata(
-            self, payload.get("card_id"), include_removed=include_removed
+            self, payload.get("card_id"), include_removed=include_removed, operator_payload=payload
         )
 
     def get_card_attachment(self, payload: dict | None = None) -> dict:
@@ -351,6 +353,7 @@ class CardAttachmentsMixin:
                     card,
                     bundle["events"],
                     column_labels=self._column_labels(bundle["columns"]),
+                    operator_payload=payload,
                 ),
                 "attachment": self._attachment_agent_dict(
                     card.id, attachment, attachment_path=attachment_path
@@ -409,6 +412,7 @@ class CardAttachmentsMixin:
                     card,
                     bundle["events"],
                     column_labels=self._column_labels(bundle["columns"]),
+                    operator_payload=payload,
                 )
             content_payload = self._attachment_content_payload(
                 attachment_type=attachment_meta["content_type"],
