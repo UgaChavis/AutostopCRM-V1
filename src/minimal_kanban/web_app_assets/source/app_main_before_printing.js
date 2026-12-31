@@ -8711,18 +8711,36 @@
       els.mobileSharedFilesPanel?.addEventListener('click', handleMobileSharedFilesClick);
     }
 
+    // Offset-free CRM dates already describe the service's wall clock.
+    // Only convert actual instants. Never feed display text back into the order form.
+    function businessDisplayDateTime(value) {
+      if (!value) return '';
+      if (typeof value === 'string') {
+        const text = value.trim();
+        if (REPAIR_ORDER_DOTTED_DATE_PATTERN.test(text)) {
+          const display = repairOrderFormDateDisplayValue(text);
+          return text.includes(':') ? display : display.split(' ')[0];
+        }
+        if (/^\d{4}-/.test(text)) {
+          if (!repairOrderIsoValid(text)) return '';
+          const [date, clock] = text.split(/[Tt ]/);
+          if (!clock || !/[Z+-]/.test(clock)) {
+            const dotted = date.split('-').reverse().join('.');
+            const display = repairOrderFormDateDisplayValue(dotted + ' ' + (clock || '00:00').slice(0, 5));
+            return clock ? display : display.split(' ')[0];
+          }
+          value = date + 'T' + clock.replace(/([+-]\d{2})$/, '$1:00');
+        }
+      }
+      const parsed = value instanceof Date ? value : new Date(value);
+      if (Number.isNaN(parsed.getTime())) return '';
+      return repairOrderFormDateDisplayValue(currentRepairOrderDateTime(parsed));
+    }
+
     function formatDate(value) {
       if (!value) return 'нет даты';
-      try {
-        const date = value instanceof Date ? value : new Date(value);
-        if (Number.isNaN(date.getTime())) return value;
-        const dd = String(date.getDate()).padStart(2, '0');
-        const mm = String(date.getMonth() + 1).padStart(2, '0');
-        const yy = String(date.getFullYear() % 100).padStart(2, '0');
-        const hh = String(date.getHours()).padStart(2, '0');
-        const min = String(date.getMinutes()).padStart(2, '0');
-        return dd + '.' + mm + '.' + yy + ', ' + hh + ':' + min;
-      } catch { return value; }
+      const display = businessDisplayDateTime(value);
+      return display ? display.replace(' ', ', ') : String(value);
     }
 
     function boardSearchFieldLabel(field) {
@@ -11768,14 +11786,12 @@
     function currentRepairOrderDateTime(date = new Date()) {
       // The server reads these offset-free dates in the service's timezone.
       const { year, month, day, hour, minute } = businessDateParts(date);
-      return day + '.' + month + '.' + year + ' ' + hour + ':' + minute;
+      return day + '.' + month + '.' + year.padStart(4, '0') + ' ' + hour + ':' + minute;
     }
 
     function repairOrderListDateDisplayValue(value) {
-      const dateOnly = String(value ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (dateOnly) value = [dateOnly[3], dateOnly[2], dateOnly[1]].join('.');
-      const display = repairOrderFormDateDisplayValue(value);
-      return display.split(' ')[0] || display;
+      const display = businessDisplayDateTime(value);
+      return display ? display.split(' ')[0] : String(value ?? '').trim();
     }
 
     function repairOrderStatusLabel(status) {
@@ -14096,13 +14112,9 @@
 
     function formatJournalTime(value) {
       if (!value) return '—';
-      try {
-        const date = value instanceof Date ? value : new Date(value);
-        if (Number.isNaN(date.getTime())) return String(value);
-        return String(date.getHours()).padStart(2, '0') + ':' + String(date.getMinutes()).padStart(2, '0');
-      } catch {
-        return String(value);
-      }
+      const display = businessDisplayDateTime(value);
+      if (!display) return String(value);
+      return display.split(' ')[1]?.slice(0, 5) || '—';
     }
 
     function cardJournalPluralRu(count, one, few, many) {

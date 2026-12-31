@@ -5159,10 +5159,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("Баланс:", BOARD_WEB_APP_HTML)
         self.assertNotIn("1000 или 1000,50", BOARD_WEB_APP_HTML)
         self.assertIn(
-            "const yy = String(date.getFullYear() % 100).padStart(2, '0');", BOARD_WEB_APP_HTML
-        )
-        self.assertIn(
-            "return dd + '.' + mm + '.' + yy + ', ' + hh + ':' + min;", BOARD_WEB_APP_HTML
+            "item?.business_datetime_display || formatDate(item?.created_at)", BOARD_WEB_APP_HTML
         )
         self.assertNotIn("window.prompt('Куда перевести деньги?", BOARD_WEB_APP_HTML)
 

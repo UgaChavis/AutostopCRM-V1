@@ -24,6 +24,18 @@ _PERSIST_HELPERS = (
 def functions(file_name: str, *names: str) -> str:
     source = read_board_source(file_name)
     dependencies = list(names)
+    if {"formatDate", "formatJournalTime", "repairOrderListDateDisplayValue"}.intersection(names):
+        dependencies.extend(
+            (
+                "businessDisplayDateTime",
+                "businessDateParts",
+                "currentRepairOrderDateTime",
+                "repairOrderIsoValid",
+                "repairOrderFormDateDisplayValue",
+                "repairOrderCanonicalDateValue",
+                "repairOrderPadDatePart",
+            )
+        )
     if {"refreshActiveCardFiles", "removeActiveCardAttachment", "uploadProvidedFiles"}.intersection(
         names
     ):
