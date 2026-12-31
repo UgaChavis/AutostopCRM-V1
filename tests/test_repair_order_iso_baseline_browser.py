@@ -207,10 +207,17 @@ class RepairOrderIsoBaselineBrowserTests(UiBrowserTestCase):
         self.assertEqual(saved["opened_at"], b["opened_at"])
 
     def test_payment_rehydrates_dates_without_losing_the_original(self):
+        from minimal_kanban.models import business_timezone
+
         values = {
             "date": "2026-11-04T05:30:42.123+07:00",
             "opened_at": "2026-11-05T14:21:39.456-04:00",
         }
+        moment = datetime(2027, 1, 1, 0, 5, 32, tzinfo=business_timezone())
+        self.context.new_cdp_session(self.page).send(
+            "Emulation.setTimezoneOverride", {"timezoneId": "America/Los_Angeles"}
+        )
+        self.page.clock.set_fixed_time(moment.timestamp())
         card = self.make_order("PAYMENT", values)
         self.open_order(card)
         self.page.locator("#repairOrderPaymentsButton").click()
@@ -222,6 +229,29 @@ class RepairOrderIsoBaselineBrowserTests(UiBrowserTestCase):
         self.page.wait_for_function("!state.repairOrderMutationRequest")
         saved = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
         self.assertEqual(len(saved["payments"]), 1)
+        payment = saved["payments"][0]
+        cash = self.runtime.state_store.read_bundle()["cash_transactions"]
+        receipt = next(tx for tx in cash if tx.id == payment["cash_transaction_id"])
+        with self.subTest(field="payment time"):
+            self.assertEqual(payment["paid_at"], "01.01.2027 00:05")
+        with self.subTest(field="cash transaction"):
+            self.assertEqual(datetime.fromisoformat(receipt.created_at), moment.replace(second=0))
+        for created_at, expected_date in (
+            (
+                moment.replace(year=2026, month=12, day=31, hour=23, minute=59).isoformat(),
+                "31.12.2026 23:59",
+            ),
+            ("", "01.01.2027 00:05"),
+        ):
+            with self.subTest(card_time=created_at):
+                defaults = self.page.evaluate(
+                    """stamp => {
+                        const order = repairOrderCardDefaults({created_at: stamp});
+                        return [order.date, order.opened_at].map(repairOrderCanonicalDateValue);
+                    }""",
+                    created_at,
+                )
+                self.assertEqual(defaults, [expected_date, expected_date])
         current = self.page.evaluate("() => readRepairOrderFromForm()")
         for field, expected in values.items():
             self.assertEqual(saved[field], expected)

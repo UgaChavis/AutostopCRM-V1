@@ -5383,18 +5383,25 @@
       return businessDayKey().slice(0, 7);
     }
 
-    let businessDayFormatter;
-    function businessDayKey(date = new Date()) {
-      if (!businessDayFormatter) {
+    let businessDateFormatter;
+    function businessDateParts(date) {
+      if (!businessDateFormatter) {
         const timeZone = document.querySelector('meta[name="business-timezone"]')?.content;
-        const fields = { year: 'numeric', month: '2-digit', day: '2-digit' };
+        const fields = {
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+        };
         try {
-          businessDayFormatter = new Intl.DateTimeFormat('en-US', { ...fields, timeZone });
+          businessDateFormatter = new Intl.DateTimeFormat('en-US', { ...fields, timeZone });
         } catch {
-          businessDayFormatter = new Intl.DateTimeFormat('en-US', fields);
+          businessDateFormatter = new Intl.DateTimeFormat('en-US', fields);
         }
       }
-      const parts = Object.fromEntries(businessDayFormatter.formatToParts(date).map(({type, value}) => [type, value]));
+      return Object.fromEntries(businessDateFormatter.formatToParts(date).map(({ type, value }) => [type, value]));
+    }
+
+    function businessDayKey(date = new Date()) {
+      const parts = businessDateParts(date);
       return [parts.year.padStart(4, '0'), parts.month, parts.day].join('-');
     }
 
@@ -11761,13 +11768,10 @@
       return true;
     }
 
-    function currentRepairOrderDateTime() {
-      const now = new Date();
-      return [
-        repairOrderPadDatePart(now.getDate()),
-        repairOrderPadDatePart(now.getMonth() + 1),
-        now.getFullYear(),
-      ].join('.') + ' ' + repairOrderPadDatePart(now.getHours()) + ':' + repairOrderPadDatePart(now.getMinutes());
+    function currentRepairOrderDateTime(date = new Date()) {
+      // The server reads these offset-free dates in the service's timezone.
+      const { year, month, day, hour, minute } = businessDateParts(date);
+      return day + '.' + month + '.' + year + ' ' + hour + ':' + minute;
     }
 
     function repairOrderListDateDisplayValue(value) {
@@ -11823,7 +11827,8 @@
     function repairOrderCardDefaults(card) {
       const currentCard = card && typeof card === 'object' ? card : {};
       const profile = currentCard.vehicle_profile && typeof currentCard.vehicle_profile === 'object' ? currentCard.vehicle_profile : {};
-      const openedAt = formatDate(currentCard.created_at || '') || currentRepairOrderDateTime();
+      const createdAt = currentCard.created_at ? new Date(currentCard.created_at) : new Date();
+      const openedAt = Number.isNaN(createdAt.getTime()) ? currentCard.created_at : currentRepairOrderDateTime(createdAt);
       return normalizeRepairOrder({
         date: openedAt,
         opened_at: openedAt,

@@ -3812,7 +3812,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("min-width: 138px;", BOARD_WEB_APP_HTML)
         self.assertIn('data-add-repair-order-row="works"', BOARD_WEB_APP_HTML)
         self.assertIn('data-add-repair-order-row="materials"', BOARD_WEB_APP_HTML)
-        self.assertIn("function currentRepairOrderDateTime()", BOARD_WEB_APP_HTML)
+        self.assertIn("function currentRepairOrderDateTime(", BOARD_WEB_APP_HTML)
         self.assertIn("function normalizeRepairOrder(", BOARD_WEB_APP_HTML)
         self.assertIn("function normalizeRepairOrderPaymentMethod(value)", BOARD_WEB_APP_HTML)
         self.assertIn(

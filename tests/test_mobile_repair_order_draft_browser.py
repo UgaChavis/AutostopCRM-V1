@@ -224,6 +224,16 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
         self.assertEqual(len(writes), 1)
 
     def test_confirmed_payment_readback_displays_saved_fields(self):
+        from datetime import datetime
+
+        from minimal_kanban.models import business_timezone
+
+        self.context.new_cdp_session(self.page).send(
+            "Emulation.setTimezoneOverride", {"timezoneId": "Pacific/Kiritimati"}
+        )
+        self.page.clock.set_fixed_time(
+            datetime(2026, 12, 31, 23, 59, tzinfo=business_timezone()).timestamp()
+        )
         card = self.prepare_order()
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC PAYMENT CONFIRMED")
         self.page.locator('[data-mobile-repair-order-tab="payments"]').click()
@@ -246,6 +256,7 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
             self.page.locator("#mobileRepairOrderClient").input_value(), saved["client"]
         )
         self.assertEqual(len(saved["payments"]), 1)
+        self.assertEqual(saved["payments"][0]["paid_at"], "31.12.2026 23:59")
         self.assertEqual(self.page.locator("[data-mobile-repair-order-payment-row]").count(), 1)
         self.assertFalse(self.page.evaluate("repairOrderNeedsVerification()"))
 
