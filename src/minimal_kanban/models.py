@@ -704,8 +704,10 @@ def _sanitize_card_compact_text(value: str) -> str:
         return ""
     text = _CARD_COMPACT_VIN_LABEL_PATTERN.sub("VIN: [VIN]", text)
     text = _CARD_COMPACT_VIN_PATTERN.sub("[VIN]", text)
-    text = _CARD_COMPACT_PHONE_PATTERN.sub("[PHONE]", text)
-    text = _CARD_COMPACT_EMAIL_PATTERN.sub("[EMAIL]", text)
+    if "8" in text or "+7" in text:
+        text = _CARD_COMPACT_PHONE_PATTERN.sub("[PHONE]", text)
+    if "@" in text:
+        text = _CARD_COMPACT_EMAIL_PATTERN.sub("[EMAIL]", text)
     return text
 
 
