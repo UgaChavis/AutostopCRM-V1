@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -773,6 +774,56 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
                 if action == "move_card":
                     moved = next(row for row in data["affected_cards"] if row["id"] == card_id)
                     self.assertEqual(moved["events_count"], counts[0])
+
+    def test_cleanup_card_uses_the_viewers_counts_and_response_mode(self) -> None:
+        card_id, _ = self._seed_private_repair_order()
+        self._append_private_card_event(card_id)
+        for allowed, headers in ((False, self.restricted_headers), (True, self.allowed_headers)):
+            for mode in ("compact", "full"):
+                with self.subTest(allowed=allowed, mode=mode):
+                    status, result = self.api.request(
+                        "/api/cleanup_card",
+                        {
+                            "mode": "apply",
+                            "response_mode": mode,
+                            "card_id": card_id,
+                            "description": f"Test {allowed} {mode}",
+                            "actor_name": "Test",
+                        },
+                        headers=headers,
+                    )
+                    self.assertEqual(status, 200)
+                    self.assertEqual(result["data"]["changed"], 1)
+                    card = result["data"]["items"][0]["card"]
+                    if mode == "compact":
+                        self.assertNotIn("events_count", card)
+                    else:
+                        status, body = self.api.request(
+                            f"/api/get_card?card_id={card_id}", method="GET", headers=headers
+                        )
+                        self.assertEqual(status, 200)
+                        self.assertEqual(card["events_count"], body["data"]["card"]["events_count"])
+                    self.assertEqual(
+                        PRIVATE_PAYROLL_SENTINEL in json.dumps(result), allowed and mode == "full"
+                    )
+
+    def test_legacy_event_fallback_preserves_restricted_column_counts(self) -> None:
+        card_id, _ = self._seed_private_repair_order()
+        self._append_private_card_event(card_id)
+        service = self.api.service
+        bundle = service._store.read_bundle()
+        cards, events = bundle["cards"], bundle["events"]
+        column = next(card.column for card in cards if card.id == card_id)
+        created = next(e for e in events if e.card_id == card_id and e.action == "card_created")
+        malformed = replace(created, card_id=["legacy"])
+        serialize = service._serialize_compact_cards_for_columns
+        payload = {"_operator_session": {"permissions": []}}
+        self.assertEqual(serialize(cards, events, ["", "  "], operator_payload=payload), [])
+        expected = serialize(cards, events, [column], operator_payload=payload)
+        actual = serialize(cards, [*events, malformed], [column], operator_payload=payload)
+        self.assertEqual(actual, expected)
+        row = next(card for card in actual if card["id"] == card_id)
+        self.assertLess(row["events_count"], sum(e.card_id == card_id for e in events))
 
     def test_restricted_board_event_views_filter_employee_and_cashbox_events(self) -> None:
         for route in (
