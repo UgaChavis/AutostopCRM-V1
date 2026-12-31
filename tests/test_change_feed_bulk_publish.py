@@ -256,6 +256,30 @@ class ChangeFeedBulkPublishTests(unittest.TestCase):
         self.assertEqual(before, self.snapshot(self.feed))
         self.assertEqual(caches, (self.feed._source_baseline_cache, self.feed._seen_baseline_cache))
 
+    def test_interrupted_reconciliation_does_not_cache_uncommitted_sources(self) -> None:
+        initial = {"cards": [{"id": "one", "title": "A", "updated_at": "1"}]}
+        updated = {"cards": [{"id": "one", "title": "B", "updated_at": "2"}]}
+        hints = projection.project_crm_source_signatures(updated)
+        self.feed.reconcile_state("a", [], state=initial)
+        self.feed.prepare_state_write("b", [], state=updated, source_signatures=hints)
+        self.feed.close()
+
+        with closing(ChangeFeedStore(self.feed.path)) as recovered:
+            with (
+                patch.object(recovered, "_status", side_effect=OSError("interrupted")),
+                self.assertRaisesRegex(OSError, "interrupted"),
+            ):
+                recovered.reconcile_state("b", [], state=updated)
+            self.assertTrue(recovered.has_pending_state_write())
+            # The file was restored to A. A fresh A -> B write must still publish B.
+            recovered.reconcile_state("a", [], state=initial)
+            recovered.prepare_state_write("b", [], state=updated, source_signatures=hints)
+            recovered.commit_state_write("b")
+            rows = recovered.raw_events_for_test()
+            self.assertEqual([row["change_type"] for row in rows], ["create", "update"])
+            recovered.reconcile_state("b", [], state=updated)
+            self.assertEqual(rows, recovered.raw_events_for_test())
+
     def test_repeated_state_cycle_survives_recovery_without_republishing_audit(self) -> None:
         events = [{"id": "once", "entity_type": "card", "entity_id": "other"}]
         for step, key in enumerate(("a", "b", "a", "b", "a", "b")):

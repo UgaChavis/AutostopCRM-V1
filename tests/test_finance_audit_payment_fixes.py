@@ -306,6 +306,45 @@ class FinanceAuditPaymentFixTests(CardServiceCase):
                     )
                     self.assertEqual(warm_files, self._files(root))
 
+    def test_payment_fix_publishes_one_movement_update_without_waiting_for_restart(self):
+        for fast, kind, note in product((False, True), (False, True), (False, True)):
+            if not kind and not note:
+                continue
+            with (
+                self.subTest(fast=fast, kind=kind, note=note),
+                self._case(fast=fast) as case,
+            ):
+                root, service, store, transaction_id = case
+                if note:
+                    bundle = store.read_bundle()
+                    movement = next(
+                        t for t in bundle["cash_transactions"] if t.id == transaction_id
+                    )
+                    movement.note = "Заказ-наряд №0099"
+                    if not kind:
+                        movement.transaction_kind = "repair_order_payment"
+                    store.write_bundle(**bundle)
+                feed = store.change_feed_store
+                start = len(feed.raw_events_for_test())
+                payload = {"dry_run": False, "actor_name": "ADMIN", "source": "api"}
+                result = service.apply_finance_audit_safe_fixes(payload)
+                self.assertEqual(result["meta"]["applied"], int(kind) + int(note))
+                saved = feed.raw_events_for_test()
+                self.assertEqual(
+                    [
+                        (row["entity_id"], row["change_type"])
+                        for row in saved[start:]
+                        if row["entity_type"] == "cash_transaction"
+                    ],
+                    [(transaction_id, "update")],
+                )
+                self.assertFalse(service.apply_finance_audit_safe_fixes(payload)["meta"]["changed"])
+                self.assertEqual(saved, feed.raw_events_for_test())
+                store.close()
+                with closing(JsonStore(root / "state.json", self.logger)) as reopened:
+                    reopened.read_bundle()
+                    self.assertEqual(saved, reopened.change_feed_store.raw_events_for_test())
+
     def test_stale_preview_rebuilds_eligibility_before_applying_selected_issue(self):
         for fast, variant in product((False, True), ("cashbox_cancelled", "transfer_group")):
             with (

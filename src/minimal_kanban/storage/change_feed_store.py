@@ -668,11 +668,11 @@ class ChangeFeedStore:
         rows = connection.execute(
             "SELECT source_type, source_id, signature FROM source_state"
         ).fetchall()
-        sources = {
+        # Recovery may already have applied pending rows inside this transaction.
+        # They do not belong to the previous committed fingerprint.
+        return {
             (str(row["source_type"]), str(row["source_id"])): str(row["signature"]) for row in rows
         }
-        self._source_baseline_cache = (fingerprint, sources)
-        return sources
 
     @staticmethod
     def _replace_source_baseline(
@@ -1478,6 +1478,7 @@ class ChangeFeedStore:
         if not fingerprint:
             raise ValueError("state_fingerprint is required")
         with self._transaction(immediate=True) as connection:
+            self._source_baseline_cache = None
             if self._metadata(connection, "initialized") != "1":
                 compacted = self._compact_events(events)
                 connection.executemany(
@@ -1533,7 +1534,10 @@ class ChangeFeedStore:
                 self._apply_pending_source_changes(connection)
             connection.execute("DELETE FROM pending_events")
             self._set_metadata(connection, "committed_fingerprint", fingerprint)
-            return self._status(connection)
+            status = self._status(connection)
+            sources = self._prepared_sources if state is not None else None
+        self._source_baseline_cache = sources
+        return status
 
     @staticmethod
     def _status(connection: sqlite3.Connection) -> dict[str, Any]:

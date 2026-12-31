@@ -544,6 +544,11 @@ def project_crm_source_signatures(state: Mapping[str, Any] | object) -> dict[Sou
     ):
         for index, item in enumerate(_items(source.get(key))):
             entity_id = _technical_id(item.get("id"), fallback=f"{entity_type}-{index}")
+            if entity_type == "cash_transaction":
+                # Audit repairs can change a note or kind without a new timestamp.
+                # Keep movement content out of the shared string cache.
+                signatures[(entity_type, entity_id)] = _digest(item)
+                continue
             signatures[(entity_type, entity_id)] = _source_digest(
                 item.get("updated_at"),
                 item.get("created_at"),
