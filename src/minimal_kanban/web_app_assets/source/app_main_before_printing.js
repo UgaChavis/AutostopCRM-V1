@@ -5380,8 +5380,22 @@
     }
 
     function currentPayrollMonthValue() {
-      const now = new Date();
-      return String(now.getFullYear()) + '-' + String(now.getMonth() + 1).padStart(2, '0');
+      return businessDayKey().slice(0, 7);
+    }
+
+    let businessDayFormatter;
+    function businessDayKey(date = new Date()) {
+      if (!businessDayFormatter) {
+        const timeZone = document.querySelector('meta[name="business-timezone"]')?.content;
+        const fields = { year: 'numeric', month: '2-digit', day: '2-digit' };
+        try {
+          businessDayFormatter = new Intl.DateTimeFormat('en-US', { ...fields, timeZone });
+        } catch {
+          businessDayFormatter = new Intl.DateTimeFormat('en-US', fields);
+        }
+      }
+      const parts = Object.fromEntries(businessDayFormatter.formatToParts(date).map(({type, value}) => [type, value]));
+      return [parts.year.padStart(4, '0'), parts.month, parts.day].join('-');
     }
 
     function selectedEmployeeRecord() {

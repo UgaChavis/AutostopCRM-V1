@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable
 from functools import cache
 from importlib import resources
 
@@ -344,8 +344,13 @@ def _compact_element_bindings(bindings: str) -> str:
     return "\n".join(output)
 
 
+def fingerprinted_path(kind: str, content: str) -> str:
+    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+    return f"/assets/board.{digest}.{kind}"
+
+
 def build_board_module_assets(
-    contract_text: str, printing_script: str, fingerprint: Callable[[str, str], str]
+    contract_text: str, printing_script: str
 ) -> tuple[str, dict[str, str], dict[str, str]]:
     public_names = _public_function_names(contract_text)
     module_sources = {
@@ -359,7 +364,7 @@ def build_board_module_assets(
     module_sources["printing"] = _module_script(
         "printing", printing_script, {"printRepairOrderDraft"}
     )
-    manifest = {group: fingerprint("js", source) for group, source in module_sources.items()}
+    manifest = {group: fingerprinted_path("js", source) for group, source in module_sources.items()}
     modules = {manifest[group]: source for group, source in module_sources.items()}
     proxies = {
         name: _module_proxies(group, _read_source_chunk(name), public_names[group])

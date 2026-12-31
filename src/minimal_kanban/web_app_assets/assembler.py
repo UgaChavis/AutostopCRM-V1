@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import base64
-import hashlib
+import html
 import json
 from importlib import resources
 
+from ..models import business_timezone
 from ..printing.web_module import (
     PRINTING_WEB_MODULE_HTML,
     PRINTING_WEB_MODULE_SCRIPT,
@@ -13,6 +14,7 @@ from ..printing.web_module import (
 from .module_assets import (
     _read_source_chunk,
     build_board_module_assets,
+    fingerprinted_path,
     read_board_source,
     read_browser_source,
 )
@@ -44,15 +46,8 @@ def _split_board_document(document: str) -> tuple[str, str, str, str, str]:
     return head, styles, markup, script, tail
 
 
-def _fingerprinted_path(kind: str, content: str) -> str:
-    digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-    return f"/assets/board.{digest}.{kind}"
-
-
 (_RUNTIME_DOCUMENT, BOARD_WEB_APP_MODULES, BOARD_WEB_APP_MODULE_MANIFEST) = (
-    build_board_module_assets(
-        BOARD_WEB_APP_CONTRACT_TEXT, PRINTING_WEB_MODULE_SCRIPT, _fingerprinted_path
-    )
+    build_board_module_assets(BOARD_WEB_APP_CONTRACT_TEXT, PRINTING_WEB_MODULE_SCRIPT)
 )
 
 
@@ -64,12 +59,13 @@ def _fingerprinted_path(kind: str, content: str) -> str:
     _BOARD_TAIL,
 ) = _split_board_document(_RUNTIME_DOCUMENT)
 
-BOARD_WEB_APP_CSS_PATH = _fingerprinted_path("css", BOARD_WEB_APP_CSS)
-BOARD_WEB_APP_JS_PATH = _fingerprinted_path("js", BOARD_WEB_APP_JS)
+BOARD_WEB_APP_CSS_PATH = fingerprinted_path("css", BOARD_WEB_APP_CSS)
+BOARD_WEB_APP_JS_PATH = fingerprinted_path("js", BOARD_WEB_APP_JS)
 
 BOARD_WEB_APP_HTML = "".join(
     [
         _BOARD_HEAD,
+        f'  <meta name="business-timezone" content="{html.escape(str(business_timezone()))}">\n',
         f'  <link rel="stylesheet" href="{BOARD_WEB_APP_CSS_PATH}">\n',
         f'  <link rel="preload" as="script" href="{BOARD_WEB_APP_JS_PATH}">\n',
         _BOARD_MARKUP,

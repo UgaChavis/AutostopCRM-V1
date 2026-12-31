@@ -385,15 +385,6 @@
       ].filter(Boolean).join('. ');
     }
 
-    function employeeSalaryReconciliationDateInputValue(date) {
-      if (!(date instanceof Date) || Number.isNaN(date.getTime())) return '';
-      return [
-        String(date.getFullYear()).padStart(4, '0'),
-        String(date.getMonth() + 1).padStart(2, '0'),
-        String(date.getDate()).padStart(2, '0'),
-      ].join('-');
-    }
-
     function employeeSalaryReconciliationQueryParams(employeeId, { strict = false } = {}) {
       const requestedId = String(employeeId || '').trim();
       if (!requestedId) return null;
@@ -447,10 +438,11 @@
       if (dateMode && from == null && to == null) {
         const count = Number(days);
         const span = Number.isInteger(count) && count >= 1 && count <= 366 ? count : 30;
-        const date = new Date();
-        to = employeeSalaryReconciliationDateInputValue(date);
-        date.setDate(date.getDate() - (span - 1));
-        from = employeeSalaryReconciliationDateInputValue(date);
+        to = businessDayKey();
+        // Shift calendar dates independently of the browser's timezone and DST.
+        const date = new Date(to + 'T00:00:00Z');
+        date.setUTCDate(date.getUTCDate() - (span - 1));
+        from = date.toISOString().slice(0, 10);
       }
       for (const [field, value] of [
         [els.employeeSalaryReconciliationPeriodMode, mode],
@@ -1115,9 +1107,7 @@
       try {
         const date = value instanceof Date ? value : new Date(raw);
         if (Number.isNaN(date.getTime())) return raw;
-        const dd = String(date.getDate()).padStart(2, '0');
-        const mm = String(date.getMonth() + 1).padStart(2, '0');
-        return dd + '.' + mm + '.' + date.getFullYear();
+        return businessDayKey(date).split('-').reverse().join('.');
       } catch {
         return raw;
       }

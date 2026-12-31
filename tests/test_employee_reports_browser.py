@@ -1,5 +1,6 @@
 import time
 import unittest
+from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlsplit
 
 from tests.browser_ui_support import UiBrowserTestCase
@@ -48,9 +49,39 @@ class EmployeeReportsBrowserTests(UiBrowserTestCase):
         days.fill("366")
         self.assert_valid_report_period(dialog, requests, days=["366"])
 
+    def test_report_month_dates_and_print_use_the_service_day_on_a_remote_browser(self):
+        from minimal_kanban.models import business_timezone
+
+        service_now = datetime(2027, 1, 1, 0, 5, tzinfo=business_timezone())
+        self.context.new_cdp_session(self.page).send(
+            "Emulation.setTimezoneOverride", {"timezoneId": "America/Los_Angeles"}
+        )
+        self.page.clock.set_fixed_time(service_now.timestamp())
+        dialog, _ = self.open_report_period()
+        with self.subTest(field="month"):
+            self.assertEqual(self.page.locator("#employeesMonthInput").input_value(), "2027-01")
+        dialog.locator("#employeeSalaryReconciliationPeriodMode").select_option("dates")
+        for suffix, expected in (("From", "2026-12-03"), ("To", "2027-01-01")):
+            with self.subTest(field=suffix):
+                field = dialog.locator(f"#employeeSalaryReconciliationDate{suffix}Input")
+                self.assertEqual(field.input_value(), expected)
+
+        def fix_print_timestamp(route):
+            response = route.fetch()
+            body = response.json()
+            body["data"]["period"]["generated_at"] = service_now.astimezone(UTC).isoformat()
+            route.fulfill(response=response, json=body)
+
+        self.page.route("**/api/get_employee_salary_reconciliation?**", fix_print_timestamp)
+        with self.page.expect_popup() as popup:
+            dialog.locator("#employeeSalaryReconciliationOpenButton").click()
+        self.assertIn("Дата: 01.01.2027", popup.value.locator(".signature").last.inner_text())
+
     def test_untouched_report_dates_count_both_ends_across_new_year(self):
+        from minimal_kanban.models import business_timezone
+
         self.page.clock.set_fixed_time(
-            self.page.evaluate("new Date(2027, 0, 1, 12).getTime() / 1000")
+            datetime(2027, 1, 1, 12, tzinfo=business_timezone()).timestamp()
         )
         dialog, requests = self.open_report_period()
         mode = dialog.locator("#employeeSalaryReconciliationPeriodMode")
