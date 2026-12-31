@@ -435,12 +435,23 @@ class VehicleProfile:
     def display_name(self) -> str:
         return build_vehicle_display(self.make_display, self.model_display, self.production_year)
 
-    def to_dict(self) -> dict[str, Any]:
+    def _vin_with_warnings(self) -> tuple[str, bool, list[str]]:
         vin, vin_is_suspect, vin_warnings = soft_validate_vin(self.vin)
         warnings = normalize_vehicle_warnings(self.warnings)
         for warning in vin_warnings:
             if warning not in warnings:
                 warnings.append(warning)
+        return vin, vin_is_suspect, warnings
+
+    def _field_lists(self) -> dict[str, list[str]]:
+        return {
+            "manual_fields": normalize_vehicle_field_names(self.manual_fields),
+            "autofilled_fields": normalize_vehicle_field_names(self.autofilled_fields),
+            "tentative_fields": normalize_vehicle_field_names(self.tentative_fields),
+        }
+
+    def to_dict(self) -> dict[str, Any]:
+        vin, vin_is_suspect, warnings = self._vin_with_warnings()
         customer_phones = normalize_vehicle_phones(
             _vehicle_phone_items(self.customer_phone, self.customer_phones)
         )
@@ -485,9 +496,7 @@ class VehicleProfile:
             "source_confidence": normalize_source_confidence(self.source_confidence),
             "source_links_or_refs": normalize_vehicle_links(self.source_links_or_refs),
             "data_completion_state": self.data_completion_state,
-            "manual_fields": normalize_vehicle_field_names(self.manual_fields),
-            "autofilled_fields": normalize_vehicle_field_names(self.autofilled_fields),
-            "tentative_fields": normalize_vehicle_field_names(self.tentative_fields),
+            **self._field_lists(),
             "field_sources": normalize_vehicle_field_sources(self.field_sources),
             "raw_input_text": self.raw_input_text,
             "raw_image_text": self.raw_image_text,
@@ -498,19 +507,18 @@ class VehicleProfile:
         }
 
     def to_compact_dict(self) -> dict[str, Any]:
-        payload = self.to_dict()
-        compact = {field_name: payload.get(field_name) for field_name in VEHICLE_COMPACT_FIELDS}
+        vin, _, warnings = self._vin_with_warnings()
+        compact = {key: getattr(self, key) for key in VEHICLE_COMPACT_FIELDS}
+        compact["vin"] = vin
         compact.update(
             {
-                "display_name": payload.get("display_name"),
-                "has_any_data": payload.get("has_any_data"),
-                "source_summary": payload.get("source_summary"),
-                "source_confidence": payload.get("source_confidence"),
-                "data_completion_state": payload.get("data_completion_state"),
-                "manual_fields": list(payload.get("manual_fields") or []),
-                "autofilled_fields": list(payload.get("autofilled_fields") or []),
-                "tentative_fields": list(payload.get("tentative_fields") or []),
-                "warnings": list(payload.get("warnings") or []),
+                "display_name": self.display_name(),
+                "has_any_data": not self.is_empty(),
+                "source_summary": self.source_summary,
+                "source_confidence": normalize_source_confidence(self.source_confidence),
+                "data_completion_state": self.data_completion_state,
+                **self._field_lists(),
+                "warnings": warnings,
             }
         )
         return compact

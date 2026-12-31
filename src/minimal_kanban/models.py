@@ -697,9 +697,7 @@ def normalize_client_vehicles(value) -> list[ClientVehicle]:
 
 
 def _sanitize_card_compact_text(value: str) -> str:
-    text = _strip_card_description_formatting(value)
-    text = text.replace("\r", " ").replace("\n", " ")
-    text = _SPACES_PATTERN.sub(" ", text).strip()
+    text = " ".join(_strip_card_description_formatting(value).split())
     if not text:
         return ""
     text = _CARD_COMPACT_VIN_LABEL_PATTERN.sub("VIN: [VIN]", text)

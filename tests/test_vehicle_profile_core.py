@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 if __package__:
     from tests.source_path_support import ensure_source_path
@@ -58,6 +59,32 @@ class VehicleProfileCoreTests(unittest.TestCase):
         self.assertEqual(payload["field_sources"], {})
         self.assertEqual(payload["warnings"], ["duplicate warning"])
         self.assertEqual(compact["manual_fields"], ["vin", "make_display"])
+
+    def test_compact_profile_does_not_prepare_contact_data_for_the_board(self) -> None:
+        profile = VehicleProfile(
+            vin=" xx-00 ",
+            customer_name="Private",
+            customer_phones=["+7 000 000-00-00"],
+            source_links_or_refs=["internal"],
+            warnings=["Check"],
+            manual_fields=["vin", "vin"],
+        )
+        full = profile.to_dict()
+        with patch(
+            "minimal_kanban.vehicle_profile.normalize_vehicle_phones",
+            side_effect=AssertionError("compact profiles do not include phones"),
+        ):
+            compact = profile.to_compact_dict()
+        self.assertEqual(compact["vin"], "XX00")
+        self.assertEqual(compact["warnings"], full["warnings"])
+        self.assertEqual(compact["manual_fields"], ["vin"])
+        self.assertTrue(compact["has_any_data"])
+        self.assertNotIn("customer_phones", compact)
+        self.assertNotIn("customer_name", compact)
+        self.assertNotIn("source_links_or_refs", compact)
+        compact["warnings"].append("local")
+        compact["manual_fields"].clear()
+        self.assertEqual(profile.to_compact_dict(), {key: full[key] for key in compact})
 
     def test_finalize_profile_metadata_rejects_non_finite_confidence(self) -> None:
         service = VehicleProfileService()
