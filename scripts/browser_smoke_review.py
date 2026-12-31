@@ -47,13 +47,17 @@ def _persisted_order(runtime: TempRuntime, column: str) -> list[str]:
     return [c["id"] for c in sorted(cards, key=lambda c: c["position"]) if c["column"] == column]
 
 
+def _column_cards(column: str) -> str:
+    return f'.column[data-column-id="{column}"] .column__cards .card'
+
+
 async def _assert_order(page: Any, runtime: TempRuntime, column: str, expected: list[str]) -> None:
     await page.wait_for_function(
-        """({column,expected}) => {
-          const cards=[...document.querySelectorAll('.column[data-column-id="'+column+'"] .column__cards .card')];
+        """({selector,expected}) => {
+          const cards=[...document.querySelectorAll(selector)];
           return JSON.stringify(cards.map(c=>c.dataset.cardId))===JSON.stringify(expected);
         }""",
-        arg={"column": column, "expected": expected},
+        arg={"selector": _column_cards(column), "expected": expected},
         timeout=10000,
     )
     actual = _persisted_order(runtime, column)
@@ -147,14 +151,23 @@ async def exercise_board_drop_order(page: Any, runtime: TempRuntime) -> dict[str
         await publish.wait()
         await route.fulfill(response=response)
 
-    await page.route("**/api/get_board_snapshot?*", delay_snapshot)
+    await page.route("**/api/get_board_snapshot?*", delay_snapshot, times=1)
     try:
         await page.locator("#mobileBoardRefreshButton").dispatch_event("click")
         await asyncio.wait_for(sampled.wait(), timeout=10)
         await _move(page, d, right)
         await _assert_order(page, runtime, right, [b, e, c, d])
+        # Observe the first result before a later automatic refresh can mask a stale render.
+        observed = await page.evaluate_handle(
+            """selector => ({order: state.refreshInFlight.then(() =>
+              Array.from(document.querySelectorAll(selector), card => card.dataset.cardId)
+            )})""",
+            _column_cards(right),
+        )
         publish.set()
-        await page.wait_for_timeout(150)
+        order = await asyncio.wait_for(observed.evaluate("result => result.order"), timeout=10)
+        await observed.dispose()
+        assert order == [b, e, c, d], "Delayed snapshot changed the order after the move"
         await _assert_order(page, runtime, right, [b, e, c, d])
     finally:
         publish.set()
