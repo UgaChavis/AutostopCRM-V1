@@ -1561,15 +1561,16 @@ class CardServiceTests(CardServiceCase):
                             "price": "20000",
                             "executor_id": employee["id"],
                             "work_salary_override_enabled": "true",
-                            "work_salary_guarantee": "5000",
+                            "work_salary_guarantee": "5\u00a0000",
                             "work_salary_percent_override": "45",
-                            "work_salary_cost_price": "3000",
+                            "work_salary_cost_price": "3\u202f000",
                         }
                     ],
                 },
             }
         )
         stored_row = updated["card"]["repair_order"]["works"][0]
+        self.assertEqual(stored_row["work_salary_guarantee"], "5000")
         self.assertEqual(stored_row["work_salary_cost_price"], "3000")
 
         closed = self.service.set_repair_order_status(

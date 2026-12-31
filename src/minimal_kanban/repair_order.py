@@ -171,7 +171,7 @@ def repair_order_payment_state(cash_due: Decimal | str) -> tuple[bool, str, str]
 def _parse_decimal(value) -> Decimal | None:
     if value is None or (isinstance(value, str) and not value):
         return None
-    raw = str(value).strip().replace(" ", "").replace(",", ".")
+    raw = "".join(str(value).split()).replace(",", ".")
     if not raw:
         return None
     try:
