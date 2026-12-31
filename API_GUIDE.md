@@ -1008,6 +1008,12 @@ unrelated password or employee-binding changes do not conflict.
   requires manual review. Only reversal may infer an absent link from a
   unique group. A conflicting link always blocks cancellation. Internal
   transfers and their reversals stay excluded from external journal turnover.
+- For an active paired transfer, a cashbox detail row may include
+  `transfer_peer` with the other `transaction_id`, `cashbox_id` and cashbox
+  `updated_at` from the same snapshot. Confirm both sides with the operator
+  and submit `expected_cashbox_updated_at` and `expected_related_cashbox_updated_at`
+  to reverse the pair. A row marked `transfer_review_required` needs manual
+  review. These read hints never replace the server's validation on write.
 - [Постраничный журнал и проверка ревизии](#постраничный-кассовый-журнал)
 - The optional desktop `get_cashbox?view=workspace` read requires the same
   cashbox permission as any detail read. It returns the ordinary list,

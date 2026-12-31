@@ -92,6 +92,16 @@ class CashCancellationIntegrityTests(CardServiceCase):
                 with self.subTest(case=case, cancel=cancel.__name__):
                     self.store.write_bundle(**{**bundle, "cash_transactions": rows})
                     before = self.state_file.read_bytes()
+                    page = self.service.get_cashbox(
+                        {
+                            "cashbox_id": first.cashbox_id,
+                            "transaction_id": first.id,
+                            "compact": True,
+                        }
+                    )
+                    tx = page["transactions"][0]
+                    self.assertTrue(tx["transfer_review_required"])
+                    self.assertNotIn("transfer_peer", tx)
                     other = self.service.get_cashbox({"cashbox_id": rows[-1].cashbox_id})
                     with self.assertRaises(ServiceError) as caught:
                         cancel(
@@ -147,6 +157,39 @@ class CashCancellationIntegrityTests(CardServiceCase):
                 )
                 self.assertTrue(result["meta"]["cancelled_pair"])
                 self.assertEqual(len(self.store.read_bundle()["cash_transactions"]), 4)
+
+    def test_transfer_detail_has_both_live_revisions_from_the_same_snapshot(self) -> None:
+        self._transfer()
+        bundle = self.store.read_bundle()
+        first, second = sorted(bundle["cash_transactions"], key=lambda item: item.direction)
+        for row, peer in ((first, second), (second, first)):
+            with self.subTest(selected=row.direction):
+                expected = self.service.get_cashbox({"cashbox_id": peer.cashbox_id})["cashbox"]
+                for compact in (False, True):
+                    payload = {"cashbox_id": row.cashbox_id, "compact": compact}
+                    tx = self.service.get_cashbox(payload)["transactions"][0]
+                    self.assertEqual(
+                        tx["transfer_peer"],
+                        {
+                            "transaction_id": peer.id,
+                            "cashbox_id": peer.cashbox_id,
+                            "updated_at": expected["updated_at"],
+                        },
+                    )
+        self.service.create_cash_transaction(
+            {"cashbox_id": second.cashbox_id, "direction": "income", "amount": "1"}
+        )
+        current = self.service.get_cashbox({"cashbox_id": second.cashbox_id})["cashbox"]
+        page = self.service.get_cashbox({"cashbox_id": first.cashbox_id, "view": "workspace"})
+        self.assertEqual(
+            page["detail"]["transactions"][0]["transfer_peer"]["updated_at"],
+            current["updated_at"],
+        )
+        page["detail"]["transactions"][0]["transfer_peer"]["updated_at"] = "caller-owned"
+        fresh = self.service.get_cashbox({"cashbox_id": first.cashbox_id})
+        self.assertEqual(
+            fresh["transactions"][0]["transfer_peer"]["updated_at"], current["updated_at"]
+        )
 
     def _reject_legacy_cancel(self, cashbox_id: str) -> None:
         before = self.state_file.read_bytes()

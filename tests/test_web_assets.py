@@ -5138,7 +5138,7 @@ class WebAssetsTests(unittest.TestCase):
             BOARD_WEB_APP_HTML,
         )
         self.assertIn('aria-label="Операция кассы ', BOARD_WEB_APP_HTML)
-        self.assertIn('title="Отменить платеж"', BOARD_WEB_APP_HTML)
+        self.assertIn("'Отменить перемещение' : 'Отменить платеж'", BOARD_WEB_APP_HTML)
         self.assertIn('id="cashboxTransferPreview"', BOARD_WEB_APP_HTML)
         self.assertIn("function renderCashboxTransferPreview(", BOARD_WEB_APP_HTML)
         self.assertNotIn('data-cash-journal-region="toolbar"', BOARD_WEB_APP_HTML)

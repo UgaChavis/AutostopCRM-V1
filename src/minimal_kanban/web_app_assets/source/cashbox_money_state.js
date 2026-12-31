@@ -18,6 +18,9 @@
       const revisions = body.from_cashbox_id
         ? [[body.from_cashbox_id, body.expected_from_updated_at], [body.to_cashbox_id, body.expected_to_updated_at]]
         : [[body.cashbox_id, body.expected_updated_at || body.expected_cashbox_updated_at]];
+      if (body.expected_related_cashbox_updated_at) {
+        revisions.push([checkpoint.cashboxIds[1], body.expected_related_cashbox_updated_at]);
+      }
       return revisions.every(([id, expected]) => expected
         && (state.cashboxes || []).find((cashbox) => cashbox.id === id)?.updated_at === expected);
     }
@@ -46,7 +49,7 @@
       return true;
     }
 
-    async function runCashboxMoneyMutation(path, body, { receipt, verifyRead, onSuccess, onError } = {}) {
+    async function runCashboxMoneyMutation(path, body, { receipt, verifyRead, onSuccess, onError, relatedCashboxId } = {}) {
       if (state.cashboxMoneyRequest) return false;
       const accessCurrent = cashboxNotificationViewerGuard();
       const viewer = state.viewerStateGeneration;
@@ -56,7 +59,7 @@
       const original = state.activeCashbox;
       const cashboxId = String(body.cashbox_id || body.from_cashbox_id || '');
       if (!cashboxId || cashboxId !== original?.cashbox?.id || !operatorCanAccessEmployeesCashboxes()) return false;
-      const cashboxIds = [cashboxId, body.to_cashbox_id].filter(Boolean);
+      const cashboxIds = [cashboxId, body.to_cashbox_id || relatedCashboxId].filter(Boolean);
       const key = JSON.stringify([viewer, session, path, body]);
       const ownsViewer = () => accessCurrent() && operatorCanAccessEmployeesCashboxes();
       const ownsUi = () => ownsViewer()
@@ -123,7 +126,9 @@
         if (checkpoint.uncertain || unresolved || error?.status === 409) {
           try {
             if (await reload() && checkpoint.uncertain && ownsUi()) {
-              if (verifyRead?.(state.activeCashbox)) {
+              const verified = await verifyRead?.(state.activeCashbox);
+              if (!ownsUi() || state.cashboxMoneyRequest !== request) return false;
+              if (verified) {
                 cashboxMoneyCheckpoints.delete(key);
                 completed = true;
               } else {

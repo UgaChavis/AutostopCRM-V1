@@ -16432,8 +16432,8 @@
 
     function cashboxCancellationAllowed(item, cancelled) {
       const transactionId = String(item?.id || '').trim();
-      if (!transactionId) return false;
-      const kind = String(item?.transaction_kind || '').trim();
+      if (!transactionId || item.transfer_review_required) return false;
+      const kind = String(item?.transaction_kind || '').trim().toLowerCase();
       if (kind === 'cashbox_cancellation' || kind === 'cashbox_cancelled') return false;
       return !cancelled.has(transactionId);
     }
@@ -16942,12 +16942,14 @@
         if (item?.repair_order_number) linkParts.push('ЗН №' + String(item.repair_order_number));
         if (item?.repair_order_vehicle) linkParts.push(String(item.repair_order_vehicle));
         const flags = cashJournalLinkFlags(item);
+        if (item.transfer_review_required) flags.push('Нужна сверка');
         const contextLabel = 'Источник: ' + sourceLabel + (linkParts.length ? ' · ' + linkParts.join(' · ') : '');
         const contextHtml = escapeHtml(contextLabel) + (flags.length ? '<div class="cashbox-journal-link-flags">' + flags.map((flag) => '<span class="cashbox-journal-link-flag">' + escapeHtml(flag) + '</span>').join('') + '</div>' : '');
         const absoluteAmount = cashboxFormatMinorAmount(item?.amount_minor ?? 0).replace(/^-/, '');
         const canCancel = cashboxCancellationAllowed(item, cancelled);
+        const cancelLabel = item.transfer_peer ? 'Отменить перемещение' : 'Отменить платеж';
         const cancelHtml = canCancel
-          ? '<button class="cashbox-transaction__cancel" type="button" data-cashbox-transaction-cancel="' + escapeHtml(item.id || '') + '" title="Отменить платеж" aria-label="Отменить платеж">&times;</button>'
+          ? '<button class="cashbox-transaction__cancel" type="button" data-cashbox-transaction-cancel="' + escapeHtml(item.id || '') + '" title="' + cancelLabel + '" aria-label="' + cancelLabel + '">&times;</button>'
           : '<button class="cashbox-transaction__cancel" type="button" hidden aria-hidden="true" tabindex="-1">&times;</button>';
         return '<div class="cashbox-transaction" data-cashbox-transaction-id="' + escapeHtml(transactionId) + '"' + notificationAttributes + '>'
           + '<div class="cashbox-transaction__badge" data-direction="' + escapeHtml(direction) + '">' + escapeHtml(direction === 'expense' ? 'списание' : 'поступление') + '</div>'

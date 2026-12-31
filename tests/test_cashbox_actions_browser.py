@@ -152,10 +152,118 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
             }
         )["transaction"]
         self.open_cashbox()
-        self.page.locator(f'[data-cashbox-transaction-cancel="{transaction["id"]}"]').click()
+        button = self.page.locator(f'[data-cashbox-transaction-cancel="{transaction["id"]}"]')
+        self.assertEqual(button.get_attribute("title"), "Отменить платеж")
+        self.assertEqual(button.get_attribute("aria-label"), "Отменить платеж")
+        button.click()
         self.page.locator("#cashboxCancelPopover:not([hidden])").wait_for()
         self.page.locator("#cashboxCancelReasonInput").fill("Synthetic cancellation reason")
         return transaction["id"]
+
+    def open_transfer_cancellation(self, *, incoming=False, older=False) -> dict:
+        primary = self.runtime.cashbox_id
+        other = next(
+            box["id"]
+            for box in self.runtime.service.list_cashboxes()["cashboxes"]
+            if box["id"] != primary
+        )
+        transfer = self.runtime.service.create_cashbox_transfer(
+            {
+                "from_cashbox_id": other if incoming else primary,
+                "to_cashbox_id": primary if incoming else other,
+                "amount": "17.35",
+                "note": "Synthetic transfer to cancel",
+            }
+        )
+        tx = transfer["target_transaction" if incoming else "source_transaction"]
+        if older:
+            # Use the seeded ledger's second page. After reversal the UI reloads page one.
+            stamp = self.cashbox(primary)["transactions"][120]["created_at"]
+            snapshot = self.runtime.state_store.read_bundle()
+            for row in snapshot["cash_transactions"]:
+                if row.transfer_group_id == tx["transfer_group_id"]:
+                    row.created_at = stamp
+            self.runtime.state_store.write_bundle(**snapshot)
+        self.open_cashbox()
+        button = self.page.locator(f'[data-cashbox-transaction-cancel="{tx["id"]}"]')
+        if older:
+            self.assertEqual(button.count(), 0)
+            self.page.locator("[data-cashbox-transactions-load-more]").click()
+            button.wait_for()
+        self.assertEqual(button.get_attribute("title"), "Отменить перемещение")
+        self.assertEqual(button.get_attribute("aria-label"), "Отменить перемещение")
+        button.click()
+        self.page.locator("#cashboxCancelPopover:not([hidden])").wait_for()
+        meta = self.page.locator("#cashboxCancelMeta").inner_text()
+        self.assertIn("обе кассы", meta.lower())
+        self.assertIn("17,35", meta)
+        self.page.locator("#cashboxCancelReasonInput").fill("Synthetic paired cancellation")
+        return transfer
+
+    def test_transfer_cancellation_sends_both_revisions_and_rechecks_a_lost_reply(self) -> None:
+        transfer = self.open_transfer_cancellation(incoming=True, older=True)
+        posts = []
+        reads = []
+
+        def lose_reply(route):
+            posts.append(route.request.post_data_json)
+            self.assertEqual(route.fetch().status, 200)
+            route.abort("failed")
+
+        self.page.on(
+            "request",
+            lambda req: reads.append(req.url) if "/api/get_cashbox?" in req.url else None,
+        )
+        self.page.route("**/api/cancel_cash_transaction", lose_reply)
+        self.page.locator("#cashboxCancelConfirmButton").click()
+        self.page.wait_for_function("!state.cashboxMoneyRequest")
+        self.assertFalse(self.page.locator("#cashboxCancelPopover").is_visible())
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(
+            posts[0]["expected_cashbox_updated_at"], transfer["to_cashbox"]["updated_at"]
+        )
+        self.assertEqual(
+            posts[0]["expected_related_cashbox_updated_at"], transfer["from_cashbox"]["updated_at"]
+        )
+        for side in ("source_transaction", "target_transaction"):
+            tx = transfer[side]
+            self.assertTrue(any(tx["id"] in url for url in reads))
+            rows = self.cashbox(tx["cashbox_id"])["transactions"]
+            self.assertEqual(
+                [row["transaction_kind"] for row in rows if row["id"] == tx["id"]],
+                ["cashbox_cancelled"],
+            )
+            self.assertEqual(sum(row["related_transaction_id"] == tx["id"] for row in rows), 1)
+
+    def test_stale_transfer_cancellation_cannot_touch_either_cashbox(self) -> None:
+        transfer = self.open_transfer_cancellation()
+        self.runtime.service.create_cash_transaction(
+            {"cashbox_id": transfer["to_cashbox"]["id"], "amount": "1", "direction": "income"}
+        )
+        ids = [transfer[name]["id"] for name in ("from_cashbox", "to_cashbox")]
+        before = [self.cashbox(k)["transactions"] for k in ids]
+        self.page.locator("#cashboxCancelConfirmButton").click()
+        self.page.wait_for_function("!state.cashboxMoneyRequest")
+        self.assertEqual(self.writes.count("cancel_cash_transaction"), 1)
+        self.assertIn(
+            "изменилась", self.page.locator("#cashboxCancelFeedback").inner_text().lower()
+        )
+        self.assertEqual([self.cashbox(k)["transactions"] for k in ids], before)
+
+    def test_unlinked_transfer_note_requires_review_instead_of_a_cancel_button(self) -> None:
+        tx = self.runtime.service.create_cash_transaction(
+            {
+                "cashbox_id": self.runtime.cashbox_id,
+                "direction": "income",
+                "amount": "17.35",
+                "note": "Перемещение из старой кассы",
+            }
+        )["transaction"]
+        self.open_cashbox()
+        row = self.page.locator(f'[data-cashbox-transaction-id="{tx["id"]}"]')
+        self.assertIn("сверк", row.inner_text().lower())
+        self.assertEqual(row.locator("[data-cashbox-transaction-cancel]").count(), 0)
+        self.assertNotIn("cancel_cash_transaction", self.writes)
 
     def test_lost_cancellation_reply_closes_only_after_reading_the_known_target(self) -> None:
         transaction_id = self.open_cancellation()

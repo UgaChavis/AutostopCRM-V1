@@ -83,10 +83,14 @@
         return;
       }
       state.cashboxCancelTransactionId = String(transaction.id || '').trim();
-      const amount = cashboxFormatMinorAmount(transaction.amount_minor ?? 0).replace(/^-/, '');
+      const amount = transaction.amount_display || cashboxFormatMinorAmount(transaction.amount_minor ?? 0).replace(/^-/, '');
       const note = String(transaction.note || '').trim() || 'Без комментария';
       if (els.cashboxCancelMeta) {
-        els.cashboxCancelMeta.textContent = note + ' · ' + amount;
+        const pair = transaction.transfer_peer ? 'Отмена затронет обе кассы. ' : '';
+        els.cashboxCancelMeta.textContent = pair + note + ' · ' + amount;
+      }
+      if (els.cashboxCancelConfirmButton) {
+        els.cashboxCancelConfirmButton.textContent = transaction.transfer_peer ? 'ОТМЕНИТЬ ПЕРЕМЕЩЕНИЕ' : 'ОТМЕНИТЬ ПЛАТЕЖ';
       }
       if (els.cashboxCancelReasonInput) {
         els.cashboxCancelReasonInput.value = '';
@@ -99,6 +103,23 @@
       }, 0);
     }
 
+    async function verifyCashboxCancellation(detail, transaction) {
+      const check = async (cashboxId, transactionId, page) => {
+        let row = page?.transactions?.find(item => item.id === transactionId);
+        if (!page || (!row && page.meta?.has_more)) {
+          const params = new URLSearchParams({ cashbox_id: cashboxId, transaction_id: transactionId, compact: 'true' });
+          page = await api('/api/get_cashbox?' + params);
+          row = page?.transactions?.find(item => item.id === transactionId);
+        }
+        return page?.cashbox?.id === cashboxId && row?.cashbox_id === cashboxId
+          && row.transaction_kind === 'cashbox_cancelled';
+      };
+      const checks = [check(transaction.cashbox_id, transaction.id, detail)];
+      const peer = transaction.transfer_peer;
+      if (peer) checks.push(check(peer.cashbox_id, peer.transaction_id));
+      return (await Promise.all(checks)).every(Boolean);
+    }
+
     async function submitCashboxTransactionCancellation() {
       const cashbox = state.activeCashbox?.cashbox || null;
       const transaction = cashboxTransactionById(state.cashboxCancelTransactionId);
@@ -106,6 +127,11 @@
         setStatus('ВЫБЕРИТЕ ОПЕРАЦИЮ ДЛЯ ОТМЕНЫ.', true);
         return;
       }
+      if (!cashboxTransactionCanBeCancelled(transaction)) {
+        setCashboxCancelFeedback('Эту операцию нельзя отменить. Проверьте движения по кассе.', true);
+        return;
+      }
+      const peer = transaction.transfer_peer;
       const reason = String(els.cashboxCancelReasonInput?.value || '').trim();
       if (reason.length < CASHBOX_CANCEL_REASON_MIN_LENGTH) {
         setCashboxCancelReasonInvalid(true);
@@ -118,13 +144,18 @@
       return runCashboxMoneyMutation('/api/cancel_cash_transaction', {
         cashbox_id: cashbox.id,
         transaction_id: transaction.id,
+        ...(peer ? { expected_related_cashbox_updated_at: peer.updated_at } : {}),
         reason,
         actor_name: state.actor,
         source: 'ui',
       }, {
         onError: (message) => setCashboxCancelFeedback(message, true),
-        receipt: (data) => data?.meta?.cancelled && data?.cancellation_transaction?.id,
-        verifyRead: (detail) => (detail?.transactions || []).some((item) => item.id === transaction.id && item.transaction_kind === 'cashbox_cancelled'),
+        relatedCashboxId: peer?.cashbox_id,
+        receipt: (data) => data?.meta?.cancelled && data.meta.transaction_id === transaction.id
+          && data.cancellation_transaction?.id && (!peer || (data.meta.cancelled_pair
+            && data.meta.related_transaction_id === peer.transaction_id
+            && data.meta.related_cashbox_id === peer.cashbox_id && data.related_cancellation_transaction?.id)),
+        verifyRead: (detail) => verifyCashboxCancellation(detail, transaction),
         onSuccess: () => {
           closeCashboxCancelPopover();
           setStatus('ОПЕРАЦИЯ ОТМЕНЕНА.', false);

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -25,6 +26,30 @@ _CASH_CANCEL_REASON_MIN_CHARS = 10
 _CASH_TRANSACTION_KIND_CANCELLED = "cashbox_cancelled"
 _CASH_TRANSACTION_KIND_CANCELLATION = "cashbox_cancellation"
 _GATEWAY_ATTESTATION_RUN_RE = re.compile(r"^AST-GWAT-\d{8}T\d{6}Z$")
+
+
+def is_cancellation_or_cancelled(transaction: CashTransaction) -> bool:
+    return normalize_text(transaction.transaction_kind, default="", limit=32).casefold() in {
+        _CASH_TRANSACTION_KIND_CANCELLED,
+        _CASH_TRANSACTION_KIND_CANCELLATION,
+    }
+
+
+def transfer_pair_matches(
+    transaction: CashTransaction,
+    peer: CashTransaction,
+    resolve: Callable[[str], CashTransaction | None],
+) -> bool:
+    """Check both references within a two-row group, respecting short IDs."""
+    return (
+        transaction.cashbox_id != peer.cashbox_id
+        and transaction.direction != peer.direction
+        and transaction.amount_minor == peer.amount_minor
+        and all(
+            not row.related_transaction_id or resolve(row.related_transaction_id) is other
+            for row, other in ((transaction, peer), (peer, transaction))
+        )
+    )
 
 
 class CardServiceCashboxCancellationMixin:
@@ -223,13 +248,7 @@ class CardServiceCashboxCancellationMixin:
     def _ensure_cash_transaction_cancellable(
         self, transaction: CashTransaction, transactions: list[CashTransaction]
     ) -> None:
-        transaction_kind = normalize_text(
-            transaction.transaction_kind, default="", limit=32
-        ).casefold()
-        if transaction_kind in {
-            _CASH_TRANSACTION_KIND_CANCELLED,
-            _CASH_TRANSACTION_KIND_CANCELLATION,
-        }:
+        if is_cancellation_or_cancelled(transaction):
             self._fail(
                 "validation_error",
                 "Эта операция уже является отменой или уже отменена.",
@@ -307,16 +326,8 @@ class CardServiceCashboxCancellationMixin:
             )
         peer = peers[0]
         self._ensure_cash_transaction_cancellable(peer, transactions)
-        if (
-            peer.cashbox_id == transaction.cashbox_id
-            or peer.direction == transaction.direction
-            or peer.amount_minor != transaction.amount_minor
-            or any(
-                row.related_transaction_id
-                and self._find_cash_transaction(transactions, row.related_transaction_id)
-                is not other
-                for row, other in ((transaction, peer), (peer, transaction))
-            )
+        if not transfer_pair_matches(
+            transaction, peer, lambda ref: self._find_cash_transaction(transactions, ref)
         ):
             self._fail(
                 "cashbox_transfer_pair_mismatch",
