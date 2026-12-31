@@ -35,6 +35,7 @@ from .card_service_client_search import (
     _prepared_search_variant,
     _required_search_terms,
 )
+from .operator_visibility import visible_audit_event_sources
 from .readonly_context_helpers import _least_retention_pressure, client_readonly_related_cards
 
 
@@ -1107,7 +1108,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             column_cards = [copy(item) for item in cards if item.column == card.column]
             self._store._normalize_card_positions(column_cards)
             card = next(item for item in column_cards if item.id == card.id)
-        events = bundle.normalized_events(self._store)
+        events = visible_audit_event_sources(payload, bundle.normalized_events(self._store))
         query = normalize_text(payload.get("query"), default="", limit=240)
         if not query:
             query = " ".join(

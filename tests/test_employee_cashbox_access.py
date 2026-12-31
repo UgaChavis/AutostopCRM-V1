@@ -725,6 +725,18 @@ class EmployeeCashboxAccessApiTests(unittest.TestCase):
             allowed_before["data"]["meta"]["revision"],
         )
 
+        for headers, expected in (
+            (self.restricted_headers, restricted_card_after),
+            (self.allowed_headers, allowed_card_after),
+        ):
+            status, suggested = self.api.request(
+                f"/api/suggest_clients_for_card?card_id={card_id}",
+                method="GET",
+                headers=headers,
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(suggested["data"]["card"]["events_count"], expected["events_count"])
+
     def test_restricted_board_event_views_filter_employee_and_cashbox_events(self) -> None:
         for route in (
             "/api/get_board_events?event_limit=100",
