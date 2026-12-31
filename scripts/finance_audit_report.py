@@ -141,6 +141,9 @@ def summarize_audit(payload: dict[str, Any]) -> dict[str, Any]:
         ),
         "counts_by_code": dict(sorted(counts_by_code.items())),
         "counts_by_card_state": by_state,
+        "legacy_transfer_rows_without_links": _coerce_non_negative_int(
+            summary.get("legacy_transfer_rows_without_links")
+        ),
     }
 
 
@@ -255,6 +258,8 @@ def _format_text(summary: dict[str, Any], payload: dict[str, Any], *, issue_limi
         ),
         f"safe_fixes_available: {summary['safe_fix_count']}",
     ]
+    if count := summary.get("legacy_transfer_rows_without_links"):
+        lines.append(f"legacy_transfer_rows_without_links={count}")
     for state in ("active", "archived", "unknown"):
         counts = summary.get("counts_by_card_state", {}).get(state)
         if counts:

@@ -60,6 +60,18 @@ class RawResponse:
 
 
 class FinanceAuditReportTests(unittest.TestCase):
+    def test_unlinked_transfer_rows_are_counted_separately_from_audit_issues(self) -> None:
+        report = load_finance_audit_report_module()
+        field = "legacy_transfer_rows_without_links"
+        for value, expected in ((3, 3), (0, 0), (True, None), (None, None)):
+            with self.subTest(value=value):
+                payload = {"data": {"issues": [], "summary": {field: value}}}
+                summary = report.summarize_audit(payload)
+                self.assertEqual(summary[field], expected)
+                self.assertEqual(summary["issues_total"], 0)
+                text = report._format_text(summary, payload, issue_limit=0)
+                self.assertEqual(field in text, bool(expected))
+
     def test_summarize_audit_counts_issue_severity_and_safe_fixes(self) -> None:
         module = load_finance_audit_report_module()
         summary = module.summarize_audit(

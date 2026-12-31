@@ -35,21 +35,27 @@ def is_cancellation_or_cancelled(transaction: CashTransaction) -> bool:
     }
 
 
-def transfer_pair_matches(
+def transfer_pair_mismatches(
     transaction: CashTransaction,
     peer: CashTransaction,
     resolve: Callable[[str], CashTransaction | None],
-) -> bool:
-    """Check both references within a two-row group, respecting short IDs."""
-    return (
-        transaction.cashbox_id != peer.cashbox_id
-        and transaction.direction != peer.direction
-        and transaction.amount_minor == peer.amount_minor
-        and all(
-            not row.related_transaction_id or resolve(row.related_transaction_id) is other
-            for row, other in ((transaction, peer), (peer, transaction))
-        )
-    )
+) -> list[str]:
+    """Check both references, including unique short IDs, even if the first one looks valid."""
+    reasons = []
+    if transaction.cashbox_id == peer.cashbox_id:
+        reasons.append("same_cashbox")
+    if transaction.direction == peer.direction:
+        reasons.append("same_direction")
+    if transaction.amount_minor != peer.amount_minor:
+        reasons.append("amount")
+    if not transaction.transfer_group_id or transaction.transfer_group_id != peer.transfer_group_id:
+        reasons.append("transfer_group")
+    if any(
+        row.related_transaction_id and resolve(row.related_transaction_id) is not other
+        for row, other in ((transaction, peer), (peer, transaction))
+    ):
+        reasons.append("related_transaction")
+    return reasons
 
 
 class CardServiceCashboxCancellationMixin:
@@ -326,7 +332,7 @@ class CardServiceCashboxCancellationMixin:
             )
         peer = peers[0]
         self._ensure_cash_transaction_cancellable(peer, transactions)
-        if not transfer_pair_matches(
+        if transfer_pair_mismatches(
             transaction, peer, lambda ref: self._find_cash_transaction(transactions, ref)
         ):
             self._fail(

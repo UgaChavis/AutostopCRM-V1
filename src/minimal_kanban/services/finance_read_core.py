@@ -22,8 +22,9 @@ from ..storage.cashbox_receipts import (
     CashboxReceiptStoreError,
     newer_cashbox_receipt,
 )
-from .card_service_cashbox_cancellation import is_cancellation_or_cancelled, transfer_pair_matches
+from .card_service_cashbox_cancellation import is_cancellation_or_cancelled
 from .finance_audit_payment_fixes import TransactionReferences
+from .finance_transfer_pairs import review_transfers
 
 if TYPE_CHECKING:
     from ..storage.json_store import CashboxReceiptVersion
@@ -38,43 +39,11 @@ class _CashboxDetails:
 
     @cached_property
     def transfer_peers(self) -> dict[str, CashTransaction | None]:
-        """Keep only unambiguous pairs. Also flag orphans with just an incoming link."""
-        groups: dict[str, list[CashTransaction]] = {}
         if not any(
             item.transfer_group_id or item.related_transaction_id for item in self.transactions
         ):
             return {}
-        refs = TransactionReferences(self.transactions)
-        result: dict[str, CashTransaction | None] = {}
-        for item in self.transactions:
-            if item.transfer_group_id:
-                groups.setdefault(item.transfer_group_id, []).append(item)
-            if not item.related_transaction_id:
-                continue
-            matches = refs.matches(item.related_transaction_id)
-            for linked in matches:
-                if (
-                    len(matches) != 1
-                    or not linked.transfer_group_id
-                    or linked.transfer_group_id != item.transfer_group_id
-                    or is_cancellation_or_cancelled(item)
-                ):
-                    result[linked.id] = None
-
-        def resolve(value: str) -> CashTransaction | None:
-            matches = refs.matches(value)
-            return matches[0] if len(matches) == 1 else None
-
-        for members in groups.values():
-            if len(members) != 2 or any(
-                item.id in result or is_cancellation_or_cancelled(item) for item in members
-            ):
-                continue
-            first, second = members
-            if transfer_pair_matches(first, second, resolve):
-                result[first.id] = second
-                result[second.id] = first
-        return result
+        return review_transfers(TransactionReferences(self.transactions)).peers
 
 
 @dataclass

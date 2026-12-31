@@ -975,6 +975,11 @@ unrelated password or employee-binding changes do not conflict.
   fields `base_total`, `base_remaining` and `taxes_and_fees` distinguish an
   unpaid service balance from a residual noncash surcharge. The existing
   `due_total` already accounts for the surcharge and payments.
+  The audit checks active transfer groups in both directions, accepting
+  unique short references. Invalid links never qualify for automatic fixes.
+  The optional summary count `legacy_transfer_rows_without_links` covers
+  individual active movements identified only by a transfer note. It does
+  not infer pairs or add these historical rows to the issue count.
   Full bundle reads reject duplicate raw cash transaction IDs before
   normalization, including IDs that collide after trimming or the 128-character
   limit. They also reject cashboxes with missing or empty IDs or names, and

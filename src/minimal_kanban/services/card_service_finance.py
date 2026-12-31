@@ -43,6 +43,7 @@ from .finance_audit_payment_fixes import (
     payment_kind_safe_fixes,
     payment_protected_transaction_ids,
 )
+from .finance_transfer_pairs import review_transfers
 from .payroll_constants import EMPLOYEE_SHIFT_ACCRUAL_NOTE
 
 EMPLOYEES_SETTING_KEY = "employees"
@@ -1941,7 +1942,6 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
     def _build_finance_audit(self, bundle: dict[str, Any]) -> dict:
         cards = bundle["cards"]
         transactions = bundle["cash_transactions"]
-        transactions_by_id = {transaction.id: transaction for transaction in transactions}
         cashboxes_by_id = {cashbox.id: cashbox for cashbox in bundle["cashboxes"]}
         references = TransactionReferences(transactions)
         payment_refs_by_transaction_id, ambiguous_payment_ids = (
@@ -1957,8 +1957,9 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
         cashbox_ids = set(cashboxes_by_id)
         employees = self._employees_from_settings(bundle.get("settings", {}))
         employee_ids = {employee["id"] for employee in employees}
-        issues: list[dict[str, object]] = []
-        checked_transfer_keys: set[str] = set()
+        transfers = review_transfers(references)
+        issues = [self._finance_audit_issue(**problem) for problem in transfers.issues]
+        unlinked_transfer_notes = 0
         safe_payment_ids: set[str] = set()
 
         for card in cards:
@@ -2202,85 +2203,13 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                             },
                         )
                     )
-            if transaction.transfer_group_id or transaction.related_transaction_id:
-                transfer_key = transaction.transfer_group_id or "|".join(
-                    sorted(
-                        [
-                            transaction.id,
-                            normalize_text(
-                                transaction.related_transaction_id,
-                                default="",
-                                limit=128,
-                            ),
-                        ]
-                    )
-                )
-                if transfer_key not in checked_transfer_keys:
-                    checked_transfer_keys.add(transfer_key)
-                    related_transaction = (
-                        transactions_by_id.get(transaction.related_transaction_id)
-                        if transaction.related_transaction_id
-                        else None
-                    )
-                    if related_transaction is None and transaction.transfer_group_id:
-                        group_peers = [
-                            candidate
-                            for candidate in transactions
-                            if candidate.id != transaction.id
-                            and candidate.transfer_group_id == transaction.transfer_group_id
-                        ]
-                        related_transaction = group_peers[0] if len(group_peers) == 1 else None
-                    if related_transaction is None:
-                        issues.append(
-                            self._finance_audit_issue(
-                                code="transfer_pair_missing",
-                                severity="error",
-                                message="Внутреннее перемещение кассы не имеет найденной парной операции.",
-                                transaction=transaction,
-                                data={
-                                    "transfer_group_id": transaction.transfer_group_id,
-                                    "related_transaction_id": transaction.related_transaction_id,
-                                },
-                            )
-                        )
-                    else:
-                        mismatch_reasons: list[str] = []
-                        if related_transaction.direction == transaction.direction:
-                            mismatch_reasons.append("same_direction")
-                        if related_transaction.amount_minor != transaction.amount_minor:
-                            mismatch_reasons.append("amount")
-                        if (
-                            transaction.transfer_group_id
-                            and related_transaction.transfer_group_id
-                            and related_transaction.transfer_group_id
-                            != transaction.transfer_group_id
-                        ):
-                            mismatch_reasons.append("transfer_group")
-                        if (
-                            related_transaction.related_transaction_id
-                            and related_transaction.related_transaction_id != transaction.id
-                        ):
-                            mismatch_reasons.append("related_transaction")
-                        if mismatch_reasons:
-                            issues.append(
-                                self._finance_audit_issue(
-                                    code=(
-                                        "transfer_pair_amount_mismatch"
-                                        if "amount" in mismatch_reasons
-                                        else "transfer_pair_mismatch"
-                                    ),
-                                    severity="error",
-                                    message="Парные операции внутреннего перемещения кассы не совпадают.",
-                                    transaction=transaction,
-                                    data={
-                                        "peer_cash_transaction_id": related_transaction.id,
-                                        "transfer_group_id": transaction.transfer_group_id,
-                                        "mismatch_reasons": mismatch_reasons,
-                                        "amount_minor": transaction.amount_minor,
-                                        "peer_amount_minor": related_transaction.amount_minor,
-                                    },
-                                )
-                            )
+            if (
+                not transaction.transfer_group_id
+                and not transaction.related_transaction_id
+                and transaction.id not in transfers.peers
+                and self._is_cashbox_transfer_transaction(transaction)
+            ):
+                unlinked_transfer_notes += 1
             has_default_order_note = self._is_default_repair_order_cash_transaction_note(
                 transaction.note
             )
@@ -2352,6 +2281,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 "counts_by_code": counts_by_code,
                 "payments_total": sum(len(card.repair_order.payments) for card in cards),
                 "cash_transactions_total": len(transactions),
+                "legacy_transfer_rows_without_links": unlinked_transfer_notes,
                 "business_timezone": str(business_timezone()),
             },
             "meta": {

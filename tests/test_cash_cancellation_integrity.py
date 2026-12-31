@@ -191,6 +191,87 @@ class CashCancellationIntegrityTests(CardServiceCase):
             fresh["transactions"][0]["transfer_peer"]["updated_at"], current["updated_at"]
         )
 
+    def test_transfer_audit_checks_both_directions_independently_of_storage_order(self) -> None:
+        self._transfer()
+        bundle = self.store.read_bundle()
+        first, second = sorted(bundle["cash_transactions"], key=lambda item: item.direction)
+        alias = second.to_dict()["short_id"].lower()
+        cases = {
+            "paired": ([first, second], None),
+            "alias": ([replace(first, related_transaction_id=alias), second], None),
+            "group only": (
+                [replace(row, related_transaction_id="") for row in (first, second)],
+                None,
+            ),
+            "wrong link": (
+                [replace(first, related_transaction_id="missing"), second],
+                "related_transaction",
+            ),
+            "wrong return": (
+                [first, replace(second, related_transaction_id="other")],
+                "related_transaction",
+            ),
+            "self": (
+                [replace(first, related_transaction_id=first.id), second],
+                "related_transaction",
+            ),
+            "one group missing": ([first, replace(second, transfer_group_id="")], "transfer_group"),
+            "different groups": (
+                [first, replace(second, transfer_group_id="other")],
+                "transfer_group",
+            ),
+            "same box": ([first, replace(second, cashbox_id=first.cashbox_id)], "same_cashbox"),
+            "opposite missing": ([first], "missing"),
+            "third leg": ([first, second, replace(first, id="third-leg")], "group_size"),
+            "cancelled peer": (
+                [first, replace(second, transaction_kind="cashbox_cancelled")],
+                "cancelled",
+            ),
+            "amount": ([first, replace(second, amount_minor=1)], "amount"),
+        }
+        before = self.state_file.read_bytes()
+        for case, (rows, reason) in cases.items():
+            with self.subTest(case=case):
+                result = self.service._build_finance_audit({**bundle, "cash_transactions": rows})
+                opposite = self.service._build_finance_audit(
+                    {**bundle, "cash_transactions": rows[::-1]}
+                )
+                self.assertEqual(result["issues"], opposite["issues"])
+                self.assertEqual(result["summary"]["safe_fix_count"], 0)
+                if not reason:
+                    self.assertEqual(result["issues"], [])
+                    continue
+                self.assertEqual(len(result["issues"]), 1)
+                issue = result["issues"][0]
+                code = {
+                    "missing": "transfer_pair_missing",
+                    "amount": "transfer_pair_amount_mismatch",
+                }
+                self.assertEqual(issue["code"], code.get(reason, "transfer_pair_mismatch"))
+                self.assertIn(reason, issue["data"]["mismatch_reasons"])
+                self.assertFalse(issue["safe_fix_available"])
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+    def test_transfer_audit_counts_unlinked_notes_without_pairing_or_offering_repairs(self) -> None:
+        self._cancel_transfer()
+        clean = self.service.get_finance_audit()
+        self.assertEqual(clean["issues"], [])
+        self.assertEqual(clean["summary"]["legacy_transfer_rows_without_links"], 0)
+        self.service.create_cash_transaction(
+            {
+                "cashbox_id": self.first["id"],
+                "direction": "income",
+                "amount": "4",
+                "note": "Перемещение из старой кассы",
+            }
+        )
+        before = self.state_file.read_bytes()
+        result = self.service.get_finance_audit()
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["summary"]["legacy_transfer_rows_without_links"], 1)
+        self.assertEqual(result["summary"]["safe_fix_count"], 0)
+        self.assertEqual(self.state_file.read_bytes(), before)
+
     def _reject_legacy_cancel(self, cashbox_id: str) -> None:
         before = self.state_file.read_bytes()
         with self.assertRaises(ServiceError) as caught:
