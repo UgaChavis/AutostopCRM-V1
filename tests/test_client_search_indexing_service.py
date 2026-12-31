@@ -470,6 +470,44 @@ class ClientSearchIndexingTests(CardServiceCase):
             self.assertIsNot(snapshot()["clients"], first["clients"])
             read_profiles.assert_not_called()
 
+    def test_suggestions_read_only_the_selected_events_in_a_committed_generation(self):
+        selected = self.service.create_card({"title": "Synthetic selected"})["card"]["id"]
+        self.service.create_card({"title": "Synthetic other"})
+        domains = ("clients", "client_search", "client_search_cards")
+        with patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", False):
+            snapshot = self.store._read_context_bundle_snapshot(domains=domains)
+            before = self.state_file.read_bytes()
+            with patch.object(
+                self.store, "_normalize_events", wraps=self.store._normalize_events
+            ) as normalize:
+                result = self.service.suggest_clients_for_card({"card_id": selected})
+            normalize.assert_called_once()
+            supplied = normalize.call_args.args[0]["events"]
+            self.assertEqual({row["card_id"] for row in supplied}, {selected})
+            count = result["card"]["events_count"]
+            self.assertGreater(count, 0)
+            self.assertEqual(len(supplied), count)
+            self.assertEqual(before, self.state_file.read_bytes())
+
+            # A shared retention limit applies to all cards, not each card in isolation.
+            with patch.object(json_store, "AUDIT_EVENT_RETENTION_LIMIT", 1):
+                retained, _ = self.store._normalize_events({"events": snapshot._raw_events})
+                with patch.object(
+                    self.store, "_normalize_events", wraps=self.store._normalize_events
+                ) as normalize:
+                    actual = snapshot.events_for_card(self.store, selected)
+                self.assertEqual(normalize.call_args.args[0]["events"], snapshot._raw_events)
+                self.assertEqual(actual, [event for event in retained if event.card_id == selected])
+
+            events = snapshot.events_for_card(self.store, selected)
+            events[0].details["modified"] = True
+            self.service.update_card({"card_id": selected, "title": "Synthetic changed"})
+            old = snapshot.events_for_card(self.store, selected)
+            self.assertEqual(len(old), count)
+            self.assertNotIn("modified", old[0].details)
+            latest = self.service.suggest_clients_for_card({"card_id": selected})
+            self.assertEqual(latest["card"]["events_count"], count + 1)
+
     def test_non_search_changes_reuse_both_projections_and_report_current_events(self):
         from minimal_kanban.performance import request_performance_trace
 

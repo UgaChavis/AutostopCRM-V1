@@ -246,10 +246,22 @@ class ReadonlyContextSnapshot(dict):
         self.client_search_indexes = {}
         self.client_search_lock = MeasuredRLock("client_search_lock")
 
-    def normalized_events(self, store):
+    def events_for_card(self, store, card_id):
+        from .json_store import AUDIT_EVENT_RETENTION_LIMIT
+
         if not isinstance(self._raw_events, list):
             raise StateFileCorruptedError("Список событий отсутствует или поврежден.")
-        return store._normalize_events({"events": deepcopy(self._raw_events)})[0]
+        # Another write may have replaced the index while this reader kept its
+        # snapshot. Above the global limit, other cards can displace this card's events.
+        committed = store._committed_card_source
+        if (
+            committed is not None
+            and committed[2].context_state.get("events") is self._raw_events
+            and len(self._raw_events) <= AUDIT_EVENT_RETENTION_LIMIT
+        ):
+            return committed[2].events_for_card(store, card_id)
+        events, _ = store._normalize_events({"events": deepcopy(self._raw_events)})
+        return [event for event in events if event.card_id == card_id]
 
     def profile_client_candidates(self, store, requested_id):
         if self._profile_clients is None:
@@ -596,6 +608,10 @@ class CommittedCardSource:
             self._contexts[domains] = snapshot
         return snapshot
 
+    def events_for_card(self, store, card_id):
+        rows = deepcopy(self._events_by_card.get(card_id, []))
+        return store._normalize_events({"events": rows})[0]
+
     def for_card(self, store, requested_id):
         key = str(requested_id) if requested_id else ""
         cards = []
@@ -609,7 +625,7 @@ class CommittedCardSource:
                     fallback_position=self._positions[key],
                 )
             )
-        events, _ = store._normalize_events({"events": deepcopy(self._events_by_card.get(key, []))})
+        events = self.events_for_card(store, key)
         return ReadonlyContextSnapshot(
             {"columns": deepcopy(self._columns), "cards": cards, "clients": [], "events": events},
             {},
