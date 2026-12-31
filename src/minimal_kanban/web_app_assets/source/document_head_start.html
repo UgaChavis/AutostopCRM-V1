@@ -671,6 +671,7 @@
       box-shadow: 0 3px 9px #06080433, inset 0 1px #ffffff09;
       padding: calc(12px * var(--board-scale));
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto 1fr auto;
       gap: calc(12px * var(--board-scale));
       isolation: isolate;
@@ -842,6 +843,7 @@
       padding: calc(13px * var(--board-scale)) calc(13px * var(--board-scale)) calc(8px * var(--board-scale));
       min-height: calc(154px * var(--board-scale));
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, 1fr) auto;
       gap: calc(6px * var(--board-scale));
       cursor: pointer;
@@ -983,6 +985,7 @@
     }
     .card__heading {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: calc(4px * var(--board-scale));
       align-content: start;
       min-width: 0;
