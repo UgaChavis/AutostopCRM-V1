@@ -217,7 +217,7 @@ def project_operator_result(
 def _project_operator_value(value: Any) -> Any:
     if isinstance(value, dict):
         return {
-            key: _project_operator_value(item)
+            key: item if type(item) is str else _project_operator_value(item)
             for key, item in value.items()
             if key not in OPERATOR_PRIVATE_RESPONSE_FIELDS
         }

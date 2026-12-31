@@ -107,7 +107,11 @@ def _api_value(value: Any, depth: int) -> Any:
     if isinstance(value, float):
         return value if math.isfinite(value) else None
     if isinstance(value, dict):
-        return {str(key): _api_value(item, depth - 1) for key, item in value.items()}
+        # At the depth boundary str(item) is still the same exact string.
+        return {
+            str(key): item if type(item) is str else _api_value(item, depth - 1)
+            for key, item in value.items()
+        }
     if isinstance(value, (list, tuple, set)):
         return [_api_value(item, depth - 1) for item in value]
     return str(value)
