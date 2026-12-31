@@ -1,5 +1,7 @@
 """Payment alternatives and tag-only matches in the compact ready list."""
 
+from unittest.mock import patch
+
 from tests.services_case import CardServiceCase
 
 
@@ -103,3 +105,36 @@ class ManagerReadyBalanceTests(CardServiceCase):
         card_id = self.create_ready(total="1000", waiting=True)["id"]
         self.service.set_repair_order_status({"card_id": card_id, "status": "ready"})
         self.assertEqual(self.service.audit_repair_order_consistency()["summary"], {})
+
+    def test_scan_counts_all_problem_cards_but_builds_only_the_requested_page(self):
+        for _ in range(3):
+            self.create_ready()
+        self.create_ready(total="1000")
+        before = self.state_file.read_bytes()
+        full = self.service.audit_repair_order_consistency()
+        self.assertEqual(full["meta"]["total"], 4)
+        self.assertEqual(full["summary"]["ready_card_missing_repair_order"], 3)
+        self.assertGreater(sum(full["summary"].values()), 4)
+        for limit in (1, 4, 8):
+            with self.subTest(limit=limit):
+                scan = self.service.manager_board_scan({"limit": limit})
+                self.assertEqual(scan["summary"]["repair_order_issues"], 4)
+                with patch.object(
+                    self.service,
+                    "_manager_repair_order_snapshot",
+                    wraps=self.service._manager_repair_order_snapshot,
+                ) as render:
+                    audit = self.service.audit_repair_order_consistency({"limit": limit})
+                self.assertEqual(render.call_count, min(limit, 4))
+                self.assertEqual(audit["summary"], full["summary"])
+                self.assertEqual(audit["meta"]["total"], 4)
+                self.assertEqual(audit["meta"]["returned"], min(limit, 4))
+                self.assertEqual(audit["meta"]["has_more"], limit < 4)
+                ids = [item["id"] for item in full["items"][:limit]]
+                for items in (
+                    audit["issues"],
+                    audit["items"],
+                    scan["sections"]["repair_order_consistency"],
+                ):
+                    self.assertEqual([item["id"] for item in items], ids)
+        self.assertEqual(self.state_file.read_bytes(), before)

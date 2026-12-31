@@ -1703,7 +1703,7 @@ class CardService(
                     "missing_manager_data": len(missing_cards),
                     "ready_unpaid_cards": len(ready_unpaid_cards),
                     "inbox_cards": len(inbox_cards),
-                    "repair_order_issues": len(repair_order_issues["items"]),
+                    "repair_order_issues": repair_order_issues["meta"]["total"],
                 },
                 "sections": {
                     "overdue": [
@@ -9117,6 +9117,7 @@ class CardService(
         now = utc_now()
         items: list[dict[str, Any]] = []
         summary: dict[str, int] = {}
+        total = 0
         for card in cards:
             issues = self._manager_repair_order_issues(card, ready_column_ids=ready_column_ids)
             pending = outstanding.get(card.id, {})
@@ -9149,19 +9150,22 @@ class CardService(
                 continue
             for issue in issues:
                 summary[issue["code"]] = summary.get(issue["code"], 0) + 1
+            total += 1
+            if total > limit:
+                continue
             item = self._manager_card_item(card, column_labels, now=now)
             item["repair_order"] = self._manager_repair_order_snapshot(card)
             item["issues"] = issues
             items.append(item)
         return {
-            "issues": items[:limit],
-            "items": items[:limit],
+            "issues": items.copy(),
+            "items": items,
             "summary": summary,
             "meta": {
                 "limit": limit,
-                "total": len(items),
-                "returned": min(limit, len(items)),
-                "has_more": len(items) > limit,
+                "total": total,
+                "returned": len(items),
+                "has_more": total > limit,
                 "response_mode": "repair_order_consistency_audit",
                 "view_mode": "compact",
             },
