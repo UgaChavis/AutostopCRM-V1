@@ -237,6 +237,37 @@ function loadMobileCardJournal(){}
 """
         )
 
+    def test_card_journal_heading_keeps_the_service_day_on_another_device(self) -> None:
+        source = SOURCE.read_text(encoding="utf-8")
+        grouping = section(
+            source,
+            "    function formatJournalDayLabel(",
+            "    function cardJournalStripIcon(",
+        )
+        self.run_node(
+            grouping
+            + """
+const assert = require('node:assert/strict');
+const finiteNumber = Number;
+const key = '2027-01-01';
+const label = '01.01.2027, пятница';
+const entries = [
+  {day_key:key, business_timestamp:'2027-01-01T00:05:00+07:00'},
+  {day_key:key, business_timestamp:'2027-01-01T00:01:00+07:00'},
+];
+for (const tz of ['America/Los_Angeles', 'Pacific/Kiritimati', 'Asia/Krasnoyarsk']) {
+  process.env.TZ = tz;
+  const compact = buildCardJournalDays(entries, [{key, label}]);
+  assert.equal(compact.length, 1);
+  assert.equal(compact[0].label, label);
+  assert.deepEqual(compact[0].entries, entries);
+  assert.equal(buildCardJournalDays(entries)[0].label, label);
+  const full = [{key, label, entries}];
+  assert.deepEqual(buildCardJournalDays([], full), full);
+}
+"""
+        )
+
     def test_mobile_card_journal_response_and_finally_are_request_owned(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
         journal = section(

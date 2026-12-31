@@ -6335,10 +6335,7 @@
     function mobileCardJournalRows(payload) {
       const data = payload || {};
       const entries = cardJournalEntriesFromPayload(data);
-      const payloadDays = Array.isArray(data.days) ? data.days : [];
-      const days = payloadDays.some((day) => Array.isArray(day?.entries) && day.entries.length)
-        ? payloadDays
-        : buildCardJournalDays(entries);
+      const days = buildCardJournalDays(entries, data.days);
       if (!entries.length && !days.length) return '<div class="mobile-empty">ЖУРНАЛ ПУСТ.</div>';
       return days.map((day) => {
         const dayEntries = Array.isArray(day?.entries) ? day.entries : [];
@@ -14088,19 +14085,13 @@
       }
     }
 
-    function formatJournalDayLabel(value) {
-      if (!value) return 'без даты';
-      try {
-        const date = value instanceof Date ? value : new Date(value);
-        if (Number.isNaN(date.getTime())) return String(value);
-        const weekdays = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
-        const dd = String(date.getDate()).padStart(2, '0');
-        const mm = String(date.getMonth() + 1).padStart(2, '0');
-        const yyyy = String(date.getFullYear());
-        return dd + '.' + mm + '.' + yyyy + ', ' + weekdays[date.getDay()];
-      } catch {
-        return String(value);
-      }
+    function formatJournalDayLabel(key) {
+      // A legacy response may include only the business date without a label.
+      if (key === 'unknown') return 'без даты';
+      const date = new Date(key + 'T00:00:00Z');
+      if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== key) return key;
+      const weekdays = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
+      return key.split('-').reverse().join('.') + ', ' + weekdays[date.getUTCDay()];
     }
 
     function formatJournalTime(value) {
@@ -14134,27 +14125,19 @@
       return [];
     }
 
-    function buildCardJournalDays(entries) {
+    function buildCardJournalDays(entries, days) {
+      const groups = Array.isArray(days) ? days : [];
+      if (groups.some((day) => Array.isArray(day?.entries) && day.entries.length)) return groups;
+      const labels = new Map(groups.map((day) => [day?.key, day?.label]));
       const byDay = new Map();
-      (Array.isArray(entries) ? entries : []).forEach((entry) => {
+      entries.forEach((entry) => {
         const key = String(entry?.day_key || entry?.date || '').trim() || 'unknown';
         if (!byDay.has(key)) {
-          byDay.set(key, {
-            key,
-            label: key === 'unknown' ? 'без даты' : formatJournalDayLabel(entry?.business_timestamp || entry?.timestamp || key),
-            count: 0,
-            changes: 0,
-            deletions: 0,
-            entries: [],
-          });
+          byDay.set(key, { key, label: labels.get(key) || formatJournalDayLabel(key), entries: [] });
         }
-        const day = byDay.get(key);
-        day.entries.push(entry);
-        day.count += 1;
-        day.changes += finiteNumber(entry?.change_count);
-        if (entry?.has_deletion) day.deletions += 1;
+        byDay.get(key).entries.push(entry);
       });
-      return Array.from(byDay.values()).sort((left, right) => String(right.key).localeCompare(String(left.key)));
+      return Array.from(byDay.values()).sort((left, right) => right.key.localeCompare(left.key));
     }
 
     function cardJournalStripIcon(value) {
@@ -14315,8 +14298,7 @@
       const meta = data.meta || {};
       const totals = data.totals || {};
       const entries = cardJournalEntriesFromPayload(data);
-      const payloadDays = Array.isArray(data.days) ? data.days : [];
-      const days = payloadDays.some((day) => Array.isArray(day?.entries) && day.entries.length) ? payloadDays : buildCardJournalDays(entries);
+      const days = buildCardJournalDays(entries, data.days);
       const returned = finiteNonNegativeNumber(totals.count ?? meta.events_returned, entries.length);
       const total = finiteNonNegativeNumber(meta.events_total, returned);
       const currentLimit = Math.min(CARD_JOURNAL_MAX_LIMIT, Math.max(0, finiteNumber(meta.limit ?? state.cardJournalLimit ?? returned, CARD_JOURNAL_INITIAL_LIMIT)));
