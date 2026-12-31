@@ -8862,20 +8862,16 @@ class CardService(
         label = column_labels.get(column_id, column_id).casefold()
         return column_id == "inbox" or "вход" in label or "inbox" in label
 
-    def _manager_has_ready_tag(self, card: Card) -> bool:
-        return _READY_CARD_TAG_NORMALIZED in set(card.tag_labels())
+    def _manager_card_marked_ready(self, card: Card, *, ready_column_ids: set[str]) -> bool:
+        return card.column in ready_column_ids or _READY_CARD_TAG_NORMALIZED in card.tag_labels()
 
     def _manager_has_wait_payment_tag(self, card: Card) -> bool:
         return bool(_MANAGER_WAIT_PAYMENT_TAG_ALIASES.intersection(card.tag_labels()))
 
     def _manager_card_is_ready(self, card: Card, *, ready_column_ids: set[str]) -> bool:
-        return (
-            card.column in ready_column_ids
-            or self._manager_has_ready_tag(card)
-            or (
-                self._card_has_repair_order(card)
-                and card.repair_order.status == REPAIR_ORDER_STATUS_READY
-            )
+        return self._manager_card_marked_ready(card, ready_column_ids=ready_column_ids) or (
+            self._card_has_repair_order(card)
+            and card.repair_order.status == REPAIR_ORDER_STATUS_READY
         )
 
     def _manager_ready_unpaid_cards(
@@ -9063,7 +9059,9 @@ class CardService(
                     "message": "Активная карточка содержит закрытый заказ-наряд.",
                 }
             )
-        if order.status == REPAIR_ORDER_STATUS_READY and not is_ready_card:
+        if order.status == REPAIR_ORDER_STATUS_READY and not self._manager_card_marked_ready(
+            card, ready_column_ids=ready_column_ids
+        ):
             issues.append(
                 {
                     "code": "ready_repair_order_not_on_ready_card",

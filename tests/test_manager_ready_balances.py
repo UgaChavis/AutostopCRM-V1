@@ -70,3 +70,36 @@ class ManagerReadyBalanceTests(CardServiceCase):
         unknown = rows[no_order["id"]]["repair_order"]
         self.assertFalse(unknown["present"])
         self.assertEqual((unknown["cash_due"], unknown["noncash_due"]), ("", ""))
+
+    def test_order_status_alone_is_a_board_mismatch_but_still_counts_for_payment(self):
+        created = self.service.create_card({"title": "Order", "deadline": {"hours": 2}})
+        card_id = created["card"]["id"]
+        self.service.update_repair_order(
+            {
+                "card_id": card_id,
+                "expected_updated_at": self.card_revision(card_id),
+                "repair_order": {"works": [{"name": "Labor", "quantity": "1", "price": "1000"}]},
+            }
+        )
+        self.service.set_repair_order_status({"card_id": card_id, "status": "ready"})
+        before = self.state_file.read_bytes()
+        audit = self.service.audit_repair_order_consistency()
+        self.assertEqual(
+            audit["summary"],
+            {"ready_repair_order_not_on_ready_card": 1, "ready_unpaid_without_payment_tag": 1},
+        )
+        self.assertEqual(audit["meta"]["total"], 1)
+        self.assertEqual(audit["items"][0]["id"], card_id)
+        debts = self.service.list_ready_unpaid_cards()["cards"]
+        self.assertEqual([row["id"] for row in debts], [card_id])
+        self.assertEqual(debts[0]["repair_order"]["due_total"], "1000")
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+        self.service.mark_card_ready({"card_id": card_id})
+        audit = self.service.audit_repair_order_consistency()
+        self.assertEqual(audit["summary"], {"ready_unpaid_without_payment_tag": 1})
+
+    def test_ready_tag_without_column_matches_a_ready_order(self):
+        card_id = self.create_ready(total="1000", waiting=True)["id"]
+        self.service.set_repair_order_status({"card_id": card_id, "status": "ready"})
+        self.assertEqual(self.service.audit_repair_order_consistency()["summary"], {})
