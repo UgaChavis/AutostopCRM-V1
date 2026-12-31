@@ -1067,6 +1067,9 @@ def build_context_snapshot(
     if domains == ("client_search", "clients"):
         # The compact client list never uses or indexes historical events.
         state = {"clients": raw_clients}
+    # Profiles validate card and client identities but never read events.
+    # Reuse only raw indexes from this exact generation, not mutable models.
+    profile_source = committed_source_for(store, state) if domains == ("client_profile",) else None
     return ReadonlyContextSnapshot(
         {
             "columns": columns,
@@ -1077,6 +1080,11 @@ def build_context_snapshot(
             "settings": settings,
         },
         state,
+        source_indexes=(
+            (profile_source._cards, profile_source._clients, {})
+            if profile_source is not None
+            else None
+        ),
         cards_index=cards_index,
         search_cards_need_retention=search_cards_need_retention,
         profile_clients=profile_clients,

@@ -467,7 +467,11 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         candidates = bundle.profile_client_candidates(self._store, payload.get("client_id"))
         client = self._find_client(candidates, payload.get("client_id"))
         bundle.require_client(client)
-        related_cards = self._client_related_cards(client, bundle["cards"])
+        with bundle.client_search_lock:
+            # Only the contact keys belong to the snapshot. Recheck links and
+            # warnings for each selected client and strictness level below.
+            by_row = bundle.client_search_indexes.setdefault("profile", {})
+            related_cards = self._client_related_cards(client, bundle["cards"], by_row=by_row)
         read_warnings = set()
         accepted_cards = []
         other_clients = {}
@@ -1462,15 +1466,22 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             "last_visit": last_visit,
         }
 
-    def _client_related_cards(self, client: ClientProfile, cards: list[Card]) -> list[Card]:
+    def _client_related_cards(
+        self, client: ClientProfile, cards: list[Card], *, by_row: dict[int, set[str]] | None = None
+    ) -> list[Card]:
         keys = self._client_match_keys(client)
         related: list[Card] = []
         for card in cards:
             if card.client_id == client.id:
                 related.append(card)
                 continue
-            card_values = self._card_client_values(card)
-            if any(key and key in card_values for key in keys):
+            # Distinct rows can still have the same unverified card ID.
+            card_values = by_row.get(id(card)) if by_row is not None else None
+            if card_values is None:
+                card_values = self._card_client_values(card)
+                if by_row is not None:
+                    by_row[id(card)] = card_values
+            if not keys.isdisjoint(card_values):
                 related.append(card)
         related.sort(key=lambda item: (item.updated_at, item.created_at, item.id), reverse=True)
         return related

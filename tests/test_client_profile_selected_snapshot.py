@@ -102,6 +102,34 @@ class SelectedClientSnapshotTests(CardServiceCase):
                         )
                 self.assertEqual(self.state_file.read_bytes(), before)
 
+    def test_contact_match_is_prepared_once_per_row_and_discarded_after_replacement(self):
+        state = deepcopy(self.original)
+        names = {A: "Synthetic Amber", C: "Synthetic Violet"}
+        for client in state["clients"]:
+            if client["id"] in names:
+                client["display_name"] = names[client["id"]]
+        card = state["cards"][0]
+        card.update(client_id="", client_vehicle_id="", repair_order={})
+
+        with (
+            patch("minimal_kanban.storage.json_store._SNAPSHOT_REQUIRES_FILE_LOCK", False),
+            patch.object(
+                self.service, "_card_client_values", wraps=self.service._card_client_values
+            ) as prepare,
+        ):
+            for index, (owner, other) in enumerate(((A, C), (C, A)), start=1):
+                card["vehicle_profile"] = {"customer_name": names[owner]}
+                self.install(state)
+                before = self.state_file.read_bytes()
+                profile = self.service.get_client({"client_id": owner})
+                self.assertEqual(profile["client"]["stats"]["cards_total"], 1)
+                strict = self.service.get_client({"client_id": owner, "strict_client_links": True})
+                self.assertEqual(strict["client"]["stats"]["cards_total"], 0)
+                stats = self.service.get_client_stats({"client_id": other})
+                self.assertEqual(stats["stats"]["cards_total"], 0)
+                self.assertEqual(prepare.call_count, index)
+                self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_cached_profile_switches_clients_without_changing_other_snapshots(self):
         before = self.state_file.read_bytes()
         for client_id in (A, C, B, A):
