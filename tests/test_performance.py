@@ -5,6 +5,8 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -17,6 +19,46 @@ from minimal_kanban.performance import (  # noqa: E402
     record_timing,
     request_performance_trace,
 )
+from minimal_kanban.storage.file_lock import ProcessFileLock  # noqa: E402
+
+
+class ProcessFileLockTimingTests(unittest.TestCase):
+    def test_timeout_records_one_wait_and_propagates(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "state.lock"
+            probe = ProcessFileLock(path, timeout_seconds=0, metric_name="file_lock")
+            with ProcessFileLock(path).acquire(), request_performance_trace() as trace:
+                with patch("minimal_kanban.performance.perf_counter", side_effect=[1.0, 1.025]):
+                    with self.assertRaises(TimeoutError), probe.acquire(existing_only=True):
+                        self.fail("Entered a locked section")
+
+                self.assertEqual(trace.counts, {"file_lock": 1})
+                self.assertAlmostEqual(trace.durations_ms["file_lock"], 25.0)
+                timings = trace.server_timing(app_duration_ms=30).split(", ")
+                self.assertIn("lock;dur=25.0", timings)
+                self.assertIn("file_lock;dur=25.0", timings)
+                self.assertIn("file_lock_ms=25.0", trace.log_fields(app_duration_ms=30))
+
+    def test_body_error_is_not_a_second_wait_and_releases_the_file(self) -> None:
+        with TemporaryDirectory() as directory, request_performance_trace() as trace:
+            path = Path(directory) / "state.lock"
+            probe = ProcessFileLock(path, timeout_seconds=0, metric_name="file_lock")
+            with self.assertRaisesRegex(TimeoutError, "body"), probe.acquire():
+                self.assertEqual(trace.counts["file_lock"], 1)
+                raise TimeoutError("body")
+            self.assertEqual(trace.counts, {"file_lock": 1})
+            with probe.acquire(existing_only=True):
+                self.assertEqual(trace.counts["file_lock"], 2)
+
+    def test_missing_file_and_untracked_lock_do_not_add_metrics(self) -> None:
+        with TemporaryDirectory() as directory, request_performance_trace() as trace:
+            path = Path(directory) / "state.lock"
+            probe = ProcessFileLock(path, metric_name="file_lock")
+            with self.assertRaises(FileNotFoundError), probe.acquire(existing_only=True):
+                self.fail("Created a missing file")
+            with ProcessFileLock(path).acquire():
+                self.assertFalse(trace.counts)
+                self.assertFalse(trace.durations_ms)
 
 
 class RequestPerformanceTraceTests(unittest.TestCase):

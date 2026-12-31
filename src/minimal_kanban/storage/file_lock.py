@@ -5,7 +5,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..performance import record_timing
+from ..performance import measure_timing
 
 if os.name == "nt":  # pragma: no cover - platform specific
     import msvcrt
@@ -32,22 +32,20 @@ class ProcessFileLock:
         if not existing_only:
             self._lock_file.parent.mkdir(parents=True, exist_ok=True)
         with self._lock_file.open("r+b" if existing_only else "a+b") as handle:
-            started_at = time.perf_counter()
-            deadline = time.monotonic() + self._timeout_seconds
-            while True:
-                try:
-                    if os.name == "nt":  # pragma: no branch
-                        handle.seek(0)
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                    else:  # pragma: no cover - platform specific
-                        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(f"Не удалось захватить lock-файл {self._lock_file}.")
-                    time.sleep(self._poll_interval)
-            if self._metric_name:
-                record_timing(self._metric_name, (time.perf_counter() - started_at) * 1000)
+            with measure_timing(self._metric_name):
+                deadline = time.monotonic() + self._timeout_seconds
+                while True:
+                    try:
+                        if os.name == "nt":  # pragma: no branch
+                            handle.seek(0)
+                            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                        else:  # pragma: no cover - platform specific
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except OSError:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"Не удалось захватить lock-файл {self._lock_file}.")
+                        time.sleep(self._poll_interval)
             try:
                 yield
             finally:
