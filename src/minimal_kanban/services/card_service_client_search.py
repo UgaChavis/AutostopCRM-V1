@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections import Counter
 from functools import lru_cache
 from typing import Any
 
@@ -68,13 +67,13 @@ class CardServiceClientSearchMixin:
         self,
         client: ClientProfile,
         *,
+        names: tuple[str, str] | None = None,
         vehicle_fields: list[str] | None = None,
         normalized_fields: dict[str, str] | None = None,
         digits_by_value: dict[str, str] | None = None,
     ) -> set[str]:
         values = {
-            client.name(),
-            client.full_name(),
+            *(names or (client.name(), client.full_name())),
             client.display_name,
             client.phone,
             client.email,
@@ -103,11 +102,14 @@ class CardServiceClientSearchMixin:
         return keys
 
     def _client_search_numbers(
-        self, client: ClientProfile, vehicle_fields: list[str], digits_by_value: dict[str, str]
+        self,
+        client: ClientProfile,
+        names: tuple[str, str],
+        vehicle_fields: list[str],
+        digits_by_value: dict[str, str],
     ) -> tuple[str, set[str]]:
         profile_fields = (
-            client.name(),
-            client.full_name(),
+            *names,
             client.display_name,
             client.inn,
             client.ogrn,
@@ -261,9 +263,9 @@ class CardServiceClientSearchMixin:
             if cached is not None and previous_keys.get(client.id) == key:
                 index[client.id] = cached[1][client.id]
                 continue
+            names = (client.name(), client.full_name())
             fields = [
-                client.name(),
-                client.full_name(),
+                *names,
                 client.display_name,
                 client.phone,
                 " ".join(client.phones),
@@ -295,7 +297,7 @@ class CardServiceClientSearchMixin:
             for phone in {client.phone, *client.phones}:
                 phone_variants.update(self._phone_variants_for_digits(digits_by_value[phone]))
             digits_blob, direct_digits = self._client_search_numbers(
-                client, vehicle_fields, digits_by_value
+                client, names, vehicle_fields, digits_by_value
             )
             index[client.id] = {
                 "searchable": searchable,
@@ -307,6 +309,7 @@ class CardServiceClientSearchMixin:
                 "direct_digit_values": direct_digits,
                 "match_keys": self._client_match_keys(
                     client,
+                    names=names,
                     vehicle_fields=vehicle_fields,
                     normalized_fields=normalized_fields,
                     digits_by_value=digits_by_value,
@@ -319,7 +322,10 @@ class CardServiceClientSearchMixin:
         return index
 
     def _search_value_counts(self, values: list[str]) -> dict[str, int]:
-        return dict(Counter(values))
+        counts: dict[str, int] = {}
+        for value in values:
+            counts[value] = counts.get(value, 0) + 1
+        return counts
 
     def _client_vehicle_search_vin(self, value: Any) -> str:
         raw = normalize_text(value, default="", limit=160).upper()

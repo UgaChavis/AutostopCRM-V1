@@ -203,6 +203,29 @@ class ClientSearchIndexingTests(CardServiceCase):
         self.assertEqual(sum(c.args[0] == "Повтор" for c in normalize.call_args_list), 1)
         normalize_vin.assert_called_once_with(vin)
 
+    def test_index_uses_one_profile_name_for_text_digits_and_related_matches(self):
+        client = ClientProfile.from_dict(
+            {
+                "id": "example",
+                "client_type": "company",
+                "short_name": "Пример 71234",
+                "display_name": "Пример 71234",
+                "last_name": "Тест 456",
+                "vehicles": [{"id": "car", "vehicle": "Пример 71234", "model": "Пример 71234"}],
+            }
+        )
+        expected = self.service._client_match_keys(client)
+        with patch.object(
+            ClientProfile, "name", autospec=True, side_effect=ClientProfile.name
+        ) as name:
+            entry = self.service._client_search_index_for([client])[client.id]
+        self.assertEqual(entry["match_keys"], expected)
+        self.assertIn("71234", entry["direct_digit_values"])
+        self.assertIn("456", entry["direct_digit_values"])
+        self.assertEqual(entry["searchable_counts"]["пример 71234"], 2)
+        self.assertEqual(entry["vehicle_searchable_counts"]["пример 71234"], 2)
+        name.assert_called_once_with(client)
+
     def test_index_reuses_phone_digits_without_joining_separate_fields(self):
         first = "+7 (000) 123-45-67"
         second = "8 000 456-78-90"
