@@ -57,7 +57,7 @@ _ENTITY_RULES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("repair_order_", "repair_order", ("repair_order_id", "order_id", "card_id")),
     ("shared_file_", "shared_file", ("shared_file_id", "file_id")),
     ("attachment_", "attachment", ("attachment_id", "file_id")),
-    ("cashbox_", "cashbox", ("cashbox_id",)),
+    ("cashbox_", "cashbox", ("cashbox_id", "from_cashbox_id")),
     ("employee_", "employee", ("employee_id",)),
     ("client_", "client", ("client_id",)),
     ("column_", "column", ("column_id",)),
@@ -142,6 +142,9 @@ def _event_entity(action: str, event: Mapping[str, Any]) -> tuple[str, str]:
 
 
 def _change_type(action: str) -> tuple[str, bool]:
+    if action == "cashbox_transfer_created":
+        # The two movements are new. The source cashbox already exists.
+        return "update", False
     if action.endswith("_created"):
         return "create", False
     if action.endswith("_restored"):

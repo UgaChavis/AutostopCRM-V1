@@ -1182,6 +1182,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 message=f"{actor_name} добавил движение по кассе",
                 card_id=None,
                 details={
+                    "cash_transaction_id": transaction.id,
                     "cashbox_id": cashbox.id,
                     "cashbox_name": cashbox.name,
                     "direction": transaction.direction,
@@ -1599,11 +1600,8 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
                 },
             )
         related_cashbox = self._find_cashbox(cashboxes, related_transaction.cashbox_id)
-        related_latest = next(
-            iter(self._cashbox_transactions(transactions, related_cashbox.id)),
-            None,
-        )
-        if related_latest is None or related_latest.id != related_transaction.id:
+        related_rows = self._cashbox_transactions(transactions, related_cashbox.id)
+        if not related_rows or related_rows[0].id != related_transaction.id:
             self._fail(
                 "cashbox_transfer_pair_not_latest",
                 "Нельзя отменить перемещение: связанное движение уже не последнее в своей кассе.",
@@ -1627,6 +1625,7 @@ class CardServiceFinanceMixin(CardServiceCashJournalMixin):
             message=f"{actor_name} отменил перемещение между кассами",
             card_id=None,
             details={
+                "cashbox_id": cashbox.id,
                 "transfer_group_id": latest_transaction.transfer_group_id,
                 "source_transaction_id": latest_transaction.id
                 if latest_transaction.direction == "expense"

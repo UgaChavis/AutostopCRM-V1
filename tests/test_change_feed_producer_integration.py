@@ -110,6 +110,50 @@ class ChangeFeedProducerIntegrationTests(CardServiceCase):
             {"cash_transaction_cancelled", "repair_order_updated"} <= correlated_actions
         )
 
+    def test_manual_cash_change_is_published_once_with_its_transaction_id(self) -> None:
+        box = self.service.create_cashbox({"name": "Основная"})["cashbox"]["id"]
+        consumer = {"consumer_id": "cash-identity"}
+        feed = self._feed(consumer["consumer_id"])
+        created = self.service.create_cash_transaction(
+            {"cashbox_id": box, "amount": "125", "direction": "income"}
+        )["transaction"]
+
+        page = feed.read(consumer)
+        self.assertEqual(
+            [created["id"]],
+            [
+                row["entity_id"]
+                for row in page["events"]
+                if row["entity_type"] == "cash_transaction"
+            ],
+        )
+        digest = feed.summarize({**consumer, "ack": page["ack"]})
+        self.assertEqual(12_500, digest["financial_totals"]["income_minor"])
+
+    def test_transfers_affect_existing_cashboxes_and_keep_both_transaction_ids(self) -> None:
+        first = self.service.create_cashbox({"name": "Источник"})["cashbox"]["id"]
+        second = self.service.create_cashbox({"name": "Получатель"})["cashbox"]["id"]
+        consumer = {"consumer_id": "transfer-identity"}
+        feed = self._feed(consumer["consumer_id"])
+        result = self.service.create_cashbox_transfer(
+            {"from_cashbox_id": first, "to_cashbox_id": second, "amount": "190"}
+        )
+        self.service.cancel_last_cash_transaction({"cashbox_id": second})
+
+        events = feed.read(consumer)["events"]
+        boxes = [row for row in events if row["entity_type"] == "cashbox"]
+        self.assertEqual([first, second], [row["entity_id"] for row in boxes])
+        self.assertEqual(["update", "update"], [row["change_type"] for row in boxes])
+        for change in ("create", "delete"):
+            self.assertCountEqual(
+                [result["source_transaction"]["id"], result["target_transaction"]["id"]],
+                [
+                    row["entity_id"]
+                    for row in events
+                    if row["entity_type"] == "cash_transaction" and row["change_type"] == change
+                ],
+            )
+
     def test_transfer_and_both_cancellations_have_known_amounts_without_external_flow(self) -> None:
         first = self.service.create_cashbox({"name": "Первая"})["cashbox"]["id"]
         second = self.service.create_cashbox({"name": "Вторая"})["cashbox"]["id"]
