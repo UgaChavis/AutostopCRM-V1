@@ -218,6 +218,13 @@ def _compact_summary_fact(
             fact["to_ref"] = _opaque_ref("column", after)
     elif entity_type.startswith("repair_order"):
         fact["category"] = "repair_order"
+    elif action in {
+        "cashbox_transfer_created",
+        "cashbox_transfer_cancelled",
+        "cashbox_transfer_transaction_cancelled",
+    }:
+        # Both legs are internal even when reversed. Only their audit row has the amount.
+        fact.update(category="finance", direction="transfer")
     elif entity_type == "cash_transaction" or action.startswith("cash_transaction_"):
         fact["category"] = "finance"
         raw_direction = (
@@ -239,9 +246,6 @@ def _compact_summary_fact(
         else:
             direction = "unknown"
         fact["direction"] = direction
-        amount_minor = _safe_integer(details.get("amount_minor"))
-        if amount_minor is not None:
-            fact["amount_minor"] = amount_minor
     elif entity_type in {"inventory_movement", "inventory_item"}:
         fact["category"] = "inventory"
         if "write_off" in action or "written_off" in action:
@@ -254,6 +258,10 @@ def _compact_summary_fact(
             fact["movement"] = "update"
     else:
         fact["category"] = "other"
+    if fact["category"] == "finance":
+        amount_minor = _safe_integer(details.get("amount_minor"))
+        if amount_minor is not None:
+            fact["amount_minor"] = amount_minor
     if entity_type in {"card", "repair_order"} and entity_id:
         fact["crm_path"] = "/?card_id=" + quote(entity_id, safe="")
     return fact
@@ -1901,7 +1909,6 @@ class ChangeFeedStore:
             current_item: dict[str, Any] | None = None
             current_money: set[tuple[str, str, int]] = set()
             current_finance_known = False
-            current_finance_unknown = False
             category_priority = {
                 "finance": 5,
                 "inventory": 4,
@@ -1912,13 +1919,12 @@ class ChangeFeedStore:
 
             def finish_group() -> None:
                 nonlocal current_item, logical_events, omitted_groups
-                nonlocal current_finance_known, current_finance_unknown
                 if current_item is None:
                     return
                 category = str(current_item.get("category") or "other")
                 category_counts[category] += 1
                 logical_events += 1
-                if category == "finance" and current_finance_unknown and not current_finance_known:
+                if category == "finance" and not current_finance_known:
                     financial_totals["unknown_amount_events"] += 1
                 if len(details) < 12:
                     details.append(current_item)
@@ -1955,7 +1961,6 @@ class ChangeFeedStore:
                         }
                         current_money = set()
                         current_finance_known = False
-                        current_finance_unknown = False
                     if category_priority[category] > category_priority.get(
                         str(current_item.get("category") or "other"), 0
                     ):
@@ -1983,10 +1988,6 @@ class ChangeFeedStore:
                                 total_key = f"{direction}_minor"
                                 if total_key in financial_totals:
                                     financial_totals[total_key] += amount
-                                else:
-                                    current_finance_unknown = True
-                        else:
-                            current_finance_unknown = True
                     for key in ("direction", "movement", "from_ref", "to_ref"):
                         if key in fact and key not in current_item:
                             current_item[key] = fact[key]

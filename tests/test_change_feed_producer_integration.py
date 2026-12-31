@@ -110,6 +110,31 @@ class ChangeFeedProducerIntegrationTests(CardServiceCase):
             {"cash_transaction_cancelled", "repair_order_updated"} <= correlated_actions
         )
 
+    def test_transfer_and_both_cancellations_have_known_amounts_without_external_flow(self) -> None:
+        first = self.service.create_cashbox({"name": "Первая"})["cashbox"]["id"]
+        second = self.service.create_cashbox({"name": "Вторая"})["cashbox"]["id"]
+        consumer = {"consumer_id": "internal-transfers"}
+        feed = self._feed(consumer["consumer_id"])
+        request = {"from_cashbox_id": first, "to_cashbox_id": second, "amount": "37,60"}
+
+        self.service.create_cashbox_transfer(request)
+        self.service.cancel_last_cash_transaction({"cashbox_id": first})
+        transfer = self.service.create_cashbox_transfer(request)
+        self.service.cancel_cash_transaction(
+            {
+                "transaction_id": transfer["source_transaction"]["id"],
+                "expected_related_cashbox_updated_at": transfer["to_cashbox"]["updated_at"],
+                "reason": "Отмена перемещения",
+            }
+        )
+
+        page = feed.read(consumer)
+        digest = feed.summarize({**consumer, "ack": page["ack"]})
+        self.assertEqual(4, digest["total_events"])
+        self.assertEqual(4, digest["category_counts"]["finance"])
+        self.assertEqual(0, digest["financial_totals"]["unknown_amount_events"])
+        self.assertFalse(any(digest["financial_totals"].values()))
+
     def test_repair_payments_emit_one_correlated_finance_digest_group(self) -> None:
         supplier = self.service.create_cashbox(
             {"name": "Алексей Снабженец", "actor_name": "ADMIN"}
