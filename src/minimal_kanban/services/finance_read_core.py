@@ -190,14 +190,36 @@ class FinanceReadCore:
             return cached
         return None
 
-    def _read_cold_cashbox_details(self) -> _CashboxDetails | None:
+    def _read_committed_cashbox_details(self) -> _CashboxDetails | None:
         service = self._service
         store = service._store
         with store._cashbox_receipt_snapshot_lock:
             if cached := self._current_cashbox_details():
                 return cached
+            source = store._cashbox_receipt_source
+            if source is not None and not store._cashbox_receipt_state_matches(source[0]):
+                source = None
+            # Share one projection across readers. Under the snapshot lock
+            # only use normalized orders if both writer locks are immediately free.
+            if source is not None and service._lock.acquire(blocking=False):
+                try:
+                    bundle = store._cached_cashbox_bundle(source[0])
+                    if bundle is not None:
+                        return self._cashbox_details_from_bundle(bundle, source[0])
+                finally:
+                    service._lock.release()
             try:
-                version, state = store._read_cashbox_source(None, full_state=True)
+                if source is not None:
+                    # Local commits keep the detached cards and ledger separately.
+                    # Link payments only within the same verified file version.
+                    version, state = source
+                    committed = store._committed_card_source
+                    if committed is None or committed[0] != version.signature:
+                        return None
+                    raw_cards = committed[2].context_state["cards"]
+                else:
+                    version, state = store._read_cashbox_source(None, full_state=True)
+                    raw_cards = state.get("cards", [])
                 receipt = store._cashbox_receipt_snapshot
                 if receipt is not None and receipt.version == version and receipt.dates_valid:
                     cashboxes = list(receipt.cashboxes)
@@ -215,7 +237,7 @@ class FinanceReadCore:
                 # A legacy prepayment can synthesize a payment, but has no
                 # transaction reference. Only explicit payments can link a row.
                 cards = []
-                for raw_card in state.get("cards", []):
+                for raw_card in raw_cards:
                     order = raw_card.get("repair_order")
                     if isinstance(order, dict) and order.get(
                         "payments", order.get("payment_history")
@@ -236,16 +258,13 @@ class FinanceReadCore:
             return details
 
     def _read_cashbox_details(self) -> _CashboxDetails:
-        service = self._service
-        store = service._store
         if cached := self._current_cashbox_details():
             return cached
-        source = store._cashbox_receipt_source
-        if not json_store._SNAPSHOT_REQUIRES_FILE_LOCK and (
-            source is None or not store._cashbox_receipt_state_matches(source[0])
-        ):
-            if details := self._read_cold_cashbox_details():
+        if not json_store._SNAPSHOT_REQUIRES_FILE_LOCK:
+            if details := self._read_committed_cashbox_details():
                 return details
+        service = self._service
+        store = service._store
         with service._lock:
             if cached := self._current_cashbox_details():
                 return cached
@@ -253,29 +272,35 @@ class FinanceReadCore:
             with store._lock:
                 bundle = store.read_bundle()
                 source = store._cashbox_receipt_source
-            version = source[0] if source is not None else None
-            receipt = store._cashbox_receipt_snapshot
-            # Like the cold reader, reuse the detached list projection only for
-            # the same verified ledger. Never expose writable bundle objects.
-            transactions = (
-                list(receipt.transactions)
-                if version is not None
-                and receipt is not None
-                and receipt.version == version
-                and receipt.dates_valid
-                else [copy(transaction) for transaction in bundle["cash_transactions"]]
-            )
-            details = _CashboxDetails(
-                version,
-                service._ordered_cashboxes([copy(box) for box in bundle["cashboxes"]]),
-                transactions,
-                service._repair_order_transaction_context(
-                    bundle["cards"], bundle["cash_transactions"], bundle["cashboxes"]
-                ),
-            )
-            if details.version is not None and details.version.content_digest is None:
-                self._cashbox_details = details
-            return details
+            return self._cashbox_details_from_bundle(bundle, source[0] if source else None)
+
+    def _cashbox_details_from_bundle(
+        self, bundle: dict, version: CashboxReceiptVersion | None
+    ) -> _CashboxDetails:
+        service = self._service
+        store = service._store
+        receipt = store._cashbox_receipt_snapshot
+        # Like the cold reader, reuse the detached list projection only for
+        # the same verified ledger. Never expose writable bundle objects.
+        transactions = (
+            list(receipt.transactions)
+            if version is not None
+            and receipt is not None
+            and receipt.version == version
+            and receipt.dates_valid
+            else [copy(transaction) for transaction in bundle["cash_transactions"]]
+        )
+        details = _CashboxDetails(
+            version,
+            service._ordered_cashboxes([copy(box) for box in bundle["cashboxes"]]),
+            transactions,
+            service._repair_order_transaction_context(
+                bundle["cards"], bundle["cash_transactions"], bundle["cashboxes"]
+            ),
+        )
+        if details.version is not None and details.version.content_digest is None:
+            self._cashbox_details = details
+        return details
 
     def get_cashbox(self, payload: dict | None = None) -> dict:
         service = self._service

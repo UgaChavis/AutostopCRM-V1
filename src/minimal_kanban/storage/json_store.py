@@ -533,6 +533,17 @@ class JsonStore:
                 return cached
         return None
 
+    def _cached_cashbox_bundle(self, version: CashboxReceiptVersion) -> dict | None:
+        """Borrow normalized models under the service lock without waiting on the file."""
+        if not self._lock.acquire(blocking=False):
+            return None
+        try:
+            if self._current_read_bundle_cache_signature() == version.signature:
+                return self._read_cache_bundle
+            return None
+        finally:
+            self._lock.release()
+
     def _cashbox_receipt_state_matches(self, version: CashboxReceiptVersion) -> bool:
         if self._repair_order_file_signature() != version.signature:
             return False

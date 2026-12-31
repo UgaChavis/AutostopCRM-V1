@@ -102,9 +102,14 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
         box_id = self.service.create_cashbox({"name": "Synthetic snapshot cashbox"})["cashbox"][
             "id"
         ]
-        payload = {"cashbox_id": box_id, "compact": True}
+        payload = {"cashbox_id": box_id, "compact": True, "transaction_limit": 100}
         self.service.create_cash_transaction(
             {"cashbox_id": box_id, "direction": "income", "amount_minor": 750}
+        )
+        # A fresh local write leaves a verified ledger, but no detail projection yet.
+        opened = self.assert_read_ignores_service_lock(
+            lambda: self.service.get_cashbox({"view": "workspace", "cashbox_id": box_id}),
+            hold_store=True,
         )
         with self.store._lock:
             self.store._invalidate_read_cache()
@@ -116,6 +121,7 @@ class ReadSnapshotConcurrencyTests(CardServiceCase):
             lambda: self.service.get_cashbox(payload), hold_store=True
         )
         self.assertEqual(first["cashbox"]["statistics"]["balance_minor"], 750)
+        self.assertEqual(opened["detail"], first)
         self.assertEqual(second, first)
 
     def test_an_older_card_search_remains_consistent_across_a_card_edit(self):

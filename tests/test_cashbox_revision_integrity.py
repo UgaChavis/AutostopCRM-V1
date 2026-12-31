@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import UTC, datetime
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from tests.services_case import CardServiceCase
 from minimal_kanban.models import CASH_REGISTRATION_SEQUENCE_SETTING
 from minimal_kanban.services.card_service import CardService
 from minimal_kanban.services.errors import ServiceError
-from minimal_kanban.storage.json_store import JsonStore
+from minimal_kanban.storage.json_store import JsonStore, _SNAPSHOT_REQUIRES_FILE_LOCK
 
 
 class CashboxRevisionIntegrityTests(CardServiceCase):
@@ -64,6 +65,27 @@ class CashboxRevisionIntegrityTests(CardServiceCase):
         self.assertEqual(new["transactions"], [])
         self.assertNotEqual(old["cashbox"]["updated_at"], new["cashbox"]["updated_at"])
         self._assert_stale_write_rejected(old["cashbox"]["updated_at"])
+
+    def test_payment_link_survives_a_lagging_card_snapshot(self):
+        if _SNAPSHOT_REQUIRES_FILE_LOCK:
+            self.skipTest("POSIX committed file signature")
+        core = self.service._finance_read_core
+        previous = self.store._committed_card_source
+        self.assertIsNotNone(previous)
+        self._update_payments([self._payment("paid")])
+        with ThreadPoolExecutor(max_workers=1) as reader:
+            with self.service._lock, patch.object(self.store, "_committed_card_source", previous):
+                self.assertIsNone(
+                    reader.submit(core._read_committed_cashbox_details).result(timeout=2)
+                )
+            guarded = self._view()
+            for guard in (self.store._lock, self.store._process_lock.acquire()):
+                core._cashbox_details = None
+                with guard:
+                    self.assertEqual(reader.submit(self._view).result(timeout=2), guarded)
+        (movement,) = guarded["transactions"]
+        self.assertEqual(movement["repair_order_card_id"], self.card)
+        self.assertEqual(movement["repair_order_payment_id"], "paid")
 
     def test_backdated_payments_with_same_business_time_have_distinct_revisions(self):
         first = self._update_payments([self._payment("one")])["repair_order"]["payments"]
