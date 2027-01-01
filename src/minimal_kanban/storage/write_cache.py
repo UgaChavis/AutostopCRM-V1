@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import fields
-from operator import attrgetter, is_, itemgetter
 from typing import Any
 
 from ..models import AuditEvent, CashTransaction
@@ -23,39 +21,49 @@ def trusted_versions(items: Iterable[Any], previous: _Versions) -> _Versions:
     return result
 
 
-def _project(model, special):
-    # All other storage fields are the dataclass attributes themselves.
-    names = tuple(field.name for field in fields(model) if field.name != special)
-    attributes = attrgetter(*names)
-    stored = itemgetter(*names)
-
-    def matches(item, row):
-        return all(map(is_, attributes(item), stored(row)))
-
-    return matches
-
-
-_event_fields_match = _project(AuditEvent, "details")
-_cash_fields_match = _project(CashTransaction, "registration_seq")
-
-
 def same_record(item, row):
-    """Check the same fields as the canonical serializer without building a second row."""
+    """Check the serialized fields without allocating two tuples per unchanged row."""
     if type(item) is CashTransaction:
-        return row.get("registration_seq", 0) is item.registration_seq and _cash_fields_match(
-            item, row
+        return (
+            row["id"] is item.id
+            and row["cashbox_id"] is item.cashbox_id
+            and row.get("registration_seq", 0) is item.registration_seq
+            and row["direction"] is item.direction
+            and row["amount_minor"] is item.amount_minor
+            and row["note"] is item.note
+            and row["created_at"] is item.created_at
+            and row["actor_name"] is item.actor_name
+            and row["source"] is item.source
+            and row["employee_id"] is item.employee_id
+            and row["employee_name"] is item.employee_name
+            and row["transaction_kind"] is item.transaction_kind
+            and row["transfer_group_id"] is item.transfer_group_id
+            and row["related_transaction_id"] is item.related_transaction_id
         )
     if type(item) is not AuditEvent or type(item.details) is not dict:
+        return False
+    if not (
+        row["id"] is item.id
+        and row["timestamp"] is item.timestamp
+        and row["actor_name"] is item.actor_name
+        and row["source"] is item.source
+        and row["action"] is item.action
+        and row["message"] is item.message
+        and row["card_id"] is item.card_id
+    ):
         return False
     # Only the outer details dict is copied. Nested objects are shared and
     # always fully serialized, so key order and reference identity both matter.
     details = row["details"]
-    return (
-        len(details) == len(item.details)
-        and all(map(is_, details, item.details))
-        and all(map(is_, details.values(), item.details.values()))
-        and _event_fields_match(item, row)
-    )
+    current = item.details
+    if len(details) != len(current):
+        return False
+    if not details:
+        return True
+    for (key, value), (old_key, old_value) in zip(current.items(), details.items(), strict=True):
+        if key is not old_key or value is not old_value:
+            return False
+    return True
 
 
 def unversioned_rows(values, previous, converter):
