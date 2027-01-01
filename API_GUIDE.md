@@ -1181,6 +1181,24 @@ and omits only `stats` and `recent_actions`. Session checks, permissions,
 security warnings and board preferences are unchanged. Login and the normal
 profile request still include activity.
 
+For operator activity lists, exports and totals, plain `date_from` and
+`date_to` values (`YYYY-MM-DD` or `DD.MM.YYYY`) include the whole selected
+business day. Use ISO timestamps with offsets for exact inclusive bounds.
+Activity lists are newest first by instant, including across time zones.
+Invalid date filters return a validation error. Monthly counters have no event
+times or searchable text. With dates, `days` or a text query, aggregate totals
+use only current events (`meta.source=current`). Without these filters the
+report includes monthly counters (`current_and_aggregates`).
+
+`/api/export_operator_activity` returns `file_name`, `text` and `meta`. Each
+file contains at most 500 visible events. The header shows the range and
+`meta.total` counts matches within the current log read limits. While
+`meta.next_page` is present, merge it over the original request to keep the
+same filters and the initial time range. This keeps new exports out of the
+next page. A relative `days` filter becomes a fixed lower bound. If
+`meta.has_more` is true but `next_page` is null, narrow the date range.
+Restart after compaction or backdated imports. Pages are read separately.
+
 ### Personal additional board column
 
 `GET /api/get_operator_profile` returns the current operator's top-level

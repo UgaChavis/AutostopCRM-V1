@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import stat
 import tempfile
@@ -11,14 +12,21 @@ import uuid
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import nullcontext
-from datetime import timedelta
+from datetime import datetime, timedelta
 from logging import Logger
 from pathlib import Path
 from threading import Lock
 from typing import Any, BinaryIO
 
 from .config import get_operator_activity_dir
-from .models import normalize_actor_name, normalize_text, parse_datetime, utc_now, utc_now_iso
+from .models import (
+    normalize_actor_name,
+    normalize_text,
+    parse_business_datetime,
+    parse_datetime,
+    utc_now,
+    utc_now_iso,
+)
 from .services.errors import ServiceError
 from .storage.file_lock import ProcessFileLock
 from .storage.limited_io import read_text_limited
@@ -181,8 +189,8 @@ class OperatorActivityService:
                 maximum=MAX_ACTIVITY_PAGE_SIZE,
             ),
         )
-        rows = self._filtered_current_rows(payload, cached=True)
-        rows.sort(key=lambda item: str(item.get("timestamp") or ""), reverse=True)
+        rows, _ = self._filtered_current_rows(payload, cached=True)
+        rows.sort(key=lambda item: parse_datetime(item["timestamp"]), reverse=True)
         page = [dict(row) for row in rows[offset : offset + limit]]
         return {
             "activities": page,
@@ -217,22 +225,25 @@ class OperatorActivityService:
 
     def get_activity_aggregates(self, payload: dict | None = None) -> dict:
         payload = payload or {}
-        rows = self._filtered_current_rows(payload)
-        by_user: dict[str, int] = self._aggregate_counts("by_user", payload)
-        by_module: dict[str, int] = self._aggregate_counts("by_module", payload)
-        by_action: dict[str, int] = self._aggregate_counts("by_action", payload)
-        by_source: dict[str, int] = self._aggregate_counts("by_source", payload)
+        rows, include_aggregates = self._filtered_current_rows(payload)
+        fields = {
+            "by_user": "username",
+            "by_module": "module",
+            "by_action": "action",
+            "by_source": "source",
+        }
+        counts: dict[str, dict[str, int]] = {key: {} for key in fields}
+        if include_aggregates:
+            self._add_aggregate_counts(counts, payload)
         for row in rows:
-            _increment(by_user, str(row.get("username") or ""))
-            _increment(by_module, str(row.get("module") or ""))
-            _increment(by_action, str(row.get("action") or ""))
-            _increment(by_source, str(row.get("source") or ""))
+            for key, field in fields.items():
+                _increment(counts[key], str(row.get(field) or ""))
         return {
-            "by_user": by_user,
-            "by_module": by_module,
-            "by_action": by_action,
-            "by_source": by_source,
-            "meta": {"source": "current_and_aggregates", "total": sum(by_user.values())},
+            **counts,
+            "meta": {
+                "source": "current_and_aggregates" if include_aggregates else "current",
+                "total": sum(counts["by_user"].values()),
+            },
         }
 
     def compact_activity(self, payload: dict | None = None) -> dict:
@@ -278,14 +289,36 @@ class OperatorActivityService:
 
     def export_activity(self, payload: dict | None = None) -> dict:
         payload = payload or {}
-        rows = self.list_activity({**payload, "limit": MAX_ACTIVITY_PAGE_SIZE})["activities"]
+        date_from, date_to = self._activity_bounds(payload)
+        request = {**payload, "limit": MAX_ACTIVITY_PAGE_SIZE, "days": 0}
+        if date_from:
+            request["date_from"] = date_from.isoformat()
+        page = self.list_activity(request)
+        rows = page["activities"]
+        meta = page["meta"]
+        offset = meta["offset"]
+        end = offset + len(rows)
+        next_page = None
+        if meta["has_more"] and end <= MAX_ACTIVITY_OFFSET:
+            # Each export writes its own audit event. Keep the initial time range
+            # for subsequent pages, including a fixed lower bound for "days".
+            upper = date_to.isoformat() if offset and date_to else rows[0]["timestamp"]
+            next_page = {"offset": end, "date_to": upper}
+            if date_from:
+                next_page.update(date_from=date_from.isoformat(), days=0)
         username = _normalized_username(payload.get("username"))
         lines = [
             "ЖУРНАЛ ДЕЙСТВИЙ ОПЕРАТОРОВ",
             f"Пользователь: {username or 'ВСЕ'}",
             f"Строк: {len(rows)}",
-            "",
         ]
+        if rows:
+            lines.append(f"Показаны строки {offset + 1}–{end} из {meta['total']}.")
+        else:
+            lines.append(f"Всего найдено: {meta['total']}.")
+        if meta["has_more"]:
+            lines.append("Есть продолжение." if next_page else "Для продолжения сузьте период.")
+        lines.append("")
         for row in rows:
             amount = str(row.get("amount") or "").strip()
             amount_suffix = f" | сумма: {amount}" if amount else ""
@@ -306,7 +339,13 @@ class OperatorActivityService:
         file_name = "operator-activity"
         if username:
             file_name += f"-{username.lower()}"
-        return {"file_name": f"{file_name}.txt", "text": "\n".join(lines) + "\n"}
+        if offset:
+            file_name += f"-{offset + 1}"
+        return {
+            "file_name": f"{file_name}.txt",
+            "text": "\n".join(lines) + "\n",
+            "meta": {**meta, "next_page": next_page},
+        }
 
     def _compact_row(self, payload: dict[str, Any]) -> dict[str, Any]:
         timestamp = _normalized_timestamp(payload.get("timestamp"))
@@ -358,10 +397,9 @@ class OperatorActivityService:
                     del self._listing_cache[path]
         return [row for path in paths for row in self._read_jsonl(path, cached=cached)]
 
-    def _aggregate_counts(self, key: str, payload: dict[str, Any] | None = None) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        if not self._aggregates_dir.exists():
-            return counts
+    def _add_aggregate_counts(
+        self, counts: dict[str, dict[str, int]], payload: dict[str, Any]
+    ) -> None:
         for path in sorted(self._aggregates_dir.glob("*.json")):
             try:
                 aggregate = json.loads(
@@ -374,11 +412,13 @@ class OperatorActivityService:
                         "operator_activity_aggregate_read_failed path=%s error=%s", path, exc
                     )
                 continue
-            for count_key, count in self._aggregate_counts_from_payload(
-                aggregate, key, payload or {}
-            ).items():
-                counts[count_key] = counts.get(count_key, 0) + count
-        return counts
+            if not isinstance(aggregate, dict):
+                continue
+            for key, values in counts.items():
+                for label, count in self._aggregate_counts_from_payload(
+                    aggregate, key, payload
+                ).items():
+                    values[label] = values.get(label, 0) + count
 
     def _aggregate_counts_from_payload(
         self, aggregate: dict[str, Any], key: str, payload: dict[str, Any]
@@ -631,20 +671,43 @@ class OperatorActivityService:
         )
         return str(backup_dir)
 
-    def _filtered_current_rows(self, payload: dict[str, Any], *, cached: bool = False):
+    def _activity_date(self, value: Any, *, upper: bool = False) -> datetime | None:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        calendar_day = re.fullmatch(r"(?:\d{4}-\d{2}-\d{2}|\d{1,2}\.\d{1,2}\.(?:\d{2}|\d{4}))", raw)
+        parsed = parse_business_datetime(raw) if calendar_day else parse_datetime(raw)
+        if parsed is None:
+            field = "date_to" if upper else "date_from"
+            self._fail(
+                "validation_error", "Некорректная дата в фильтре журнала.", details={"field": field}
+            )
+        if calendar_day and upper:
+            return parsed.replace(hour=23, minute=59, second=59, microsecond=999999)
+        return parsed
+
+    def _activity_bounds(self, payload: dict[str, Any]) -> tuple[datetime | None, datetime | None]:
+        date_from = self._activity_date(
+            payload.get("date_from") or payload.get("from") or payload.get("start")
+        )
+        date_to = self._activity_date(
+            payload.get("date_to") or payload.get("to") or payload.get("end"), upper=True
+        )
+        days = _non_negative_int(payload.get("days"), default=0, maximum=MAX_ACTIVITY_FILTER_DAYS)
+        if days > 0:
+            cutoff = utc_now() - timedelta(days=days)
+            date_from = max(date_from, cutoff) if date_from else cutoff
+        return date_from, date_to
+
+    def _filtered_current_rows(
+        self, payload: dict[str, Any], *, cached: bool = False
+    ) -> tuple[list[dict[str, Any]], bool]:
         filters = [("username", _normalized_username(payload.get("username")))]
         filters.extend(
             (field, _normalized_slug(payload.get(field), default="", limit=80))
             for field in ("module", "action", "source")
         )
-        date_from = parse_datetime(
-            payload.get("date_from") or payload.get("from") or payload.get("start")
-        )
-        date_to = parse_datetime(payload.get("date_to") or payload.get("to") or payload.get("end"))
-        days = _non_negative_int(payload.get("days"), default=0, maximum=MAX_ACTIVITY_FILTER_DAYS)
-        if days > 0:
-            cutoff = utc_now() - timedelta(days=days)
-            date_from = max(date_from, cutoff) if date_from else cutoff
+        date_from, date_to = self._activity_bounds(payload)
         query = str(payload.get("query") or payload.get("search") or "").strip().lower()
 
         candidates = self._read_current_rows(cached=cached)
@@ -662,7 +725,9 @@ class OperatorActivityService:
             ):
                 continue
             rows.append(row)
-        return rows
+        # A monthly counter does not retain exact event times or searchable text.
+        include_aggregates = not (date_from or date_to or query)
+        return rows, include_aggregates
 
     def _find_activity(
         self, *, activity_id: str = "", details_ref: str = ""

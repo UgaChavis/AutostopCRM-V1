@@ -18,6 +18,7 @@ if str(SRC) not in sys.path:
 from minimal_kanban.logging_setup import close_logger  # noqa: E402
 from minimal_kanban.models import utc_now  # noqa: E402
 from minimal_kanban.operator_activity import OperatorActivityService  # noqa: E402
+from minimal_kanban.services.errors import ServiceError  # noqa: E402
 
 
 class OperatorActivityServiceTests(unittest.TestCase):
@@ -77,6 +78,66 @@ class OperatorActivityServiceTests(unittest.TestCase):
         details = self.service.get_activity_details({"activity_id": first["id"]})
         self.assertEqual(details["activity"]["id"], first["id"])
         self.assertEqual(details["details"]["note"], "Покупка расходников")
+
+    def test_calendar_dates_include_the_whole_business_day_and_sort_by_instant(self) -> None:
+        timestamps = {
+            "prev": "2026-12-31T16:59:59.999999Z",
+            "first": "2027-01-01T00:00:00+07:00",
+            "later": "2026-12-31T19:00:00Z",
+            "noon": "2027-01-01T12:00:00+07:00",
+            "last": "2027-01-01T23:59:59.999999+07:00",
+            "next": "2027-01-01T17:00:00Z",
+        }
+        for key, value in timestamps.items():
+            self.service.record_activity({"username": "OPS", "id": key, "timestamp": value})
+        with patch.dict(os.environ, {"AUTOSTOPCRM_BUSINESS_TIMEZONE": "Asia/Krasnoyarsk"}):
+            for request in (
+                {"date_from": "2027-01-01", "date_to": "2027-01-01"},
+                {"from": "01.01.2027", "to": "01.01.2027"},
+                {"start": timestamps["first"], "end": timestamps["last"]},
+            ):
+                rows = self.service.list_activity(request)["activities"]
+                self.assertEqual([row["id"] for row in rows], ["last", "noon", "later", "first"])
+            restricted = self.service.list_activity(
+                {"date_from": "2027-01-01", "date_to": timestamps["first"]}
+            )
+            self.assertEqual([row["id"] for row in restricted["activities"]], ["first"])
+
+    def test_invalid_activity_calendar_bound_does_not_return_an_unfiltered_log(self) -> None:
+        for field in ("date_from", "date_to"):
+            with self.assertRaises(ServiceError) as error:
+                self.service.list_activity({field: "2027-02-29"})
+            self.assertEqual(error.exception.details["field"], field)
+
+    def test_activity_aggregates_apply_detail_filters_without_old_months(self) -> None:
+        for age in (1, 2, 140):
+            self.service.record_activity(
+                {
+                    "timestamp": (utc_now() - timedelta(days=age)).isoformat(),
+                    "username": "OPS",
+                    "summary": f"test-{age}-event",
+                }
+            )
+        self.service.compact_activity({"apply": True, "backup": True})
+        with patch.object(
+            self.service, "_read_aggregate_text", wraps=self.service._read_aggregate_text
+        ) as read:
+            all_events = self.service.get_activity_aggregates({"username": "OPS"})
+        self.assertEqual(read.call_count, 1)
+        self.assertEqual(all_events["meta"]["total"], 3)
+        for request in [
+            {"days": 3},
+            {"date_from": (utc_now() - timedelta(days=10)).isoformat()},
+            {"query": "test-1-event"},
+            {"search": "absent"},
+        ]:
+            with self.subTest(request=request):
+                report = self.service.get_activity_aggregates(request)
+                total = self.service.list_activity(request)["meta"]["total"]
+                self.assertEqual(report["meta"]["source"], "current")
+                self.assertEqual(report["meta"]["total"], total)
+                for key in ("by_user", "by_module", "by_action", "by_source"):
+                    self.assertEqual(sum(report[key].values()), total)
 
     def test_activity_list_reuses_unchanged_files_and_reads_a_replacement(self) -> None:
         current = self.activity_dir / "current"
@@ -326,6 +387,90 @@ class OperatorActivityServiceTests(unittest.TestCase):
         self.assertIn("ЖУРНАЛ ДЕЙСТВИЙ ОПЕРАТОРОВ", exported["text"])
         self.assertIn("ADMIN | Заказ-наряд | Обновил работы", exported["text"])
         self.assertIn("ЗН 000124", exported["text"])
+
+    def test_export_keeps_a_fixed_range_between_pages(self) -> None:
+        now = utc_now()
+        start = now - timedelta(days=1)
+        current = self.activity_dir / "current"
+        current.mkdir(parents=True)
+        rows = [
+            {
+                "username": "ADMIN",
+                "timestamp": (start + timedelta(seconds=i // 2)).isoformat(),
+                "summary": f"row-{i}",
+            }
+            for i in range(1203)
+        ]
+        rows.extend(
+            [
+                {**rows[-1], "username": "SECOND"},
+                {**rows[0], "timestamp": (start - timedelta(microseconds=1)).isoformat()},
+            ]
+        )
+        (current / "sample.jsonl").write_text(
+            "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8"
+        )
+        payload = {"username": "admin", "days": 1, "operator_token": "private"}
+        exported = []
+        names = set()
+        for index, size in enumerate([500, 500, 203]):
+            with patch(
+                "minimal_kanban.operator_activity.utc_now",
+                return_value=now + timedelta(minutes=index),
+            ):
+                result = self.service.export_activity(payload)
+            names.add(result["file_name"])
+            meta = result["meta"]
+            self.assertEqual(meta["total"], 1203)
+            self.assertEqual(meta["offset"], index * 500)
+            self.assertEqual(meta["limit"], 500)
+            self.assertEqual(meta["has_more"], index < 2)
+            self.assertNotIn("private", str(result))
+            self.assertIn("из 1203", result["text"])
+            page = [
+                line.split(" | ")[5]
+                for line in result["text"].splitlines()
+                if " | ADMIN | " in line
+            ]
+            self.assertEqual(len(page), size)
+            exported.extend(page)
+            if index < 2:
+                self.service.record_activity(
+                    {
+                        "username": "admin",
+                        "timestamp": (now + timedelta(minutes=index)).isoformat(),
+                        "action": "operator_activity_exported",
+                    }
+                )
+                payload.update(meta["next_page"])
+            else:
+                self.assertIsNone(meta["next_page"])
+        self.assertEqual(len(names), 3)
+        expected = sorted(rows[:1203], key=lambda row: row["timestamp"], reverse=True)
+        self.assertEqual(exported, [row["summary"] for row in expected])
+
+    def test_export_uses_the_requested_day_on_every_page(self) -> None:
+        with patch.dict(os.environ, {"AUTOSTOPCRM_BUSINESS_TIMEZONE": "Asia/Krasnoyarsk"}):
+            for hour in (0, 1, 2, 23):
+                self.service.record_activity(
+                    {
+                        "timestamp": f"2027-01-01T{hour:02d}:00:00+07:00",
+                        "username": "operator",
+                    }
+                )
+            self.service.record_activity(
+                {"username": "operator", "timestamp": "2027-01-02T00:00:00+07:00"}
+            )
+            payload = {"from": "2027-01-01", "to": "01.01.2027"}
+            with patch("minimal_kanban.operator_activity.MAX_ACTIVITY_PAGE_SIZE", 1):
+                for hour in (23, 2, 1, 0):
+                    result = self.service.export_activity(payload)
+                    self.assertEqual(result["meta"]["total"], 4)
+                    self.assertIn(f"T{hour:02d}:00:00+07:00 | OPERATOR", result["text"])
+                    payload.update(result["meta"]["next_page"] or {})
+        empty = self.service.export_activity({"offset": 99})
+        self.assertIn("Строк: 0", empty["text"])
+        self.assertIsNone(empty["meta"]["next_page"])
 
     def test_compact_activity_dry_run_and_apply_updates_aggregates(self) -> None:
         old_timestamp = (utc_now() - timedelta(days=120)).isoformat()
