@@ -313,9 +313,16 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
 
     def exercise_success_without_payment(self, *, versions_match):
         card = self.prepare_order()
-        original = self.runtime.service.get_repair_order(
-            {"card_id": card, "create_if_missing": False}
+        revision = self.runtime.service.get_card({"card_id": card})["card"]["updated_at"]
+        original = self.runtime.service.update_repair_order(
+            {
+                "card_id": card,
+                "expected_updated_at": revision,
+                "repair_order": {"payments": []},
+            }
         )
+        self.assertIs(original["meta"]["changed"], False)
+        self.assertEqual(original["card"]["updated_at"], revision)
         if not versions_match:
             original["card"]["updated_at"] = "2001-01-01T00:00:00+00:00"
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC NOT RECORDED")
