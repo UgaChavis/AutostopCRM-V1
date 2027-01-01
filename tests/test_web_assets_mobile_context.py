@@ -164,7 +164,7 @@ function emptyMobileCardDraft() {return {id:''};}
     def test_mobile_card_save_does_not_mutate_replacement_workspace(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
         definitions = functions(
-            SOURCE.name, "cardUpdateResponseValid", "cardDescriptionCanSave"
+            SOURCE.name, "cardUpdateResponseValid", "cardTextCanSave", "normalizedSingleLineText"
         ) + section(
             source,
             "    function closeMobileCardDetail(",

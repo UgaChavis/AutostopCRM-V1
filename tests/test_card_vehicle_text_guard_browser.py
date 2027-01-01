@@ -118,3 +118,85 @@ class CardVehicleTextGuardBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("create_client"), 1)
         self.assertNotIn("upsert_client_vehicle", self.writes)
         self.assertEqual(field.input_value(), "E" * 121)
+
+    def exercise_heading_inputs(self, mobile, existing):
+        card_id = self.create_card("Previous") if existing else None
+        if mobile:
+            self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        if not existing:
+            self.page.locator(
+                "#mobileCardCreateButton" if mobile else "[data-create-in]"
+            ).first.click()
+        elif mobile:
+            self.page.locator(f'[data-mobile-card-id="{card_id}"]').click()
+            self.page.wait_for_function(
+                "id => state.mobileCardId === id && !state.mobileCardLoading", arg=card_id
+            )
+        else:
+            self.open_card(card_id)
+        title = self.page.locator("#mobileCardTitleInput" if mobile else "#cardTitle")
+        vehicle = self.page.locator("#mobileCardVehicleInput" if mobile else "#cardVehicle")
+        save = self.page.locator("#mobileCardSaveButton" if mobile else "#saveCardButton")
+        status = self.page.locator("#mobileStatusLine" if mobile else "#statusLine")
+
+        def paste(field, value):
+            field.fill("")
+            field.focus()
+            self.page.keyboard.insert_text(value)
+            self.assertEqual(field.input_value(), value)
+
+        def save_draft():
+            save.click()
+            if mobile:
+                self.page.wait_for_function("!state.mobileCardSaving")
+            else:
+                self.finish_save()
+
+        title_text = "🔧" * 70 + "  " + "А" * 48
+        vehicle_text = "🚘" * 31 + " " * 8 + "Б" * 28
+        for field, value, limit in [(title, title_text, 120), (vehicle, vehicle_text, 60)]:
+            paste(field, value + "!")
+            if mobile:
+                self.page.locator('[data-mobile-card-tab="vehicle"]').click()
+            save_draft()
+            self.assertNotIn("create_card", self.writes)
+            self.assertNotIn("update_card", self.writes)
+            self.assertEqual(field.input_value(), value + "!")
+            self.assertTrue(field.is_visible())
+            self.assertTrue(field.evaluate("el => document.activeElement === el"))
+            self.assertIn(str(limit), status.inner_text())
+            if card_id:
+                self.assertEqual(self.stored_card(card_id)["title"], "Previous")
+            paste(field, value)
+        if mobile:
+            self.assertIsNone(
+                self.page.evaluate("sessionStorage.getItem('autostop:mobile-card-create-pending')")
+            )
+        method = "update_card" if existing else "create_card"
+        with self.page.expect_response("**/api/" + method) as response:
+            save_draft()
+        self.assertEqual(response.value.status, 200)
+        saved_id = response.value.json()["data"]["card"]["id"]
+        if existing:
+            self.assertEqual(card_id, saved_id)
+        saved = self.stored_card(saved_id)
+        self.assertEqual(saved["title"], title_text)
+        self.assertEqual(saved["vehicle"], " ".join(vehicle_text.split()))
+        self.assertEqual(self.writes.count(method), 1)
+        if mobile:
+            self.assertEqual(self.page.evaluate("state.mobileCardId"), saved_id)
+        else:
+            self.assert_card_closed()
+
+    def test_desktop_keeps_full_heading_paste_for_existing_card(self):
+        self.exercise_heading_inputs(False, True)
+
+    def test_desktop_keeps_full_heading_paste_for_new_card(self):
+        self.exercise_heading_inputs(False, False)
+
+    def test_mobile_keeps_heading_draft_before_create(self):
+        self.exercise_heading_inputs(True, False)
+
+    def test_mobile_keeps_heading_draft_before_update(self):
+        self.exercise_heading_inputs(True, True)

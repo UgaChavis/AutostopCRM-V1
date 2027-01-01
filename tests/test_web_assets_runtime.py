@@ -384,7 +384,7 @@ class WebAssetsRuntimeTests(unittest.TestCase):
             function currentCardPayload() {{ return {{ title: 'Card', expected_updated_at: 'visible' }}; }}
             function cardVehicleNumbersCanSave() {{ return true; }}
             function cardVehicleTextCanSave() {{ return true; }}
-            function cardDescriptionCanSave() {{ return true; }}
+            function cardTextCanSave() {{ return true; }}
             function cardMileageCanSave() {{ return true; }}
             const CARD_TITLE_REQUIRED_MESSAGE = 'TITLE REQUIRED';
             function setStatus() {{}}

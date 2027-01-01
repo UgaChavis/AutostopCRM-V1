@@ -879,7 +879,7 @@
       if (!cardVehicleNumbersCanSave() || !cardVehicleTextCanSave()) return;
       const payload = currentCardPayload();
       if (!payload.title) return setStatus(CARD_TITLE_REQUIRED_MESSAGE, true);
-      if (!cardDescriptionCanSave(payload.description)) return;
+      if (!cardTextCanSave(payload)) return;
       if (!cardMileageCanSave(payload.vehicle_profile)) return;
       const request = {};
       const generation = state.viewerStateGeneration;

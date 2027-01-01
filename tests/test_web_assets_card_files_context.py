@@ -232,7 +232,7 @@ let payloadReads=0;const saveResult=deferred();
 function currentCardPayload(){payloadReads++;return {title:'Card A'};}
 function cardVehicleNumbersCanSave(){return true;}
 function cardVehicleTextCanSave(){return true;}
-function cardDescriptionCanSave(){return true;}
+function cardTextCanSave(){return true;}
 function cardMileageCanSave(){return true;}
 function clearCardOpenSideEffectTimer(){}
 function cancelDeferredCardSeen(){return false;}

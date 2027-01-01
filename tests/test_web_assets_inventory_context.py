@@ -29,7 +29,7 @@ function renderRepairOrderInventoryPanel() {}
 function inventoryStatus(...args) {statuses.push(args);} function setStatus(...args) {statuses.push(args);}
 function cardVehicleNumbersCanSave() {return true;}
 function cardVehicleTextCanSave() {return true;}
-function cardDescriptionCanSave() {return true;}
+function cardTextCanSave() {return true;}
 function cardMileageCanSave() {return true;}
 function repairOrderIsoFieldsValid() {return true;}
 function maybeOpenModal(...args) {modalCalls.push(args);}

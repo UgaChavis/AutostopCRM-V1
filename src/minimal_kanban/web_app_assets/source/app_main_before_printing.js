@@ -614,6 +614,7 @@
       mobileCardTitleLine: document.getElementById('mobileCardTitleLine'),
       mobileCardLinkWarning: document.getElementById('mobileCardLinkWarning'),
       mobileCardTitleInput: document.getElementById('mobileCardTitleInput'),
+      mobileCardVehicleInput: document.getElementById('mobileCardVehicleInput'),
       mobileCardDescriptionInput: document.getElementById('mobileCardDescriptionInput'),
       mobileCardColumnSelect: document.getElementById('mobileCardColumnSelect'),
       mobileCardDeadlineDays: document.getElementById('mobileCardDeadlineDays'),
@@ -1413,11 +1414,28 @@
       return syncCardDescriptionSourceFromEditor() ?? String(els.cardDescription?.value || '');
     }
 
-    function cardDescriptionCanSave(value, editor = els.cardDescriptionEditor) {
-      if (Array.from(value).length <= DESCRIPTION_MAX_LENGTH) return true;
-      setStatus('ОПИСАНИЕ КАРТОЧКИ: НЕ БОЛЕЕ 20000 СИМВОЛОВ.', true);
-      editor?.focus();
-      return false;
+    function normalizedSingleLineText(value) {
+      // Match Python str.split() after the form's existing JavaScript trim.
+      return String(value ?? '').trim()
+        .replace(/[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, ' ')
+        .replace(/^ | $/g, '');
+    }
+
+    function cardTextCanSave(payload, mobile = false) {
+      const fields = [
+        [payload.title, 120, 'ЗАГОЛОВОК', mobile ? els.mobileCardTitleInput : els.cardTitle],
+        [normalizedSingleLineText(payload.vehicle), 60, 'МАРКА / МОДЕЛЬ', mobile ? els.mobileCardVehicleInput : els.cardVehicle],
+        [payload.description, DESCRIPTION_MAX_LENGTH, 'ОПИСАНИЕ КАРТОЧКИ', mobile ? els.mobileCardDescriptionInput : els.cardDescriptionEditor],
+      ];
+      for (const [text, limit, label, field] of fields) {
+        // UTF-16 length is only a bound. The server counts Unicode code points.
+        if (!text || text.length <= limit || (text.length <= 2 * limit && Array.from(text).length <= limit)) continue;
+        if (mobile) setMobileCardTab('overview');
+        setStatus('В ПОЛЕ «' + label + '» МОЖНО ВВЕСТИ ДО ' + limit + ' СИМВОЛОВ.', true);
+        field?.focus();
+        return false;
+      }
+      return true;
     }
 
     function handleCardDescriptionInput() {
@@ -6731,7 +6749,7 @@
       if (!cardVehicleNumbersCanSave(true) || !cardVehicleTextCanSave(true)) return;
       const payload = readMobileCardDraft();
       if (!payload.title) return setStatus(MOBILE_CARD_TITLE_REQUIRED_MESSAGE, true);
-      if (!cardDescriptionCanSave(payload.description, els.mobileCardDescriptionInput)) return;
+      if (!cardTextCanSave(payload, true)) return;
       if (!cardMileageCanSave(payload.vehicle_profile)) return;
       if (!isNewCard && !payload.expected_updated_at) return setStatus('НЕ ПОДТВЕРЖДЕНА ВЕРСИЯ КАРТОЧКИ. ОТКРОЙТЕ ЕЁ ЗАНОВО.', true);
       if (isNewCard) {
@@ -7593,10 +7611,7 @@
     function repairOrderTextWithinLimits(fields, onInvalid = () => {}) {
       for (const [field, label, tab, limit = 160] of fields) {
         if (!field) continue;
-        // Match Python str.split() after the form's existing JavaScript trim.
-        const text = String(field.value ?? '').trim()
-          .replace(/[\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/g, ' ')
-          .replace(/^ | $/g, '');
+        const text = normalizedSingleLineText(field.value);
         if (Array.from(text).length > limit) {
           const message = 'ПОЛЕ «' + label + '»: НЕ БОЛЕЕ ' + limit + ' СИМВОЛОВ.';
           onInvalid(field, tab, message);
@@ -12206,7 +12221,6 @@
       if (!cardVehicleNumbersCanSave() || !cardVehicleTextCanSave()) return null;
       const isCurrent = captureCardSaveWorkspace();
       const payload = currentCardPayload();
-      if (!cardDescriptionCanSave(payload.description)) return null;
       if (!cardMileageCanSave(payload.vehicle_profile)) return null;
       if (!payload.title) {
         const repairOrder = readRepairOrderFromForm();
@@ -12218,6 +12232,7 @@
         els.cardTitle.focus();
         return null;
       }
+      if (!cardTextCanSave(payload)) return null;
       const data = await persistCardPayload(payload);
       if (!isCurrent()) return null;
       const savedCard = data?.card || null;

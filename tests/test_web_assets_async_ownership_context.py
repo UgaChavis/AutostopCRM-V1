@@ -410,6 +410,7 @@ global.window={setTimeout,clearTimeout};
                 "cardVehicleNumbersCanSave",
                 "cardVehicleTextCanSave",
                 "repairOrderTextWithinLimits",
+                "normalizedSingleLineText",
             )
             + create_client
             + link_client
