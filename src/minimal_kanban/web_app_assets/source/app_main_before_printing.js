@@ -7718,9 +7718,16 @@
             || (typeof row[key] === 'string' && order[section][index]?.[key] === row[key]))))) return false;
       const paymentFields = ['id', 'amount', 'paid_at', 'note', 'payment_method', 'actor_name', 'cashbox_id', 'cashbox_name'];
       return actual.payments.length === expected.payments.length
-        && expected.payments.every((payment, index) => mobileRepairOrderExactMoney(order.payments[index]?.amount) === mobileRepairOrderExactMoney(patch.payments[index]?.amount)
-          && mobileRepairOrderExactMoney(order.payments[index]?.amount) !== null
-          && paymentFields.every((key) => actual.payments[index]?.[key] === payment[key]));
+        && expected.payments.every((payment, index) => {
+          const row = actual.payments[index];
+          if (!paymentFields.every((key) => row?.[key] === payment[key])) return false;
+          if (payment.cash_transaction_id) {
+            return row.cash_transaction_id === payment.cash_transaction_id
+              && order.payments[index]?.amount === patch.payments[index]?.amount;
+          }
+          const amount = mobileRepairOrderExactMoney(order.payments[index]?.amount);
+          return amount !== null && amount === mobileRepairOrderExactMoney(patch.payments[index]?.amount);
+        });
     }
 
     async function openMobileRepairOrderDetail(cardId) {
@@ -11139,11 +11146,10 @@
     }
 
     function repairOrderParseNumber(value) {
-      const normalized = String(value ?? '')
-        .trim()
-        .replace(/\s+/g, '')
-        .replace(',', '.')
-        .replace(/[^0-9.-]/g, '');
+      const raw = String(value ?? '').trim().replace(/\s+/g, '').replace(',', '.');
+      // Stored decimal values may have an exponent. Stripping its marker changes the amount.
+      const normalized = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$/.test(raw)
+        ? raw : raw.replace(/[^0-9.-]/g, '');
       if (!normalized) return null;
       const parsed = Number(normalized);
       return Number.isFinite(parsed) ? parsed : null;
@@ -11284,10 +11290,13 @@
 
     function normalizeRepairOrderPayment(payment, fallbackId = '') {
       const source = payment && typeof payment === 'object' ? payment : {};
-      const amountValue = repairOrderParseNumber(source.amount ?? source.value);
+      const transactionId = String(source.cash_transaction_id ?? source.cashTransactionId ?? '').trim();
+      // The server compares the original amount text when deciding whether to keep the cash entry.
+      const amount = String(source.amount ?? source.value ?? '').trim();
+      const amountValue = transactionId ? null : repairOrderParseNumber(amount);
       return {
         id: String(source.id ?? fallbackId ?? '').trim() || fallbackId || ('payment-' + Date.now()),
-        amount: amountValue === null ? String(source.amount ?? source.value ?? '').trim() : repairOrderNumberToRaw(amountValue),
+        amount: amountValue === null ? amount : repairOrderNumberToRaw(amountValue),
         paid_at: String(source.paid_at ?? source.paidAt ?? source.date ?? '').trim(),
         note: String(source.note ?? source.comment ?? source.description ?? '').trim(),
         payment_method: repairOrderPaymentMethodFromCashboxName(
@@ -11297,7 +11306,7 @@
         actor_name: String(source.actor_name ?? source.actorName ?? '').trim(),
         cashbox_id: String(source.cashbox_id ?? source.cashboxId ?? '').trim(),
         cashbox_name: String(source.cashbox_name ?? source.cashboxName ?? '').trim(),
-        cash_transaction_id: String(source.cash_transaction_id ?? source.cashTransactionId ?? '').trim(),
+        cash_transaction_id: transactionId,
       };
     }
 

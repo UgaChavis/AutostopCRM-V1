@@ -88,6 +88,94 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
             amounts, [["0,49 ₽", "0.49"], ["1,50 ₽", "1.5"], ["10 ₽", "10"], ["-0,49 ₽", "-0.49"]]
         )
 
+    def create_order_with_linked_payments(self):
+        card = self.create_card("SYNTHETIC SAVED PAYMENTS")
+        service = self.runtime.service
+        order = service.update_repair_order(
+            {
+                "card_id": card,
+                "expected_updated_at": service.get_card({"card_id": card})["card"]["updated_at"],
+                "repair_order": {
+                    "payments": [
+                        {
+                            "id": f"paid-{i}",
+                            "cashbox_id": self.runtime.cashbox_id,
+                            "amount": amount,
+                        }
+                        for i, amount in enumerate(("1e3", "1 000,00", "17.50", "12E-2"))
+                    ]
+                },
+            }
+        )["repair_order"]
+        self.assertEqual(order["paid_total"], "2017.62")
+        self.assertTrue(all(p["cash_transaction_id"] for p in order["payments"]))
+        return card, order["payments"]
+
+    def assert_preserved_payments(self, card, previous, shown):
+        order = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
+        self.assertEqual(order["client"], "SYNTHETIC EDIT")
+        self.assertEqual([p["amount"] for p in order["payments"]], [p["amount"] for p in previous])
+        self.assertEqual(order["payments"], previous)
+        linked = {
+            t.id: t.amount_minor
+            for t in self.runtime.state_store.read_bundle()["cash_transactions"]
+        }
+        self.assertEqual(
+            [linked[p["cash_transaction_id"]] for p in previous],
+            [100000, 100000, 1750, 12],
+        )
+        self.assertCountEqual(
+            ["".join(s.split()) for s in shown], ["1000₽", "1000₽", "17,50₽", "0,12₽"]
+        )
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
+    def test_desktop_keeps_original_cash_links_on_client_edit(self):
+        card, payments = self.create_order_with_linked_payments()
+        self.load_board()
+        self.open_card(card)
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.page.click("#repairOrderPaymentsButton")
+        self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
+        shown = self.page.locator(".repair-order-payment-row__amount").all_inner_texts()
+        self.page.locator('#repairOrderPaymentsModal [data-close="repair-order-payments"]').click()
+        self.page.locator("#repairOrderClient").fill("SYNTHETIC EDIT")
+        self.page.click("#repairOrderSaveButton")
+        self.page.wait_for_function(
+            "!state.repairOrderSaveInFlight && !state.repairOrderMutationRequest"
+        )
+        self.assert_preserved_payments(card, payments, shown)
+
+    def test_mobile_keeps_original_cash_links_on_client_edit(self):
+        card, payments = self.create_order_with_linked_payments()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.locator('[data-mobile-view="repair-orders"]').click()
+        self.page.locator(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]').click()
+        self.page.wait_for_function(
+            "id => state.mobileRepairOrderCardId === id && !state.mobileRepairOrderLoading",
+            arg=card,
+        )
+        self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC EDIT")
+        self.page.locator('[data-mobile-repair-order-tab="payments"]').click()
+        shown = self.page.locator(".mobile-repair-order-payment-row__line strong").all_inner_texts()
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        self.assert_preserved_payments(card, payments, shown)
+
+        self.page.locator('[data-mobile-repair-order-tab="payments"]').click()
+        self.page.locator("#mobileRepairOrderPaymentCashbox").select_option(self.runtime.cashbox_id)
+        self.page.locator("#mobileRepairOrderPaymentAmount").fill("10,25")
+        self.page.click("#mobileRepairOrderAddPaymentButton")
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        updated = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
+        self.assertEqual(updated["payments"][:-1], payments)
+        self.assertEqual(updated["paid_total"], "2027.87")
+        self.assertTrue(updated["payments"][-1]["cash_transaction_id"])
+        self.assertFalse(self.page.evaluate("repairOrderNeedsVerification()"))
+        self.assertEqual(self.writes.count("update_repair_order"), 2)
+
     def test_client_profile_shows_order_cents_without_changing_debt_rounding(self):
         client = self.runtime.service.create_client({"display_name": "SYNTHETIC CLIENT"})["client"][
             "id"
