@@ -137,7 +137,7 @@ from .card_attachments import _OLE_MAGIC as _OLE_MAGIC
 from .card_attachments import CardAttachmentsMixin
 from .card_create_receipt import CardCreateReceipt
 from .card_ordering import ordered_active_card_ids_by_column
-from .card_search_index import CardSearchIndex
+from .card_search_index import SEARCH_TEXT_LIMIT, CardSearchIndex, TextVariants
 from .card_service_bulk import CardServiceBulkMixin
 from .card_service_clients import CardServiceClientsMixin
 from .card_service_dashboard import (
@@ -514,6 +514,7 @@ class CardService(
             validated_optional_status=self._validated_optional_status,
             card_search_index=CardSearchIndex(
                 self._prepare_card_search_fields,
+                self._search_text_variants,
                 self._prepare_card_search_query,
                 self._match_prepared_card_search,
             ),
@@ -5561,7 +5562,7 @@ class CardService(
         if not prepared_query[1]:
             return 0, []
         return self._match_prepared_card_search(
-            self._prepare_card_search_fields(card), prepared_query
+            self._prepare_card_search_fields(card, self._search_text_variants), prepared_query
         )
 
     def _prepare_card_search_query(self, query: str) -> tuple[list[str], list[list[str]]]:
@@ -5573,7 +5574,9 @@ class CardService(
         ]
         return query_variants, query_token_variants
 
-    def _prepare_card_search_fields(self, card: Card) -> dict[str, list[str]]:
+    def _prepare_card_search_fields(
+        self, card: Card, variants: TextVariants
+    ) -> dict[str, list[str]]:
         profile = card.vehicle_profile
         repair_order = card.repair_order
         searchable_fields = {
@@ -5620,11 +5623,7 @@ class CardService(
             "repair_order_works": " ".join(row.name for row in repair_order.works),
             "repair_order_materials": " ".join(row.name for row in repair_order.materials),
         }
-        return {
-            name: self._search_text_variants(value)
-            for name, value in searchable_fields.items()
-            if value
-        }
+        return {name: variants(value) for name, value in searchable_fields.items() if value}
 
     def _match_prepared_card_search(
         self,
@@ -5709,7 +5708,7 @@ class CardService(
         return score, fields
 
     def _normalize_search_text(self, value) -> str:
-        text = normalize_text(value, default="", limit=500).casefold()
+        text = normalize_text(value, default="", limit=SEARCH_TEXT_LIMIT).casefold()
         if not text:
             return ""
         text = _SEARCH_SEPARATOR_PATTERN.sub(" ", text)

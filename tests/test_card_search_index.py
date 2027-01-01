@@ -133,6 +133,60 @@ class CardSearchIndexTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in changed["cards"]], ["search-card-0"])
             self.assertGreater(prepare.call_count, 6)
 
+    def test_exact_text_is_prepared_once_across_cards_and_local_edits(self) -> None:
+        search = {"query": "Диагностика", "include_archived": True}
+        with patch.object(
+            self.service,
+            "_transliterate_search_text",
+            wraps=self.service._transliterate_search_text,
+        ) as translate:
+            self.service.search_cards(search)
+            self.assertEqual(sum(c.args[0] == "nissan tiida" for c in translate.call_args_list), 1)
+            translate.reset_mock()
+            self.service.update_card({"card_id": "search-card-0", "vehicle": "OnlyAfterWrite"})
+            found = self.service.search_cards({"query": "OnlyAfterWrite", "include_archived": True})
+        self.assertEqual([row["id"] for row in found["cards"]], ["search-card-0"])
+        self.assertFalse(any(c.args[0] == "nissan tiida" for c in translate.call_args_list))
+        self.assertTrue(any(c.args[0] == "onlyafterwrite" for c in translate.call_args_list))
+
+    def test_field_cache_uses_the_search_prefix_after_trimming(self) -> None:
+        index = self.service._snapshot_service._card_search_index
+        snapshot = build_context_snapshot(
+            self.store, json.loads(self.state_file.read_bytes()), ("events",)
+        )
+        left, right, repeated = snapshot["cards"][:3]
+        prefix = "x" * 495 + " edge"
+        left.description = "  " + prefix + "NotSearchable"
+        right.description = "  " + prefix[:-1] + "sNotSearchable"
+        repeated.description = prefix + "DifferentEnd"
+        match = index.matcher(snapshot, "edge")
+        self.assertGreater(match(left)[0], 0)
+        self.assertEqual(match(right)[0], 0)
+        self.assertEqual(match(left), match(repeated))
+        self.assertEqual(index.matcher(snapshot, "NotSearchable")(left)[0], 0)
+        self.assertIn(prefix, index._variants)
+        self.assertLessEqual(max(map(len, index._variants)), 500)
+
+    def test_interleaved_searches_keep_their_own_fields_and_drop_obsolete_text(self) -> None:
+        index = self.service._snapshot_service._card_search_index
+        source = json.loads(self.state_file.read_bytes())
+        source["cards"][0]["description"] = "OldNeedle"
+        source["cards"][1]["description"] = "LateNeedle"
+        first = build_context_snapshot(self.store, source, ("events",))
+        before = index.matcher(first, "OldNeedle")
+        old, late = first["cards"][:2]
+        self.assertGreater(before(old)[0], 0)
+        source["cards"][0]["description"] = "NewNeedle"
+        source["cards"][1]["description"] = "AnotherNeedle"
+        second = build_context_snapshot(self.store, source, ("events",))
+        after = index.matcher(second, "OldNeedle")
+        self.assertEqual(after(second["cards"][0])[0], 0)
+        self.assertEqual(before(late)[0], 0)
+        self.assertGreater(before(old)[0], 0)
+        self.assertNotIn("OldNeedle", index._variants)
+        self.assertNotIn("LateNeedle", index._variants)
+        self.assertIn("NewNeedle", index._variants)
+
     def test_external_reload_with_unchanged_card_revision_and_deletion_invalidates(self) -> None:
         self.service.search_cards({"query": "Диагностика"})
         external = JsonStore(self.state_file)
