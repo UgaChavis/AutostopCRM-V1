@@ -439,3 +439,141 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.evaluate("state.editingId"), second)
         self.assertEqual(self.page.locator("#cardTitle").input_value(), "Next card draft")
         self.assertEqual(self.stored_card(second)["title"], "Next save workspace")
+
+    def test_truncated_compact_reply_preserves_draft_and_checks_saved_version(self):
+        card_id = self.create_card("Original")
+        self.load_board()
+        self.open_card(card_id)
+        self.page.fill("#cardTitle", "Complete reply required")
+
+        def partial(route):
+            reply = route.fetch()
+            body = reply.json()
+            card = body["data"]["card"]
+            body["data"]["card"] = {key: card[key] for key in ("id", "updated_at")}
+            route.fulfill(response=reply, json=body)
+
+        self.page.route("**/api/update_card", partial)
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_open()
+        self.assertEqual(self.page.input_value("#cardTitle"), "Complete reply required")
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(self.writes.count("update_card"), 1)
+        self.assertEqual(self.stored_card(card_id)["title"], "Complete reply required")
+
+    def test_earlier_noop_cannot_confirm_changed_description(self):
+        card_id = self.create_card("Original", description="Before")
+        self.load_board()
+        self.open_card(card_id)
+        prior = self.runtime.service.update_card(
+            {"card_id": card_id, "title": "Original", "response_mode": "compact"}
+        )
+        self.assertFalse(prior["meta"]["changed"])
+        self.page.fill("#cardDescriptionEditor", "Keep this new description")
+        self.page.route(
+            "**/api/update_card", lambda route: route.fulfill(json={"ok": True, "data": prior})
+        )
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_open()
+        self.assertEqual(
+            self.page.locator("#cardDescriptionEditor").inner_text(), "Keep this new description"
+        )
+        self.assertEqual(self.stored_card(card_id)["description"], "Before")
+        self.assertEqual(self.writes.count("update_card"), 1)
+
+    def test_mismatched_update_receipt_keeps_draft(self):
+        card_id = self.create_card("Original")
+        self.load_board()
+        self.open_card(card_id)
+        before = self.stored_card(card_id)
+        self.page.fill("#cardTitle", "Saved with new version")
+
+        def wrong_version(route):
+            reply = route.fetch()
+            body = reply.json()
+            body["data"]["meta"]["verification"]["updated_at"] = before["updated_at"]
+            route.fulfill(response=reply, json=body)
+
+        self.page.route("**/api/update_card", wrong_version)
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_open()
+        self.assertEqual(self.page.input_value("#cardTitle"), "Saved with new version")
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(self.writes.count("update_card"), 1)
+
+    def test_late_save_does_not_roll_back_a_newer_board_revision(self):
+        for mobile, lost_reply in ((False, False), (True, False), (False, True)):
+            with self.subTest(mobile=mobile, lost_reply=lost_reply):
+                card_id = self.create_card("Before two edits")
+                self.page.set_viewport_size({"width": 390 if mobile else 1440, "height": 860})
+                self.load_board()
+                if mobile:
+                    self.page.locator(f'[data-mobile-card-id="{card_id}"]').click()
+                    self.page.wait_for_function("!state.mobileCardLoading && !!state.mobileCardId")
+                else:
+                    self.open_card(card_id)
+                field = "#mobileCardTitleInput" if mobile else "#cardTitle"
+                save = "#mobileCardSaveButton" if mobile else "#saveCardButton"
+                self.page.fill(field, "First edit")
+                route = self.hold_order_request("update_card", save)
+                reply = route.fetch()
+                self.assertEqual(reply.status, 200)
+                first = reply.json()["data"]["card"]
+                self.assertEqual(first["title"], "First edit")
+                if lost_reply:
+                    held_read = self.stored_card(card_id)
+                second = self.runtime.service.update_card(
+                    {
+                        "card_id": card_id,
+                        "expected_updated_at": first["updated_at"],
+                        "title": "Second edit",
+                        "source": "mcp",
+                    }
+                )["card"]
+                self.page.evaluate("refreshSnapshot(true)")
+                revision = "id => snapshotCardById(id).updated_at"
+                self.assertEqual(self.page.evaluate(revision, card_id), second["updated_at"])
+                if lost_reply:
+                    self.page.route(
+                        "**/api/get_card?**",
+                        lambda read: read.fulfill(json={"ok": True, "data": {"card": held_read}}),
+                    )
+                    route.abort("failed")
+                else:
+                    route.fulfill(response=reply)
+                self.page.unroute("**/api/update_card")
+                self.page.wait_for_function("!state.cardSaveInFlight && !state.mobileCardSaving")
+                if lost_reply:
+                    self.page.unroute("**/api/get_card?**")
+                self.assertEqual(self.page.evaluate(revision, card_id), second["updated_at"])
+                self.assertEqual(self.page.input_value(field), "First edit")
+                self.assertEqual(self.stored_card(card_id)["title"], "Second edit")
+                self.assertNotEqual(
+                    self.page.evaluate("id => state.fullCardCache.get(id)?.updated_at", card_id),
+                    first["updated_at"],
+                )
+                if mobile:
+                    self.assertTrue(self.page.locator(save).is_disabled())
+                else:
+                    self.assert_card_open()
+
+    def test_unchanged_compact_reply_closes_without_extra_read(self):
+        card_id = self.create_card("No changes", description="Still the same")
+        self.load_board()
+        self.open_card(card_id)
+        reads = []
+        self.page.on(
+            "request", lambda req: reads.append(req.url) if "/api/get_card?" in req.url else None
+        )
+        self.page.click("#saveCardButton")
+        self.finish_save()
+        self.assert_card_closed()
+        self.assertEqual(self.writes.count("update_card"), 1)
+        self.assertEqual(reads, [])

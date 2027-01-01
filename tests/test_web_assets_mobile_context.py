@@ -5,6 +5,8 @@ import subprocess
 import unittest
 from pathlib import Path
 
+from tests.web_asset_function_support import functions
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "src/minimal_kanban/web_app_assets/source/app_main_before_printing.js"
 
@@ -161,7 +163,7 @@ function emptyMobileCardDraft() {return {id:''};}
 
     def test_mobile_card_save_does_not_mutate_replacement_workspace(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
-        definitions = section(
+        definitions = functions(SOURCE.name, "cardUpdateResponseValid") + section(
             source,
             "    function closeMobileCardDetail(",
             "    function handleMobileBoardClick(",
@@ -183,7 +185,12 @@ const els = {mobileCardSaveButton:{disabled:false,textContent:''},mobileCardTitl
 global.requestAnimationFrame=(callback)=>callback();
 function deferredApi(path,options) {const task=deferred();calls.push({path,options,...task});return task.promise;}
 const api=deferredApi;
-function readMobileCardDraft(){return {actor_name:state.actor,source:'ui',title:'saved-A',column:'todo',tags:[],vehicle_profile:{},expected_updated_at:'revision'};}
+state.fullCardCache=new Map();
+const before='2027-01-01T00:00:00Z', saved='2027-01-01T00:00:01Z';
+function readMobileCardDraft(){
+  return {actor_name:state.actor,source:'ui',title:'saved-A',description:'draft',column:'todo',
+    tags:[],vehicle_profile:{},expected_updated_at:before};
+}
 function cardVehicleNumbersCanSave(){return true;}
 function cardVehicleTextCanSave(){return true;}
 function cardMileageCanSave(){return true;}
@@ -217,9 +224,15 @@ function loadMobileCardJournal(){}
   assert.equal(closeMobileCardDetail(),false);
   assert.equal(state.mobileCardId,'A');
   assert.equal(state.mobileCardSaving,true);
-  calls[0].resolve({card:{id:'A',title:'server-A',updated_at:'revision-2'}}); await saving;
+  assert.equal(calls[0].options.body.expected_updated_at,before);
+  calls[0].resolve({
+    card:{id:'A',title:'saved-A',description:'draft',column:'todo',updated_at:saved},
+    meta:{response_mode:'full',changed:true,verification:{card_id:'A',updated_at:saved}},
+  });
+  await saving;
   assert.equal(state.mobileCardId,'A');
-  assert.equal(state.mobileCard.title,'server-A');
+  assert.equal(state.mobileCard.title,'saved-A');
+  assert.equal(state.mobileCard.updated_at,saved);
   assert.equal(state.mobileCardSaving,false);
   assert.equal(statuses.some(item=>item.message==='КАРТОЧКА СОХРАНЕНА.'),true);
   assert.equal(closeMobileCardDetail(),true);

@@ -286,8 +286,22 @@ state.pendingCardClientId='';state.pendingCardClientVehicleId='';
 state.pendingCreateClientVehicleFromCard=false;
 state.activeCard.client_id='';state.activeCard.client_vehicle_id='';
 function requireCardLinkSettled(id){assert.equal(id,'A');}
-api=async(path,options)=>{calls.push({path,options});return {card:{id:'A',updated_at:'v2'},meta:{response_mode:'compact'}};};
-const result=await persistCardPayload({title:'Changed title',description:'Changed description'});
+state.fullCardCache=new Map();
+function snapshotCardById(){return null;}
+const before='2027-01-01T00:00:00.000001Z', saved='2027-01-01T00:00:00.000002Z';
+api=async(path,options)=>{
+  calls.push({path,options});
+  return {
+    card:{id:'A',updated_at:saved,title:'Changed title',column:'todo',vehicle:'',tags:[]},
+    meta:{response_mode:'compact',changed:true,verification:{card_id:'A',updated_at:saved}},
+  };
+};
+const result=await persistCardPayload({
+  title:'Changed title',description:'Changed description',expected_updated_at:before,column:'todo',
+});
+assert.equal(state.activeCard.updated_at,saved);
+assert.equal(state.activeCard.description,'Changed description');
+assert.equal(calls[0].options.body.expected_updated_at,before);
 assert.equal(result.meta.response_mode,'compact');
 assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/update_card');
 assert.equal(calls[0].options.body.card_id,'A');

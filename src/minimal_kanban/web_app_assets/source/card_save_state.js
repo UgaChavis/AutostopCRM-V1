@@ -177,7 +177,7 @@
       const data = await api('/api/get_card?card_id=' + encodeURIComponent(checkpoint.cardId));
       if (!isCurrent()) return null;
       const card = data?.card;
-      const confirmed = card?.id === checkpoint.cardId && typeof card.updated_at === 'string' && card.updated_at.trim();
+      const confirmed = mobileCardHasRequiredFields(card) && cardSaveRevisionCurrent(card, checkpoint.cardId);
       if (!confirmed || !cardPersistPayloadMatches(card, checkpoint.payload)) {
         // A guarded update can be retried only after this read confirms the old
         // version. A changed version retains the draft and native CAS conflict.
@@ -295,7 +295,8 @@
         if (!isCurrent()) return null;
         const saved = data?.card;
         if (typeof saved?.id !== 'string' || !saved.id.trim() || saved.id !== saved.id.trim()
-            || (cardId && saved.id !== cardId) || typeof saved.updated_at !== 'string' || !saved.updated_at.trim()) {
+            || typeof saved.updated_at !== 'string' || !saved.updated_at.trim()
+            || (cardId && !cardUpdateResponseValid(data, cardId, payload, 'compact'))) {
           checkpoint.uncertain = 'card';
           throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ КАРТОЧКУ И ЕЁ ВЕРСИЮ. ЧЕРНОВИК ОСТАЛСЯ В ОКНЕ.');
         }

@@ -42,6 +42,9 @@ def functions(file_name: str, *names: str) -> str:
         dependencies.append("cardFilesApi")
     if "persistCardPayload" in names:
         dependencies.extend(_PERSIST_HELPERS)
+        dependencies.append("cardUpdateResponseValid")
+    if "cardUpdateResponseValid" in dependencies:
+        dependencies.extend(("cardSaveRevisionCurrent", "isNewerCardRevision", "cardUpdatedAtMs"))
     if "createClientForCard" in names:
         dependencies.extend(
             (

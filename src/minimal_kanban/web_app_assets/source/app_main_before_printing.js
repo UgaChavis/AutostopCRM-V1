@@ -6522,6 +6522,29 @@
       }
     }
 
+    function cardSaveRevisionCurrent(card, cardId) {
+      const version = card?.updated_at;
+      // A board refresh or a separate read can finish before an older save reply.
+      return Boolean(cardId && card?.id === cardId && typeof version === 'string'
+        && version === version.trim() && Number.isFinite(Date.parse(version))
+        && !isNewerCardRevision(snapshotCardById(cardId), card)
+        && !isNewerCardRevision(state.fullCardCache.get(cardId), card));
+    }
+
+    function cardUpdateResponseValid(data, cardId, payload, mode) {
+      const card = data?.card, meta = data?.meta, receipt = meta?.verification;
+      const previous = payload.expected_updated_at;
+      if (!previous || !cardSaveRevisionCurrent(card, cardId) || meta?.response_mode !== mode
+          || typeof meta.changed !== 'boolean' || receipt?.card_id !== cardId
+          || receipt.updated_at !== card.updated_at || card.title !== payload.title
+          || card.column !== payload.column) return false;
+      if (meta.changed ? !isNewerCardRevision(card, { updated_at: previous }) : card.updated_at !== previous) return false;
+      if (mode === 'full') return card.description === payload.description;
+      // Compact replies omit the description. A stale no-op cannot confirm an edited draft.
+      return typeof card.vehicle === 'string' && Array.isArray(card.tags)
+        && (meta.changed || state.cardInitialPayloadKey === cardModalPayloadKey(payload));
+    }
+
     function mobileCardHasRequiredFields(card) {
       const profile = card?.vehicle_profile;
       const textFields = 'make_display model_display generation_or_platform customer_phone customer_name vin registration_plate pts_series pts_number sts_series sts_number body_number chassis_number engine_code engine_model gearbox_type gearbox_model drivetrain fuel_type steering_system_type brake_front_type brake_rear_type wheel_bolt_pattern oem_notes source_summary data_completion_state raw_input_text raw_image_text image_parse_status display_name'.split(' ');
@@ -6737,7 +6760,8 @@
           : await mobileCardWrite('/api/update_card', { card_id: cardId, ...payload });
         if (!isCurrent()) return null;
         const responseCard = data?.card;
-        if (!mobileCardHasRequiredFields(responseCard) || (!isNewCard && responseCard.id !== cardId)
+        if (!mobileCardHasRequiredFields(responseCard)
+            || (!isNewCard && !cardUpdateResponseValid(data, cardId, payload, 'full'))
             || (isNewCard && !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(responseCard.id))
         ) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ КАРТОЧКУ И ЕЁ ВЕРСИЮ.');
         const markerCleared = !isNewCard || finishMobileCardCreate();

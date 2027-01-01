@@ -866,3 +866,39 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
             "card"
         ]
         self.assertEqual(card["vehicle"], "Toyota Camry")
+
+    def test_mismatched_full_update_title_keeps_mobile_draft(self):
+        card_id = self.open_existing()
+
+        def previous_title(route):
+            reply = route.fetch()
+            body = reply.json()
+            body["data"]["card"]["title"] = "SYNTHETIC MOBILE ORIGINAL"
+            route.fulfill(response=reply, json=body)
+
+        self.page.route("**/api/update_card", previous_title)
+        self.page.click("#mobileCardSaveButton")
+        self.page.wait_for_function("!state.mobileCardSaving")
+        self.assertEqual(self.page.input_value("#mobileCardTitleInput"), "SYNTHETIC MOBILE EDIT")
+        self.assertTrue(self.page.locator("#mobileCardSaveButton").is_disabled())
+        self.page.evaluate("saveMobileCardDetail()")
+        self.assertEqual(self.writes.count("update_card"), 1)
+        self.assertEqual(self.stored_card(card_id)["title"], "SYNTHETIC MOBILE EDIT")
+
+    def test_other_card_receipt_cannot_confirm_mobile_save(self):
+        card_id = self.open_existing()
+
+        def mixed(route):
+            reply = route.fetch()
+            body = reply.json()
+            body["data"]["meta"]["verification"]["card_id"] = "another-card"
+            route.fulfill(response=reply, json=body)
+
+        self.page.route("**/api/update_card", mixed)
+        self.page.click("#mobileCardSaveButton")
+        self.page.wait_for_function("!state.mobileCardSaving")
+        self.assertTrue(self.page.locator("#mobileCardSaveButton").is_disabled())
+        self.assertTrue(
+            self.page.evaluate("id => state.mobileCardWriteVerificationPending.has(id)", card_id)
+        )
+        self.assertEqual(self.writes.count("update_card"), 1)
