@@ -76,3 +76,46 @@ class DesktopRepairOrderStatusBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.row.count(), 0)
         self.page.click("#repairOrdersClosedTab")
         self.row.wait_for()
+
+    def test_reopen_uses_only_a_complete_preview_for_this_order(self):
+        self.open_card(self.card)
+        self.page.click("#repairOrderButton")
+        self.change_status("closed")
+        dialogs = []
+
+        def cancel(dialog):
+            dialogs.append(dialog.message)
+            dialog.dismiss()
+
+        self.page.on("dialog", cancel)
+        route = "**/api/preview_repair_order_reopen"
+        preview = {"card_id": self.card}
+        self.page.route(route, lambda request: request.fulfill(json={"ok": True, "data": preview}))
+
+        def preview_reopen():
+            with self.page.expect_response(route):
+                self.page.locator("#repairOrderCloseButton").click()
+            self.page.wait_for_function("!state.repairOrderMutationRequest")
+            self.assertNotIn("reopen_repair_order", self.writes)
+            self.assertEqual(self.page.evaluate("state.activeCard.repair_order.status"), "closed")
+
+        for invalid in (
+            {},
+            {"card_id": "OTHER", "payroll_reversals": []},
+            {"payroll_reversals": [{}]},
+            {"payroll_reversals": [{"amount_minor": -1}]},
+            {"payroll_reversals": [{"amount_minor": "100"}]},
+            {"payroll_reversals": [{"amount_minor": 0.5}]},
+            {"payroll_reversals": [{"amount_minor": 2**53 - 1}, {"amount_minor": 1}]},
+        ):
+            preview = {"card_id": self.card, **invalid}
+            preview_reopen()
+            self.assertEqual(dialogs, [])
+            self.assertIn("сторно", self.page.locator("#statusLine").inner_text().lower())
+
+        preview = {"card_id": self.card, "payroll_reversals": []}
+        preview_reopen()
+        self.assertIn(" 0 ₽", dialogs.pop())
+        preview["payroll_reversals"] = [{"amount_minor": 50000}, {"amount_minor": 1}]
+        preview_reopen()
+        self.assertIn("500,01 ₽", dialogs.pop())

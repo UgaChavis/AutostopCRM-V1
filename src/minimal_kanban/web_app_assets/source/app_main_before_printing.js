@@ -7664,6 +7664,29 @@
       };
     }
 
+    function repairOrderReopenQuestion(preview, cardId) {
+      const invalid = 'Не удалось проверить сумму сторно. Откройте заказ-наряд заново.';
+      if (preview?.card_id !== cardId) throw new Error(invalid);
+      const start = 'Заказ будет временно исключён из выручки. ';
+      // The API omits payroll_reversals when the operator has no payroll access.
+      if (!operatorCanAccessEmployeesCashboxes()) {
+        return start + 'Сумма сторно зарплаты скрыта. Уточните её у ответственного. Продолжить?';
+      }
+      if (!Array.isArray(preview.payroll_reversals)) throw new Error(invalid);
+      let total = 0;
+      for (const row of preview.payroll_reversals) {
+        const minor = row?.amount_minor;
+        if (!Number.isSafeInteger(minor) || minor < 0 || !Number.isSafeInteger(total + minor)) {
+          throw new Error(invalid);
+        }
+        total += minor;
+      }
+      const cents = total % 100;
+      const rubles = ((total - cents) / 100).toLocaleString('ru-RU');
+      const amount = cents ? rubles + ',' + String(cents).padStart(2, '0') : rubles;
+      return start + 'Сторно зарплаты ' + amount + ' ₽. Продолжить?';
+    }
+
     function repairOrderCardFromResponse(data, fallbackCard, cardId) {
       if (data?.card) return data.card;
       if (!data?.repair_order) return fallbackCard || null;
@@ -7884,8 +7907,7 @@
             },
           });
           if (!isCurrent()) return null;
-          const payrollTotal = (preview?.payroll_reversals || []).reduce((sum, item) => sum + Number(item.amount_minor || 0), 0) / 100;
-          if (!window.confirm('Заказ будет временно исключён из выручки. Сторно зарплаты: ' + repairOrderFormatMoney(payrollTotal) + '. Продолжить?')) return;
+          if (!window.confirm(repairOrderReopenQuestion(preview, cardId))) return;
           const reasonCode = String(window.prompt('Код причины исправления', 'other') || '').trim();
           const reasonNote = String(window.prompt('Опишите причину исправления', '') || '').trim();
           if (!reasonCode || !reasonNote) {
@@ -13325,8 +13347,7 @@
             },
           });
           if (!context.isCurrent()) return;
-          const payrollTotal = (preview?.payroll_reversals || []).reduce((sum, item) => sum + Number(item.amount_minor || 0), 0) / 100;
-          if (!window.confirm('Заказ будет временно исключён из выручки. Зарплатные начисления к сторно: ' + repairOrderFormatMoney(payrollTotal) + '. Продолжить?')) return;
+          if (!window.confirm(repairOrderReopenQuestion(preview, cardId))) return;
           const reasonCode = String(window.prompt('Код причины: executor_error, work_error, material_error, amount_error или other', 'other') || '').trim();
           const reasonNote = String(window.prompt('Опишите причину исправления', '') || '').trim();
           if (!reasonCode || !reasonNote) {

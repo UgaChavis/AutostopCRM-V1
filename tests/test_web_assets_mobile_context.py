@@ -480,7 +480,8 @@ function orderResponse(id,revision='revision'){
   Object.assign(order,{status:'open',prepayment:'0',payment_method:'cash',correction_active:false,active_correction:{},tags:[],payments:[],works:[],materials:[]});
   return {card_id:id,card:{id,updated_at:revision,repair_order:order},repair_order:order,meta:{changed:true}};
 }
-global.window={confirm(){return true;},prompt(){return 'reason';}};
+let reopenQuestion='';
+global.window={confirm(text){reopenQuestion=text;return true;},prompt(){return 'reason';}};
 """
             + definitions
             + """
@@ -592,8 +593,10 @@ global.window={confirm(){return true;},prompt(){return 'reason';}};
   const reopen=saveMobileRepairOrder();
   const preview=calls.at(-1);
   assert.equal(preview.path,'/api/preview_repair_order_reopen');
-  preview.resolve({payroll_reversals:[]});
+  preview.resolve({card_id:'J'});
   for(let i=0;i<5 && calls.at(-1)===preview;i++) await Promise.resolve();
+  assert.match(reopenQuestion,/сумма сторно зарплаты скрыта/i);
+  assert.doesNotMatch(reopenQuestion,/₽/);
   const reopenWrite=calls.at(-1);
   assert.equal(reopenWrite.path,'/api/reopen_repair_order');
   reopenWrite.reject(new Error('lost reopen response'));
