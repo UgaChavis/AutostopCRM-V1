@@ -333,6 +333,70 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
             self.page.wait_for_timeout(20)
         self.assertEqual(len(held), 1)
 
+    def test_transfer_checks_the_typed_amount_and_previews_exact_kopecks(self) -> None:
+        cashbox_id = self.open_transfer()
+        field = self.page.locator("#cashboxTransferAmountInput")
+        button = self.page.locator("#cashboxTransferConfirmButton")
+        preview = self.page.locator("#cashboxTransferPreview")
+        for invalid in ("1e3", "15руб", "12,345", "0.125", "1 23", "1.2.3", "0", "-4"):
+            with self.subTest(invalid=invalid):
+                field.fill(invalid)
+                self.assertTrue(button.is_disabled())
+                self.assertEqual(preview.locator("strong").count(), 0)
+        self.assertNotIn("create_cashbox_transfer", self.writes)
+        field.fill("1\u00a0234,56")
+        self.assertTrue(button.is_enabled())
+        rows = preview.locator(".cashbox-transfer-preview__row strong").all_text_contents()
+        self.assertEqual(rows[-1].replace("\u00a0", " "), "1 234,56 ₽")
+        button.click()
+        self.page.wait_for_function("!state.cashboxMoneyRequest")
+        self.assertEqual(self.writes.count("create_cashbox_transfer"), 1)
+        box = self.cashbox(cashbox_id)
+        self.assertEqual(box["cashbox"]["statistics"]["balance_minor"], self.balance_minor - 123456)
+
+    def test_invalid_income_and_expense_do_not_send_money_or_clear_draft(self) -> None:
+        cashbox_id = self.open_cashbox()
+        self.fill_transaction()
+        field = self.page.locator("#cashboxAmountInput")
+        for button, invalid in (("Income", "1e3"), ("Expense", "1,005")):
+            field.fill(invalid)
+            self.page.locator(f"#cashbox{button}Button").click()
+            self.finish_transaction()
+            self.assertEqual(field.input_value(), invalid)
+        self.assertNotIn("create_cash_transaction", self.writes)
+        self.assertEqual(len(self.cashbox(cashbox_id)["transactions"]), self.transaction_count)
+        field.fill("17,35")
+        self.page.locator("#cashboxExpenseButton").click()
+        self.finish_transaction()
+        self.assertEqual(self.writes.count("create_cash_transaction"), 1)
+        box = self.cashbox(cashbox_id)
+        self.assertEqual(box["cashbox"]["statistics"]["balance_minor"], self.balance_minor - 1735)
+
+    def test_mobile_income_rejects_exponents_then_saves_an_ordinary_amount(self) -> None:
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.locator('[data-mobile-view="cashboxes"]').click()
+        box_id = self.runtime.cashbox_id
+        balance = self.cashbox(box_id)["cashbox"]["statistics"]["balance_minor"]
+        self.page.locator(f'[data-mobile-cashbox-id="{box_id}"]').click()
+        self.page.wait_for_function(
+            "!state.cashboxesLoadController && state.activeCashbox?.cashbox?.updated_at"
+        )
+        self.page.locator("#mobileCashboxIncomeButton").click()
+        field = self.page.locator("#mobileCashboxAmountInput")
+        submit = self.page.locator("#mobileCashboxSubmitButton")
+        field.fill("1e3")
+        submit.click()
+        self.page.wait_for_function("!els.mobileCashboxSubmitButton.disabled")
+        self.assertNotIn("create_cash_transaction", self.writes)
+        self.assertEqual(field.input_value(), "1e3")
+        field.fill("1\u202f234,56")
+        submit.click()
+        self.page.wait_for_function("!state.cashboxMoneyRequest && !state.mobileCashboxAction")
+        self.assertEqual(self.writes.count("create_cash_transaction"), 1)
+        box = self.cashbox(box_id)
+        self.assertEqual(box["cashbox"]["statistics"]["balance_minor"], balance + 123456)
+
     def test_uncommitted_income_retry_keeps_the_original_native_revision_guard(self) -> None:
         cashbox_id = self.open_cashbox()
         self.fill_transaction()

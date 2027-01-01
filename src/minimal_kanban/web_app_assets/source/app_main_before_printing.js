@@ -435,7 +435,6 @@
         refreshCashboxesAfterMoneyMutation,
         renderMobileCashboxes,
         requireEmployeesCashboxesAccess,
-        repairOrderParseNumber,
       };
       if (name !== 'auxiliary') return {};
       return {

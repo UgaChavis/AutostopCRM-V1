@@ -17,11 +17,8 @@
         setStatus('СНАЧАЛА ВЫБЕРИТЕ КАССУ.', true);
         return;
       }
-      const amount = String(els.cashboxAmountInput.value || '').trim();
-      if (!amount) {
-        setStatus('УКАЖИТЕ СУММУ.', true);
-        return;
-      }
+      const amount = readCashboxAmount(els.cashboxAmountInput);
+      if (!amount) return;
       const normalizedDirection = direction === 'expense' ? 'expense' : 'income';
       const note = String(els.cashboxNoteInput.value || '').trim();
       if (normalizedDirection === 'expense' && !cashboxExpenseNoteIsValid(note)) {

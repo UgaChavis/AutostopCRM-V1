@@ -124,7 +124,6 @@ _CASHBOX_OPS_SHARED_NAMES = (
     "refreshCashboxesAfterMoneyMutation",
     "renderMobileCashboxes",
     "requireEmployeesCashboxesAccess",
-    "repairOrderParseNumber",
 )
 
 

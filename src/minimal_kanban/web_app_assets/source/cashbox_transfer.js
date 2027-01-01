@@ -36,16 +36,18 @@
     }
 
     function cashboxTransferAmountMinor() {
-      const parsed = repairOrderParseNumber(els.cashboxTransferAmountInput?.value ?? state.cashboxTransferDraft?.amount ?? '');
-      if (parsed === null || parsed <= 0) return null;
-      return Math.round(parsed * 100);
+      const amount = els.cashboxTransferAmountInput?.value ?? state.cashboxTransferDraft?.amount;
+      return parseCashboxAmount(amount)?.minor ?? null;
     }
 
     function renderCashboxTransferBalanceRow(label, amountMinor) {
+      const display = amountMinor % 100
+        ? (amountMinor / 100).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽'
+        : cashboxFormatMinorAmount(amountMinor);
       const sign = cashboxBalanceSign(amountMinor);
       return '<div class="cashbox-transfer-preview__row">'
         + '<span>' + escapeHtml(label) + '</span>'
-        + '<strong class="cashbox-transfer-preview__amount" data-balance-sign="' + escapeHtml(sign) + '">' + escapeHtml(cashboxFormatMinorAmount(amountMinor)) + '</strong>'
+        + '<strong class="cashbox-transfer-preview__amount" data-balance-sign="' + escapeHtml(sign) + '">' + escapeHtml(display) + '</strong>'
         + '</div>';
     }
 
@@ -57,7 +59,7 @@
         return;
       }
       if (amountMinor === null) {
-        els.cashboxTransferPreview.innerHTML = '<div class="cashbox-transfer-preview__label">Введите сумму, чтобы увидеть баланс до и после.</div>';
+        els.cashboxTransferPreview.innerHTML = '<div class="cashbox-transfer-preview__label">' + escapeHtml(cashboxAmountHint) + '</div>';
         return;
       }
       const sourceBefore = cashboxBalanceMinor(sourceCashbox);
@@ -122,11 +124,8 @@
         setStatus('УКАЖИТЕ КАССУ ДЛЯ ПЕРЕМЕЩЕНИЯ.', true);
         return;
       }
-      const amount = String(els.cashboxTransferAmountInput?.value || '').trim();
-      if (!amount) {
-        setStatus('УКАЖИТЕ СУММУ.', true);
-        return;
-      }
+      const amount = readCashboxAmount(els.cashboxTransferAmountInput);
+      if (!amount) return;
       return runCashboxMoneyMutation('/api/create_cashbox_transfer', {
         from_cashbox_id: sourceCashbox.id,
         to_cashbox_id: targetCashbox.id,
