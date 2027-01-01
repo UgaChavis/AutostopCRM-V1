@@ -11494,7 +11494,7 @@
       const basePaidCard = repairOrderCardPaymentsValue(normalizedPayments);
       const basePaidNoncash = repairOrderCashlessPaymentsValue(normalizedPayments);
       const baseRemaining = repairOrderRoundMoney(Math.max(normalizedBaseTotal - basePaidCash - basePaidCard - basePaidNoncash, 0));
-      const taxesAndFees = repairOrderRoundMoney(basePaidNoncash * repairOrderTaxRate('cashless'));
+      const taxesAndFees = repairOrderRowMoney(basePaidNoncash, repairOrderTaxRate('cashless'));
       const totalPaid = repairOrderRoundMoney(basePaidCash + basePaidCard + basePaidNoncash);
       const cashDue = repairOrderRoundMoney(Math.max(normalizedBaseTotal + taxesAndFees - totalPaid, 0));
       return {

@@ -174,6 +174,44 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
             rows.first.locator('[data-mobile-repair-row-field="name"]').evaluate("f=>f.readOnly")
         )
 
+    def test_desktop_cashless_half_kopeck_keeps_unpaid_balance(self):
+        self.check_cashless_balance(mobile=False)
+
+    def test_mobile_cashless_half_kopeck_keeps_unpaid_balance(self):
+        self.check_cashless_balance(mobile=True)
+
+    def check_cashless_balance(self, *, mobile):
+        cashbox = self.runtime.service.create_cashbox(
+            {"name": "Безналичный " + ("M" if mobile else "D"), "actor_name": "ADMIN"}
+        )["cashbox"]
+        card = self.make_order(
+            {
+                "works": [{"name": "SYNTHETIC", "quantity": "1", "price": "850.09"}],
+                "payments": [{"cashbox_id": cashbox["id"], "amount": "1000.10"}],
+            }
+        )
+        stored = self.stored_card(card)["repair_order"]
+        self.assertEqual(stored["taxes_total"], "150.02")
+        self.assertEqual(stored["due_total"], "0.01")
+        self.open_order_for_edit(card, mobile=mobile)
+        if mobile:
+            due = self.page.locator(
+                "#mobileRepairOrderTotals .mobile-repair-order-total--grand strong"
+            )
+            self.assertEqual(due.text_content(), "0,01 ₽")
+        else:
+            self.assertEqual(
+                self.page.locator('[data-repair-order-total="taxes"]').first.text_content(),
+                "150,02 ₽",
+            )
+            self.assertEqual(
+                self.page.locator('[data-repair-order-total="cash_due"]').first.text_content(),
+                "0,01 ₽",
+            )
+            self.assertTrue(self.page.locator("#repairOrderCloseButton").is_disabled())
+        self.assertNotIn("update_repair_order", self.writes)
+        self.assertNotIn("set_repair_order_status", self.writes)
+
     def test_desktop_load_recalculate_and_save(self):
         card = self.make_order()
         self.open_order_for_edit(card, mobile=False)
