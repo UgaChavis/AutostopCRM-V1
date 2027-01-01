@@ -29,11 +29,12 @@ class CardZeroMileageBrowserTests(UiBrowserTestCase):
 
         self.page.locator("[data-create-in]").first.click()
         self.page.locator("#cardTitle").fill("SYNTHETIC ZERO NEW")
+        requests = self.watch_card_creations()
         self.assert_zero_rejected(field, self.page.locator("#saveCardButton"), "create_card")
         field.fill("")
         self.page.locator("#saveCardButton").click()
         self.finish_save()
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assert_receipt_checks(requests, 1)
 
     def test_mobile_create_and_update_keep_zero_until_corrected(self):
         card = self.create_card("SYNTHETIC MOBILE ORIGINAL")

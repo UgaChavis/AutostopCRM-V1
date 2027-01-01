@@ -181,11 +181,11 @@ class VehicleDisplayIdentityBrowserTests(UiBrowserTestCase):
             "client => applyClientSuggestionToVehicleProfile(client)",
             self.runtime.service.get_client({"client_id": self.runtime.client_id})["client"],
         )
-        count = []
+        requests = []
 
         def reject_once(route):
-            count.append(1)
-            if len(count) == 1:
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
                 route.fulfill(
                     status=422,
                     json={
@@ -211,7 +211,8 @@ class VehicleDisplayIdentityBrowserTests(UiBrowserTestCase):
         self.finish_save()
         self.assertEqual(created.value.status, 200)
         self.assertFalse(self.page.locator("#cardModal").is_visible())
-        self.assertEqual(len(count), 2)
+        self.assert_receipt_checks(requests[:1], 0)
+        self.assert_receipt_checks(requests[1:], 1)
         self.assertEqual(self.writes.count("update_card"), 0)
         self.assertEqual(self.writes.count("link_card_to_client"), 0)
         confirmed = [

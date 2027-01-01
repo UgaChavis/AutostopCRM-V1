@@ -184,7 +184,7 @@ class CardVehicleTextGuardBrowserTests(UiBrowserTestCase):
         saved = self.stored_card(saved_id)
         self.assertEqual(saved["title"], title_text)
         self.assertEqual(saved["vehicle"], " ".join(vehicle_text.split()))
-        if mobile and not existing:
+        if not existing:
             self.assert_receipt_checks(requests, 1)
         else:
             self.assertEqual(self.writes.count(method), 1)

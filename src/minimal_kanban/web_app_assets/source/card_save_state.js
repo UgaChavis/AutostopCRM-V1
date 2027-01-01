@@ -194,7 +194,7 @@
       return { key, createBody: { ...JSON.parse(key), idempotency_key: 'ui-card-' + entropy.join('-') } };
     }
 
-    async function requestCardCreation(attempt, checking, isCurrent, verifyByReceipt = false) {
+    async function requestCardCreation(attempt, checking, isCurrent) {
       const body = attempt.createBody;
       const lookup = { ...body, receipt_only: true };
       const request = checking ? lookup : body;
@@ -215,15 +215,14 @@
           : card.client_vehicle_id === (body.client_vehicle_id || ''));
       if ((checking && response?.replayed !== true) || !matches(created)
           || attempt.cardId !== created.id) throw new Error();
-      // A mobile draft has no client link. Bind its initial ID to the receipt
-      // even if another card has identical fields. A lookup already supplies
-      // this binding on recovery, so verify that reply with a fresh ID read.
-      const byReceipt = verifyByReceipt && !checking;
-      const current = byReceipt
-        ? await cardPersistWrite('/api/create_card', lookup)
-        : await api('/api/get_card?card_id=' + encodeURIComponent(created.id));
+      // A read by the returned ID alone could confirm a different, identical
+      // card. Bind the initial ID to the original receipt before allowing any
+      // dependent write. Recovery already has the receipt, so refresh by ID.
+      const current = checking
+        ? await api('/api/get_card?card_id=' + encodeURIComponent(created.id))
+        : await cardPersistWrite('/api/create_card', lookup);
       if (!isCurrent()) return null;
-      if ((byReceipt && current?.replayed !== true) || !matches(current?.card) || current.card.id !== created.id
+      if ((!checking && current?.replayed !== true) || !matches(current?.card) || current.card.id !== created.id
           || current.card.client_vehicle_id !== created.client_vehicle_id
           || current.card.updated_at !== created.updated_at) throw new Error();
       return current;

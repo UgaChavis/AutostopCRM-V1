@@ -452,6 +452,7 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.page.evaluate(
             "client => applyClientSuggestionToVehicleProfile(client,client.vehicles[0])", client
         )
+        requests = self.watch_card_creations()
         with self.page.expect_response("**/api/create_card") as created:
             self.page.locator("#saveCardButton").click()
         self.finish_save()
@@ -465,7 +466,7 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assertEqual(card["client_id"], client["id"])
         self.assertEqual(card["client_vehicle_id"], vehicle["id"])
         self.assertFalse(self.page.locator("#cardModal").is_visible())
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assert_receipt_checks(requests, 1)
         self.assertEqual(self.writes.count("update_card"), 0)
         self.assertEqual(self.writes.count("link_card_to_client"), 0)
 
@@ -482,12 +483,15 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         seen = []
 
         def wrong_card(route):
+            if not route.request.post_data_json.get("receipt_only") or seen:
+                return route.continue_()
             reply = route.fetch().json()
             seen.append(reply["data"]["card"]["id"])
             reply["data"]["card"]["id"] = "other-card"
             route.fulfill(json=reply)
 
-        self.page.route("**/api/get_card?card_id=*", wrong_card, times=1)
+        requests = self.watch_card_creations()
+        self.page.route("**/api/create_card", wrong_card)
         with self.page.expect_response("**/api/create_card") as original:
             self.page.locator("#saveCardButton").click()
         self.finish_save()
@@ -497,7 +501,11 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         card = original.value.json()["data"]["card"]
         self.assertTrue(card["client_vehicle_id"])
         self.assertEqual(seen, [card["id"]])
-        with self.page.expect_request("**/api/create_card") as check:
+        self.assert_receipt_checks(requests, 1)
+        with (
+            self.page.expect_request("**/api/get_card?card_id=" + card["id"]),
+            self.page.expect_request("**/api/create_card") as check,
+        ):
             self.page.locator("#saveCardButton").click()
         self.finish_save()
         self.assert_card_closed()
@@ -505,6 +513,7 @@ class CardSaveBrowserTests(UiBrowserTestCase):
             check.value.post_data_json,
             original.value.request.post_data_json | {"receipt_only": True},
         )
+        self.assert_receipt_checks(requests, 2)
         vehicles = service.get_client({"client_id": client["id"]})["client"]["vehicles"]
         self.assertEqual([v["id"] for v in vehicles], [card["client_vehicle_id"]])
         self.assertNotIn("link_card_to_client", self.writes)
@@ -710,3 +719,77 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assert_card_closed()
         self.assertEqual(self.writes.count("update_card"), 1)
         self.assertEqual(reads, [])
+
+    def replace_initial_create_reply(self, other_id):
+        saved = []
+
+        def reply(route):
+            payload = route.fetch().json()
+            card = payload["data"]["card"]
+            saved.append(card["id"])
+            other = self.runtime.service.get_card({"card_id": other_id})["card"]
+            for field in ("title", "column", "description", "client_id", "client_vehicle_id"):
+                self.assertEqual(card[field], other[field])
+            self.assertNotEqual(card["id"], other_id)
+            payload["data"]["card"] = other
+            route.fulfill(json=payload)
+
+        self.page.route("**/api/create_card", reply, times=1)
+        return saved
+
+    def test_matching_existing_card_cannot_confirm_an_unlinked_create(self):
+        title = "Synthetic identical draft"
+        other = self.create_card(title, description="Do not replace this draft")
+        self.start_unlinked_creation(title)
+        requests = self.watch_card_creations()
+        saved = self.replace_initial_create_reply(other)
+
+        for checks in (1, 2):
+            self.save_unlinked_creation()
+            self.assert_card_open()
+            self.assertFalse(self.page.evaluate("state.editingId"))
+            self.assertEqual(self.page.locator("#cardTitle").input_value(), title)
+            self.assertEqual(
+                self.page.locator("#cardDescriptionEditor").inner_text(),
+                "Do not replace this draft",
+            )
+            self.assert_receipt_checks(requests, checks)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(self.stored_card(saved[0])["title"], title)
+        self.assertNotIn("update_card", self.writes)
+
+    def test_order_cannot_target_an_identical_card_of_the_same_client(self):
+        service = self.runtime.service
+        title = "Synthetic identical linked order"
+        client_id = service.create_client({"display_name": "Synthetic receipt"})["client"]["id"]
+        vehicle = service.upsert_client_vehicle(
+            {
+                "client_id": client_id,
+                "vehicle": {"vehicle": "Synthetic sedan", "license_plate": "A123AA"},
+            }
+        )["vehicle"]
+        other = self.create_card(title, client_id=client_id, client_vehicle_id=vehicle["id"])
+        client = service.get_client({"client_id": client_id})["client"]
+        self.load_board()
+        self.page.locator("[data-create-in]").first.click()
+        self.page.locator("#cardTitle").fill(title)
+        self.page.evaluate("c => applyClientSuggestionToVehicleProfile(c,c.vehicles[0])", client)
+        self.page.locator("#repairOrderButton").click()
+        self.page.locator("#repairOrderModal.is-open").wait_for()
+        self.page.locator("#repairOrderClient").fill("SYNTHETIC ORDER DRAFT")
+        before = self.stored_card(other)["updated_at"]
+        requests = self.watch_card_creations()
+        saved = self.replace_initial_create_reply(other)
+
+        for checks in (1, 2):
+            self.page.locator("#repairOrderSaveButton").click()
+            self.page.wait_for_function("!state.repairOrderSaveInFlight")
+            self.assertNotIn("update_repair_order", self.writes)
+            self.assertFalse(self.page.evaluate("state.editingId"))
+            self.assertEqual(
+                self.page.locator("#repairOrderClient").input_value(), "SYNTHETIC ORDER DRAFT"
+            )
+            self.assert_receipt_checks(requests, checks)
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(self.stored_card(other)["updated_at"], before)
+        self.assertEqual(self.stored_card(saved[0])["client_vehicle_id"], vehicle["id"])

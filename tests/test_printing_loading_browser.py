@@ -237,19 +237,27 @@ class PrintingLoadingBrowserTests(unittest.TestCase):
         from playwright.sync_api import expect
 
         self.page.evaluate("closeCardModal(); openCardModal(null);")
-        self.page.locator("#cardTitle").fill("Synthetic unsaved print shell")
+        title = "Synthetic unsaved print shell"
+        self.page.locator("#cardTitle").fill(title)
         self.page.evaluate("openRepairOrderModal()")
-        created = []
-        self.page.on(
-            "request",
-            lambda request: (
-                created.append(request.url) if request.url.endswith("/api/create_card") else None
-            ),
-        )
+        requests = []
+
+        def observe(request):
+            if request.method == "POST" and request.url.endswith("/api/create_card"):
+                requests.append(request.post_data_json)
+
+        self.page.on("request", observe)
         self.page.locator("#repairOrderPrintButton").click()
         self.wait_load_state("ready")
-        self.assertEqual(len(created), 1)
-        self.assertTrue(self.page.evaluate("Boolean(state.editingId)"))
+        self.assertEqual(len(requests), 2)
+        create, receipt = requests
+        self.assertTrue(create.get("idempotency_key"))
+        self.assertNotIn("receipt_only", create)
+        self.assertEqual(receipt, create | {"receipt_only": True})
+        card_id = self.page.evaluate("state.editingId")
+        self.assertTrue(card_id)
+        cards = self.runtime.service.get_cards()["cards"]
+        self.assertEqual([c["id"] for c in cards if c["title"] == title], [card_id])
         self.assertGreater(
             self.page.locator("#repairOrderPrintDocuments [data-print-document]").count(), 0
         )
@@ -259,7 +267,7 @@ class PrintingLoadingBrowserTests(unittest.TestCase):
             .locator("section.doc-section")
             .filter(has_text="Какой ремонт необходимо выполнить?")
         )
-        expect(section.locator(".doc-note")).to_have_text("Synthetic unsaved print shell")
+        expect(section.locator(".doc-note")).to_have_text(title)
         self.assertEqual(self.errors, [])
 
     def test_acceptance_act_prints_saved_card_short_essence(self) -> None:

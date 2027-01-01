@@ -386,9 +386,23 @@ async function loadInventoryItems(){return {items:[]};}function repairOrderCardR
 function mobileCardHasRequiredFields(card){return Boolean(card?.id && card.updated_at);}
 state.fullCardCache=new Map();
 function snapshotCardById(){return null;}
-api=async function(path,options){calls.push({path,options});return path==='/api/write_off_inventory_item'?inventoryMaterialResponse('created-A'):{card:{id:'created-A',title:'draft',client_id:'client-A',client_vehicle_id:'',created_at:'2027-01-01T00:00:01Z',updated_at:'2027-01-01T00:00:01Z'}};};
+const created={id:'created-A',title:'draft',client_id:'client-A',client_vehicle_id:'',created_at:'2027-01-01T00:00:01Z',updated_at:'2027-01-01T00:00:01Z'};
+let wrong=true;
+api=async function(path,options){
+  calls.push({path,options});
+  if(path==='/api/write_off_inventory_item')return inventoryMaterialResponse('created-A');
+  if(options?.body?.receipt_only)return {card:created,replayed:true};
+  return {card:wrong?{...created,id:'other-A'}:created};
+};
 await writeOffInventoryItem();
-assert.deepEqual(calls.map(call=>call.path),['/api/create_card','/api/get_card?card_id=created-A','/api/write_off_inventory_item']);
+assert.deepEqual(calls.map(call=>call.path),['/api/create_card','/api/create_card']);
+assert.deepEqual(calls[1].options.body,{...calls[0].options.body,receipt_only:true});
+assert.equal(state.editingId,null);assert.equal(state.inventoryMaterialSaving,false);
+// Simulate a separate editor after the failed attempt.
+wrong=false;calls.length=0;state.cardPersistCheckpoint=null;
+await writeOffInventoryItem();
+assert.deepEqual(calls.map(call=>call.path),['/api/create_card','/api/create_card','/api/write_off_inventory_item']);
+assert.deepEqual(calls[1].options.body,{...calls[0].options.body,receipt_only:true});
 assert.equal(calls[0].options.body.client_id,'client-A');assert.equal(calls[0].options.body.expected_client_updated_at,'v1');
 assert.equal(calls[2].options.body.card_id,'created-A');
 assert.equal(calls[2].options.body.actor_name,'actor-A');assert.equal(state.inventoryMaterialSaving,false);

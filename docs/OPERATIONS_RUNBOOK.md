@@ -753,11 +753,13 @@ reconciliation finish. Never replay a payment to clear a warning.
 
 ### Creating a card in a browser
 
-The desktop editor requests a receipt for each new card, including cards
-without a selected client. It verifies the returned card by ID before closing
-or allowing dependent actions such as an inventory issue. When you select a
-client, the same request includes the client, vehicle and original client
-version. On a version conflict, refresh the selection and review the draft.
+Both editors verify the returned card ID and revision against the original
+creation receipt, including cards without a selected client. The first POST
+creates the card. The second uses the same key and payload with
+`receipt_only: true` and only reads the receipt. The desktop editor waits
+for confirmation before closing, saving a repair order or issuing stock.
+A selected client, vehicle and original client version travel with the request.
+On a version conflict, refresh the selection and review the draft.
 
 If the response is lost, keep the same draft open. Pressing Save again with
 unchanged inputs checks the original receipt using `receipt_only` and reads
@@ -766,8 +768,7 @@ Do not repeat the business operation. The receipt key belongs to the open
 editor. After closing or reloading, verify the previous outcome before starting
 a fresh draft. A matching title alone cannot identify the saved card.
 
-The mobile editor verifies the returned ID and revision against the original
-receipt before opening the new card. On an uncertain outcome the button changes
+On mobile, the card opens after confirmation. On an uncertain outcome the button changes
 to `ПРОВ.`. With the same draft this checks the existing receipt and reads the
 card by ID. It cannot create another card. A changed draft, missing receipt or
 intervening edit requires review. Only the pending flag survives a page reload.

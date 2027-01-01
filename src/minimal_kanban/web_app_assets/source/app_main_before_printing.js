@@ -6788,7 +6788,7 @@
           if (error) return setStatus(error, true);
         } else if (!await requireCardLinkSettled(cardId, isCurrent) || !isCurrent()) return null;
         const data = isNewCard
-          ? await guard.requestCardCreation(state.mobileCardCreateAttempt, checking, isCurrent, true)
+          ? await guard.requestCardCreation(state.mobileCardCreateAttempt, checking, isCurrent)
           : await mobileCardWrite('/api/update_card', { card_id: cardId, ...payload });
         if (!isCurrent()) return null;
         const responseCard = data?.card;

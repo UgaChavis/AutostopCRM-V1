@@ -112,6 +112,7 @@ class ClientsCreationBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.stored_card(card_id)["client_id"])
 
     def test_unsaved_card_vehicle_failure_retries_vehicle_not_client(self) -> None:
+        requests = self.watch_card_creations()
         self.open_creation("Client vehicle retry once", saved_card=False)
         self.page.route("**/api/upsert_client_vehicle", self.fail_stage)
         self.save_client()
@@ -124,7 +125,7 @@ class ClientsCreationBrowserTests(UiBrowserTestCase):
         self.page.locator("#saveCardButton").click()
         self.finish_save()
         self.assert_card_closed()
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assert_receipt_checks(requests, 1)
 
     def test_link_result_preserves_unsaved_card_text(self) -> None:
         card_id = self.open_creation("Client link retains card draft")
