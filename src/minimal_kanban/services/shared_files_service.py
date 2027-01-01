@@ -205,60 +205,73 @@ class SharedFilesService:
             return {"file": self._public_file_dict(item), "storage": self._storage_payload(files)}
 
     def upload_shared_file_from_local_path(self, payload: dict | None = None) -> dict:
-        payload = payload or {}
-        actor_name, source = self._audit_identity(payload)
+        result = self.upload_shared_files_from_local_paths([payload or {}])
+        return {"file": result["files"][0], "storage": result["storage"]}
+
+    def upload_shared_files_from_local_paths(self, payloads: list[dict]) -> dict:
+        """Publish all local files from one paste in a single index replacement."""
+        with self._locked_files(write=True) as files:
+            prepared = [self._prepare_local_upload(payload) for payload in payloads]
+            items = [item for _, item in prepared]
+            remaining = self._ensure_storage_capacity(files, sum(item.size_bytes for item in items))
+            files.extend(items)
+            index_text = self._index_payload_text(files)
+            targets = []
+            try:
+                for source_path, item in prepared:
+                    target = self._storage_path(item.stored_name)
+                    targets.append(target)
+                    copied_size = self._copy_file_atomic(
+                        source_path, target, max_bytes=min(self._max_upload_bytes, remaining)
+                    )
+                    remaining -= copied_size
+                    if copied_size != item.size_bytes:
+                        item.size_bytes = copied_size
+                        index_text = None
+                self._ensure_storage_capacity(files, 0)
+                self._write_index(files, payload_text=index_text)
+            except Exception:
+                for target in targets:
+                    self._cleanup_unreferenced_file(target)
+                raise
+            for payload, item in zip(payloads, items, strict=True):
+                actor_name, source = self._audit_identity(payload)
+                self._audit(
+                    "shared_file_uploaded",
+                    actor_name=actor_name,
+                    source=source,
+                    file_id=item.id,
+                    file_name=item.original_name,
+                    size_bytes=item.size_bytes,
+                )
+            return {
+                "files": [self._public_file_dict(item) for item in items],
+                "storage": self._storage_payload(files),
+            }
+
+    def _prepare_local_upload(self, payload: dict) -> tuple[Path, SharedFile]:
         source_path = self._validated_source_path(payload.get("path"))
         file_name = self._validated_file_name(payload.get("file_name") or source_path.name)
         mime_type = _normalize_mime_type(payload.get("mime_type")) or (
             mimetypes.guess_type(file_name)[0] or "application/octet-stream"
         )
-        x = _normalize_position(payload.get("x"))
-        y = _normalize_position(payload.get("y"))
         source_size = source_path.stat().st_size
         self._ensure_single_upload_size(source_size, field="path")
-        with self._locked_files(write=True) as files:
-            self._ensure_storage_capacity(files, source_size)
-            copy_limit = self._copy_capacity_limit(files)
-            file_id = str(uuid4())
-            stored_name = self._unique_stored_name(file_id, PurePath(file_name).suffix)
-            file_path = self._storage_path(stored_name)
-            now = _utc_now_iso()
-            item = SharedFile(
-                id=file_id,
-                original_name=file_name,
-                stored_name=stored_name,
-                extension=_normalized_extension(PurePath(file_name).suffix),
-                size_bytes=source_size,
-                created_at=now,
-                updated_at=now,
-                x=x,
-                y=y,
-                mime_type=mime_type,
-            )
-            files.append(item)
-            index_text = self._index_payload_text(files)
-            try:
-                copied_size = self._copy_file_atomic(
-                    source_path,
-                    file_path,
-                    max_bytes=copy_limit,
-                )
-                item.size_bytes = copied_size
-                if copied_size != source_size:
-                    index_text = self._index_payload_text(files)
-                self._write_index(files, payload_text=index_text)
-            except Exception:
-                self._cleanup_unreferenced_file(file_path)
-                raise
-            self._audit(
-                "shared_file_uploaded",
-                actor_name=actor_name,
-                source=source,
-                file_id=file_id,
-                file_name=file_name,
-                size_bytes=source_size,
-            )
-            return {"file": self._public_file_dict(item), "storage": self._storage_payload(files)}
+        file_id = str(uuid4())
+        extension = PurePath(file_name).suffix
+        now = _utc_now_iso()
+        return source_path, SharedFile(
+            id=file_id,
+            original_name=file_name,
+            stored_name=self._unique_stored_name(file_id, extension),
+            extension=_normalized_extension(extension),
+            size_bytes=source_size,
+            created_at=now,
+            updated_at=now,
+            x=_normalize_position(payload.get("x")),
+            y=_normalize_position(payload.get("y")),
+            mime_type=mime_type,
+        )
 
     def rename_shared_file(self, payload: dict | None = None) -> dict:
         payload = payload or {}
@@ -532,10 +545,9 @@ class SharedFilesService:
                 },
             )
 
-    def _ensure_storage_capacity(self, files: list[SharedFile], additional_bytes: int) -> None:
+    def _ensure_storage_capacity(self, files: list[SharedFile], additional_bytes: int) -> int:
         used = self._used_bytes(files)
-        incoming_bytes = _normalize_byte_count(additional_bytes)
-        if used + incoming_bytes > self._storage_limit_bytes:
+        if used + additional_bytes > self._storage_limit_bytes:
             raise ServiceError(
                 "storage_limit_exceeded",
                 "Общее хранилище файлов заполнено.",
@@ -543,9 +555,10 @@ class SharedFilesService:
                 details={
                     "used_bytes": used,
                     "limit_bytes": self._storage_limit_bytes,
-                    "incoming_bytes": incoming_bytes,
+                    "incoming_bytes": additional_bytes,
                 },
             )
+        return self._storage_limit_bytes - used
 
     def _find_file(self, files: list[SharedFile], file_id: Any) -> SharedFile:
         normalized_id = str(file_id or "").strip()

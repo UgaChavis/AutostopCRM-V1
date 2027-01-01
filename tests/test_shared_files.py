@@ -897,6 +897,93 @@ class SharedFilesApiTests(unittest.TestCase):
         payload = json.loads(raised.exception.read().decode("utf-8"))
         self.assertEqual(payload["error"]["code"], "validation_error")
 
+    def clipboard_group(self, *sizes: int) -> None:
+        self.clipboard_paths = []
+        for index, size in enumerate(sizes):
+            source = self.base_dir / f"clipboard-{index}.txt"
+            source.write_bytes(bytes([index + 1]) * size)
+            self.clipboard_paths.append(source)
+
+    def test_clipboard_quota_rejection_is_atomic_and_can_be_corrected(self) -> None:
+        shared = self.shared_files
+        kept = shared.upload_shared_file({"file_name": "kept.txt", "content_base64": b64(b"keep")})[
+            "file"
+        ]
+        before = shared.index_file.read_bytes()
+        current = set(shared.storage_dir.iterdir())
+        self.clipboard_group(8, 245)
+        for _ in range(2):
+            status, reply = self.request("/api/paste_shared_files_from_clipboard", {})
+            self.assertEqual(status, 409)
+            self.assertEqual(reply["error"]["code"], "storage_limit_exceeded")
+            self.assertEqual(shared.index_file.read_bytes(), before)
+            self.assertEqual(set(shared.storage_dir.iterdir()), current)
+        self.clipboard_group(8, 244)
+        status, reply = self.request("/api/paste_shared_files_from_clipboard", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(reply["data"]["storage"]["remaining_bytes"], 0)
+        self.assertEqual(len(reply["data"]["files"]), 2)
+        self.assertEqual(shared.get_shared_file_download(kept["id"])[0].read_bytes(), b"keep")
+
+    def test_clipboard_group_publishes_one_index_with_order_and_positions(self) -> None:
+        self.clipboard_group(*range(1, 10))
+        shared = self.shared_files
+        with patch.object(shared, "_write_index", wraps=shared._write_index) as publish:
+            status, reply = self.request(
+                "/api/paste_shared_files_from_clipboard", {"x": 40, "y": 72}
+            )
+        self.assertEqual(status, 200)
+        self.assertEqual(publish.call_count, 1)
+        self.assertEqual(reply["data"]["storage"]["used_bytes"], 45)
+        entries = reply["data"]["files"]
+        self.assertEqual(len(entries), 9)
+        for index, file in enumerate(entries):
+            source = self.clipboard_paths[index]
+            stored, _ = shared.get_shared_file_download(file["id"])
+            self.assertEqual(stored.read_bytes(), source.read_bytes())
+            self.assertEqual(file["original_name"], source.name)
+            self.assertEqual(file["x"], 40 + index % 7 * 116)
+            self.assertEqual(file["y"], 72 + index // 7 * 126)
+
+    def test_clipboard_copy_failure_cleans_every_new_file(self) -> None:
+        shared = self.shared_files
+        self.clipboard_group(6, 7, 8)
+        before = shared.index_file.read_bytes()
+        copy = shared._copy_file_atomic
+
+        def interrupted(source, target, *, max_bytes):
+            result = copy(source, target, max_bytes=max_bytes)
+            if source == self.clipboard_paths[1]:
+                raise ServiceError("validation_error", "Synthetic interruption")
+            return result
+
+        with patch.object(shared, "_copy_file_atomic", side_effect=interrupted):
+            status, reply = self.request("/api/paste_shared_files_from_clipboard", {})
+        self.assertEqual(status, 400)
+        self.assertEqual(reply["error"]["code"], "validation_error")
+        self.assertEqual(shared.index_file.read_bytes(), before)
+        self.assertEqual(list(shared.storage_dir.iterdir()), [])
+
+    def test_clipboard_late_error_keeps_all_committed_bytes(self) -> None:
+        self.clipboard_group(8, 7)
+        shared = self.shared_files
+        write = shared._write_index
+
+        def late_error(*args, **kwargs):
+            write(*args, **kwargs)
+            raise OSError("Synthetic reply lost after publication")
+
+        with patch.object(shared, "_write_index", side_effect=late_error):
+            status, _ = self.request("/api/paste_shared_files_from_clipboard", {})
+        self.assertEqual(status, 500)
+        entries = shared.list_shared_files()["files"]
+        self.assertEqual(len(entries), 2)
+        for item in entries:
+            path, _ = shared.get_shared_file_download(item["id"])
+            self.assertEqual(
+                path.read_bytes(), (self.base_dir / item["original_name"]).read_bytes()
+            )
+
     def test_shared_files_api_pastes_files_from_system_clipboard_provider(self) -> None:
         source = self.base_dir / "clipboard invoice.txt"
         source.write_bytes(b"clipboard body")

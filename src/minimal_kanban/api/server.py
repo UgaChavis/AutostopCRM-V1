@@ -2345,10 +2345,8 @@ class ApiServer:
                 )
             base_x = _shared_file_clipboard_position(payload.get("x"))
             base_y = _shared_file_clipboard_position(payload.get("y"))
-            files: list[dict] = []
-            storage: dict | None = None
-            for index, file_path in enumerate(file_paths):
-                uploaded = shared_files_service.upload_shared_file_from_local_path(
+            return shared_files_service.upload_shared_files_from_local_paths(
+                [
                     {
                         "path": str(file_path),
                         "actor_name": payload.get("actor_name"),
@@ -2356,13 +2354,9 @@ class ApiServer:
                         "x": base_x + (index % 7) * 116,
                         "y": base_y + (index // 7) * 126,
                     }
-                )
-                files.append(uploaded["file"])
-                storage = uploaded.get("storage")
-            return {
-                "files": files,
-                "storage": storage or shared_files_service.list_shared_files({})["storage"],
-            }
+                    for index, file_path in enumerate(file_paths)
+                ]
+            )
 
         service_routes = build_service_routes(
             service,
