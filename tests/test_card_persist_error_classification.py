@@ -15,21 +15,19 @@ class CardPersistErrorClassificationTests(unittest.TestCase):
             source
             + r"""
 const assert = require('node:assert/strict');
-const window = globalThis;
+const window = {setTimeout, clearTimeout, crypto: require('node:crypto').webcrypto};
 const state = {
   viewerStateGeneration: 1, operatorSessionToken: 'synthetic', cardEditingGeneration: 1,
   pendingCardClientId: '', pendingCardClientVehicleId: '', pendingCreateClientVehicleFromCard: false,
   editingId: '', cardPersistCheckpoint: null,
 };
 let status, code, creates, reads;
-async function api(path) {
-  if (path === '/api/create_card') {
-    creates++;
-    throw Object.assign(new Error('synthetic'), {status, code});
-  }
-  assert.equal(path, '/api/get_board_snapshot?compact=1&include_archive=0');
-  reads++;
-  return {};
+const requests = [];
+async function api(path, {body}) {
+  requests.push({path, body});
+  if (body.receipt_only === true) reads++;
+  else creates++;
+  throw Object.assign(new Error('synthetic'), {status, code});
 }
 async function attempt() {
   try { await persistCardPayload({title: 'SYNTHETIC', tags: [], vehicle_profile: {}}); }
@@ -40,15 +38,21 @@ async function attempt() {
   for (const value of [408, 429, 500]) {
     status = value; code = ''; creates = 0; reads = 0; state.cardPersistCheckpoint = null;
     await attempt();
-    assert.equal(state.cardPersistCheckpoint.uncertain, 'card', String(value));
+    const original = requests.at(-1);
+    assert.equal(original.path, '/api/create_card');
+    assert.ok(original.body.idempotency_key);
+    assert.equal(original.body.receipt_only, undefined);
+    assert.deepEqual(state.cardPersistCheckpoint.createBody, original.body);
     await attempt();
     assert.equal(creates, 1, String(value));
-    assert.equal(reads, 2, String(value));
+    assert.equal(reads, 1, String(value));
+    assert.deepEqual(requests.at(-1), {path: original.path, body: {...original.body, receipt_only: true}});
   }
   status = 400; code = 'validation_error'; creates = 0; reads = 0; state.cardPersistCheckpoint = null;
   await attempt(); await attempt();
   assert.equal(creates, 2);
   assert.equal(reads, 0);
+  assert.notEqual(requests.at(-1).body.idempotency_key, requests.at(-2).body.idempotency_key);
   for (const value of [400, 401, 403, 404, 409, 422, 499]) {
     assert.equal(cardPersistErrorIsDefinite({status: value, code: 'other'}), true, String(value));
   }

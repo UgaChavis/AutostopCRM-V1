@@ -751,12 +751,13 @@ affected records and review intent before saving. After a warning about a
 committed file and pending change feed, verify the actual result and let feed
 reconciliation finish. Never replay a payment to clear a warning.
 
-### Creating a card with a selected client
+### Creating a card in the desktop editor
 
-The desktop card editor sends the selected client and vehicle with the
-original client version in one create request. It verifies the returned card
-by ID before closing or allowing dependent actions such as an inventory issue.
-On a client version conflict, refresh the selection and review the draft.
+The desktop editor requests a receipt for each new card, including cards
+without a selected client. It verifies the returned card by ID before closing
+or allowing dependent actions such as an inventory issue. When you select a
+client, the same request includes the client, vehicle and original client
+version. On a version conflict, refresh the selection and review the draft.
 
 If the response is lost, keep the same draft open. Pressing Save again with
 unchanged inputs checks the original receipt using `receipt_only` and reads

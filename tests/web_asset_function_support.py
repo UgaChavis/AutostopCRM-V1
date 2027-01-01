@@ -12,7 +12,7 @@ from minimal_kanban.web_app_assets.module_assets import read_board_source  # noq
 
 _PERSIST_HELPERS = (
     "cardPersistPayloadKey",
-    "persistLinkedCard",
+    "persistNewCard",
     "cardPersistPayloadMatches",
     "cardPersistErrorIsDefinite",
     "cardPersistWrite",

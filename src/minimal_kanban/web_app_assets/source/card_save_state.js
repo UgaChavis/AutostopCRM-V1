@@ -169,11 +169,6 @@
     }
 
     async function reconcileCardPersist(checkpoint, isCurrent) {
-      if (!checkpoint.cardId) {
-        // An unlinked draft has no receipt. Never infer its ID from a matching title.
-        await api('/api/get_board_snapshot?compact=1&include_archive=0');
-        throw new Error('РЕЗУЛЬТАТ СОЗДАНИЯ КАРТОЧКИ НЕ ПОДТВЕРЖДЁН. ПРОВЕРЬТЕ ДОСКУ ПЕРЕД ПОВТОРНЫМ СОЗДАНИЕМ. ЧЕРНОВИК СОХРАНЁН В ОКНЕ.');
-      }
       const data = await api('/api/get_card?card_id=' + encodeURIComponent(checkpoint.cardId));
       if (!isCurrent()) return null;
       const card = data?.card;
@@ -194,7 +189,7 @@
       return checkpoint.data;
     }
 
-    async function persistLinkedCard(body, isCurrent) {
+    async function persistNewCard(body, isCurrent) {
       const key = JSON.stringify(body);
       let attempt = state.cardPersistCheckpoint;
       if (attempt && (attempt.key !== key || !attempt.createBody || attempt.busy)) {
@@ -202,7 +197,7 @@
       }
       const checking = Boolean(attempt);
       if (!attempt) {
-        if (!body.expected_client_updated_at || (body.create_vehicle_from_card && body.client_vehicle_id)) {
+        if ((body.client_id && !body.expected_client_updated_at) || (body.create_vehicle_from_card && body.client_vehicle_id)) {
           throw new Error('ОБНОВИТЕ ДАННЫЕ КЛИЕНТА И ЗАНОВО ВЫБЕРИТЕ АВТОМОБИЛЬ.');
         }
         const entropy = window.crypto.getRandomValues(new Uint32Array(4));
@@ -217,16 +212,20 @@
         const response = await cardPersistWrite('/api/create_card', request);
         if (!isCurrent()) return null;
         const created = response?.card;
+        // Even a truncated reply can constrain the ID, but cannot confirm a save.
+        if (!attempt.cardId && typeof created?.id === 'string' && created.id.trim() === created.id) {
+          attempt.cardId = created.id;
+        }
         const matches = card => mobileCardHasRequiredFields(card) && !card.archived
-          && card.client_id === body.client_id && card.title === body.title.trim()
+          && cardSaveRevisionCurrent(card, card.id)
+          && card.client_id === (body.client_id || '') && card.title === body.title.trim()
           && card.column === body.column && card.description === body.description
           && card.created_at === card.updated_at
           && card.client_vehicle_id === card.client_vehicle_id.trim()
           && (body.create_vehicle_from_card ? Boolean(card.client_vehicle_id)
-            : card.client_vehicle_id === body.client_vehicle_id);
+            : card.client_vehicle_id === (body.client_vehicle_id || ''));
         if ((checking && response?.replayed !== true) || !matches(created)
-            || (attempt.cardId && attempt.cardId !== created.id)) throw new Error();
-        attempt.cardId = created.id;
+            || attempt.cardId !== created.id) throw new Error();
         const current = await api('/api/get_card?card_id=' + encodeURIComponent(created.id));
         if (!isCurrent()) return null;
         if (!matches(current?.card) || current.card.id !== created.id
@@ -243,7 +242,7 @@
           state.cardPersistCheckpoint = null;
           throw error;
         }
-        throw new Error('СОЗДАНИЕ И ПРИВЯЗКА НЕ ПОДТВЕРЖДЕНЫ. ЧЕРНОВИК СОХРАНЁН. ПОВТОРНОЕ НАЖАТИЕ ПРОВЕРИТ КВИТАНЦИЮ.');
+        throw new Error('СОЗДАНИЕ КАРТОЧКИ НЕ ПОДТВЕРЖДЕНО. ЧЕРНОВИК СОХРАНЁН. ПОВТОРНОЕ НАЖАТИЕ ПРОВЕРИТ КВИТАНЦИЮ.');
       } finally {
         attempt.busy = false;
       }
@@ -254,37 +253,38 @@
       const clientId = state.pendingCardClientId || '';
       const clientVehicleId = state.pendingCardClientVehicleId || '';
       const createVehicle = Boolean(state.pendingCreateClientVehicleFromCard);
+      const cardId = state.editingId;
+      if (!cardId) {
+        if (!clientId && (clientVehicleId || createVehicle)) {
+          throw new Error('ЗАНОВО ВЫБЕРИТЕ КЛИЕНТА И АВТОМОБИЛЬ. ЧЕРНОВИК СОХРАНЁН.');
+        }
+        return persistNewCard(clientId ? { ...payload, client_id: clientId, client_vehicle_id: clientVehicleId,
+          expected_client_updated_at: state.pendingCardClientVersion, create_vehicle_from_card: createVehicle,
+          sync_vehicle_fields: true } : payload, isCurrent);
+      }
+      requireCardLinkSettled(cardId);
+      const active = state.activeCard;
+      if (active?.id !== cardId || active.client_id !== clientId
+          || active.client_vehicle_id !== clientVehicleId || createVehicle) {
+        throw new Error('КЛИЕНТ ИЛИ АВТОМОБИЛЬ НЕ ПОДТВЕРЖДЕНЫ В КАРТОЧКЕ. ПРОВЕРЬТЕ СВЯЗЬ; ЧЕРНОВИК СОХРАНЁН.');
+      }
       let checkpoint = state.cardPersistCheckpoint;
       const key = cardPersistPayloadKey(payload);
-      if (state.editingId) {
-        requireCardLinkSettled(state.editingId);
-        const active = state.activeCard;
-        if (active?.id !== state.editingId || active.client_id !== clientId
-            || active.client_vehicle_id !== clientVehicleId || createVehicle) {
-          throw new Error('КЛИЕНТ ИЛИ АВТОМОБИЛЬ НЕ ПОДТВЕРЖДЕНЫ В КАРТОЧКЕ. ПРОВЕРЬТЕ СВЯЗЬ; ЧЕРНОВИК СОХРАНЁН.');
-        }
-      } else if (clientId || checkpoint?.createBody) {
-        return persistLinkedCard({ ...payload, client_id: clientId, client_vehicle_id: clientVehicleId,
-          expected_client_updated_at: state.pendingCardClientVersion, create_vehicle_from_card: createVehicle,
-          sync_vehicle_fields: true }, isCurrent);
-      }
       if (checkpoint?.uncertain) {
         await reconcileCardPersist(checkpoint, isCurrent);
         if (!isCurrent()) return null;
       }
       if (!checkpoint?.data || checkpoint.key !== key) {
-        const cardId = state.editingId || '';
         checkpoint = { cardId, key, payload, data: null, uncertain: '' };
         state.cardPersistCheckpoint = checkpoint;
         let data;
         try {
-          data = await cardPersistWrite(cardId ? '/api/update_card' : '/api/create_card', cardId
-            ? { card_id: cardId, ...payload, response_mode: 'compact' } : payload);
+          data = await cardPersistWrite('/api/update_card', { card_id: cardId, ...payload, response_mode: 'compact' });
         } catch (error) {
           if (!isCurrent()) return null;
           if (cardPersistErrorIsDefinite(error)) {
             state.cardPersistCheckpoint = null;
-            if (cardId && error.status === 409 && error.code === 'card_update_conflict') {
+            if (error.status === 409 && error.code === 'card_update_conflict') {
               els.cardSaveConflict?.classList.remove('hidden');
             }
             throw error;
@@ -293,14 +293,10 @@
           return reconcileCardPersist(checkpoint, isCurrent);
         }
         if (!isCurrent()) return null;
-        const saved = data?.card;
-        if (typeof saved?.id !== 'string' || !saved.id.trim() || saved.id !== saved.id.trim()
-            || typeof saved.updated_at !== 'string' || !saved.updated_at.trim()
-            || (cardId && !cardUpdateResponseValid(data, cardId, payload, 'compact'))) {
+        if (!cardUpdateResponseValid(data, cardId, payload, 'compact')) {
           checkpoint.uncertain = 'card';
           throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ КАРТОЧКУ И ЕЁ ВЕРСИЮ. ЧЕРНОВИК ОСТАЛСЯ В ОКНЕ.');
         }
-        checkpoint.cardId = saved.id;
         checkpoint.data = data;
         adoptPersistedCard(data, payload);
       }

@@ -384,7 +384,9 @@ function applyCardModalState(card){state.activeCard=card;state.editingId=card.id
 async function refreshSnapshot(){} async function refreshRepairOrdersListAfterMutation(){}
 async function loadInventoryItems(){return {items:[]};}function repairOrderCardRequiredMessage(){return 'missing';}
 function mobileCardHasRequiredFields(card){return Boolean(card?.id && card.updated_at);}
-api=async function(path,options){calls.push({path,options});return path==='/api/write_off_inventory_item'?inventoryMaterialResponse('created-A'):{card:{id:'created-A',title:'draft',client_id:'client-A',client_vehicle_id:'',created_at:'revision-1',updated_at:'revision-1'}};};
+state.fullCardCache=new Map();
+function snapshotCardById(){return null;}
+api=async function(path,options){calls.push({path,options});return path==='/api/write_off_inventory_item'?inventoryMaterialResponse('created-A'):{card:{id:'created-A',title:'draft',client_id:'client-A',client_vehicle_id:'',created_at:'2027-01-01T00:00:01Z',updated_at:'2027-01-01T00:00:01Z'}};};
 await writeOffInventoryItem();
 assert.deepEqual(calls.map(call=>call.path),['/api/create_card','/api/get_card?card_id=created-A','/api/write_off_inventory_item']);
 assert.equal(calls[0].options.body.client_id,'client-A');assert.equal(calls[0].options.body.expected_client_updated_at,'v1');

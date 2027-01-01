@@ -59,6 +59,32 @@ class AtomicCardCreateTests(CardServiceCase):
                 service.create_card({**self.request, field: "different"})
             self.assertEqual("card_create_idempotency_conflict", caught.exception.code)
 
+    def test_unlinked_receipt_reads_same_card_after_restart_without_writing(self):
+        body = {
+            "source": "ui",
+            "actor_name": "admin",
+            "title": "Unlinked",
+            "idempotency_key": "synthetic-key",
+        }
+        check = body | {"receipt_only": True}
+        before = self.state_file.read_bytes()
+        with self.assertRaises(ServiceError) as missing:
+            self.service.create_card(check)
+        self.assertEqual(missing.exception.code, "card_create_receipt_missing")
+        self.assertEqual(self.state_file.read_bytes(), before)
+        card = self.service.create_card(body)["card"]
+        self.assertEqual(card["client_id"], "")
+        self.assertEqual(card["client_vehicle_id"], "")
+        after = self.state_file.read_bytes()
+        fresh = CardService(JsonStore(state_file=self.state_file, logger=self.logger), self.logger)
+        replay = fresh.create_card(check)
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(card["id"], replay["card"]["id"])
+        with self.assertRaises(ServiceError) as conflict:
+            fresh.create_card(check | {"title": "Another"})
+        self.assertEqual(conflict.exception.code, "card_create_idempotency_conflict")
+        self.assertEqual(self.state_file.read_bytes(), after)
+
     def test_wrong_vehicle_or_revision_fails_before_card_is_created(self):
         other = self.service.create_client(
             {"display_name": "Other", "vehicles": [{"vehicle": "Other Car"}]}

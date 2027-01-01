@@ -176,33 +176,166 @@ class CardSaveBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("update_card"), 1)
         self.assertEqual(self.stored_card(card_id)["title"], "Lost update confirmed")
 
-    def test_lost_create_reply_keeps_draft_and_never_blindly_recreates_card(self) -> None:
+    def start_unlinked_creation(self, title):
         self.load_board()
         self.page.locator("[data-create-in]").first.click()
-        self.page.locator("#cardTitle").fill("Uncertain create kept once")
+        self.page.locator("#cardTitle").fill(title)
+        self.page.locator("#cardDescriptionEditor").fill("Do not replace this draft")
 
-        def lose_reply(route):
-            self.assertEqual(route.fetch().status, 200)
-            route.abort("failed")
-
-        self.page.route("**/api/create_card", lose_reply)
+    def save_unlinked_creation(self):
         self.page.locator("#saveCardButton").click()
         self.finish_save()
+
+    def test_lost_create_reply_keeps_draft_and_never_blindly_recreates_card(self) -> None:
+        title = "Synthetic duplicate titles"
+        duplicate = self.create_card(title, description="Do not replace this draft")
+        self.start_unlinked_creation(title)
+        requests = []
+        saved = []
+        reads = []
+
+        def lose_first(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                response = route.fetch()
+                self.assertEqual(response.status, 200)
+                saved.append(response.json()["data"]["card"]["id"])
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        def read_card(route):
+            reads.append(route.request.url.split("card_id=")[1])
+            route.continue_()
+
+        self.page.route("**/api/get_card?card_id=*", read_card)
+        self.page.route("**/api/create_card", lose_first)
+        self.save_unlinked_creation()
         self.assert_card_open()
-        self.page.locator("#saveCardButton").click()
-        self.finish_save()
+        self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertEqual(self.page.locator("#cardTitle").input_value(), title)
+        self.page.locator("#cardTitle").fill("Changed after lost response")
+        self.save_unlinked_creation()
         self.assert_card_open()
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assertEqual(len(requests), 1)
+        self.page.locator("#cardTitle").fill(title)
+        self.save_unlinked_creation()
+        self.assertEqual(len(requests), 2)
+        self.assertTrue(requests[0]["idempotency_key"])
+        self.assertEqual(requests[1], requests[0] | {"receipt_only": True})
+        self.assertEqual(reads, saved)
+        self.assertNotEqual(duplicate, saved[0])
+        self.assert_card_closed()
         self.assertEqual(
-            self.page.locator("#cardTitle").input_value(), "Uncertain create kept once"
+            {c["id"] for c in self.runtime.service.get_cards()["cards"] if c["title"] == title},
+            {duplicate, saved[0]},
+        )
+        self.assertEqual(self.stored_card(saved[0])["client_id"], "")
+
+    def test_lost_request_and_missing_receipt_cannot_recreate_an_unlinked_card(self):
+        title = "Synthetic missing receipt"
+        self.start_unlinked_creation(title)
+        requests = []
+        codes = []
+
+        def miss(route):
+            body = route.request.post_data_json
+            requests.append(body)
+            if len(requests) == 1:
+                route.abort("failed")
+            else:
+                response = route.fetch()
+                codes.append(response.status)
+                route.fulfill(response=response)
+
+        self.page.route("**/api/create_card", miss)
+        for _ in range(3):
+            self.save_unlinked_creation()
+            self.assert_card_open()
+            self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertEqual(codes, [409, 409])
+        self.assertTrue(requests[0]["idempotency_key"])
+        self.assertEqual(requests[1:], [requests[0] | {"receipt_only": True}] * 2)
+        self.assertFalse(
+            any(c["title"] == title for c in self.runtime.service.get_cards()["cards"])
         )
         self.assertEqual(
-            sum(
-                card["title"] == "Uncertain create kept once"
-                for card in self.runtime.service.get_cards()["cards"]
-            ),
-            1,
+            self.page.evaluate("getCardDescriptionValue()"), "Do not replace this draft"
         )
+
+    def test_partial_unlinked_success_cannot_close_draft_or_adopt_wrong_created_card(self):
+        title = "Synthetic partial receipt"
+        self.start_unlinked_creation(title)
+        requests = []
+        saved = []
+
+        def change_response(route):
+            requests.append(route.request.post_data_json)
+            response = route.fetch()
+            reply = response.json()
+            card = reply["data"]["card"]
+            if len(requests) == 1:
+                saved.append(card["id"])
+                reply["data"]["card"] = {k: card[k] for k in ("id", "updated_at")}
+            elif len(requests) == 2:
+                reply["data"].pop("replayed", None)
+            elif len(requests) == 3:
+                card["id"] = "00000000-0000-4000-8000-000000000001"
+            route.fulfill(response=response, json=reply)
+
+        self.page.route("**/api/create_card", change_response)
+        for _ in range(3):
+            self.save_unlinked_creation()
+            self.assert_card_open()
+            self.assertFalse(self.page.evaluate("state.editingId"))
+            self.assertEqual(
+                self.page.evaluate("getCardDescriptionValue()"), "Do not replace this draft"
+            )
+        self.save_unlinked_creation()
+        self.assert_card_closed()
+        self.assertEqual(requests[1:], [requests[0] | {"receipt_only": True}] * 3)
+        self.assertEqual(
+            [c["id"] for c in self.runtime.service.get_cards()["cards"] if c["title"] == title],
+            saved,
+        )
+
+    def test_later_edit_cannot_be_accepted_as_unlinked_creation_receipt(self):
+        title = "Synthetic second editor"
+        self.start_unlinked_creation(title)
+        requests = []
+        saved = []
+
+        def lose_first(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                response = route.fetch()
+                self.assertEqual(response.status, 200)
+                saved.append(response.json()["data"]["card"])
+                route.abort("failed")
+            else:
+                route.continue_()
+
+        self.page.route("**/api/create_card", lose_first)
+        self.save_unlinked_creation()
+        self.assert_card_open()
+        self.runtime.service.update_card(
+            {
+                "source": "ui",
+                "actor_name": "admin",
+                "card_id": saved[0]["id"],
+                "expected_updated_at": saved[0]["updated_at"],
+                "description": "Different editor",
+            }
+        )
+        self.save_unlinked_creation()
+        self.assert_card_open()
+        self.assertEqual(requests[1:], [requests[0] | {"receipt_only": True}])
+        self.assertFalse(self.page.evaluate("state.editingId"))
+        self.assertEqual(
+            self.page.evaluate("getCardDescriptionValue()"), "Do not replace this draft"
+        )
+        self.assertEqual(self.stored_card(saved[0]["id"])["description"], "Different editor")
+        self.assertNotIn("update_card", self.writes)
 
     def test_lost_linked_create_reply_checks_receipt_and_reads_exact_card(self) -> None:
         self.load_board()
