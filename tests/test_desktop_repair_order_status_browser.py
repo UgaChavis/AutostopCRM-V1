@@ -157,3 +157,40 @@ class DesktopRepairOrderStatusBrowserTests(UiBrowserTestCase):
         self.assertIn("не подтверждено", self.page.locator("#statusLine").inner_text().lower())
         correction = self.stored_card(self.card)["repair_order"]["active_correction"]
         self.assertEqual(correction["reason_note"], "SYNTHETIC OTHER CHANGE")
+
+    def test_close_requires_a_matching_status_reply_or_readback(self):
+        self.open_card(self.card)
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        before = self.writes.count("get_repair_order")
+
+        def mismatch(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            payload = response.json()
+            payload["data"]["card"]["repair_order"]["status"] = "open"
+            route.fulfill(json=payload)
+
+        self.page.route("**/api/set_repair_order_status", mismatch)
+        self.change_status("closed")
+        self.assertEqual(self.writes.count("get_repair_order"), before + 1)
+        self.assertFalse(self.page.evaluate("repairOrderWriteNeedsVerification()"))
+        self.assertIn("подтвержден", self.page.locator("#statusLine").inner_text().lower())
+
+    def test_empty_close_reply_does_not_claim_the_order_is_closed(self):
+        self.open_card(self.card)
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        before = self.writes.count("get_repair_order")
+        self.page.route(
+            "**/api/set_repair_order_status",
+            lambda route: route.fulfill(json={"ok": True, "data": {}}),
+        )
+        with self.page.expect_response("**/api/set_repair_order_status"):
+            self.page.click("#repairOrderCloseButton")
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assertEqual(self.writes.count("get_repair_order"), before + 1)
+        self.assertEqual(self.writes.count("set_repair_order_status"), 1)
+        self.assertEqual(self.stored_card(self.card)["repair_order"]["status"], "open")
+        self.assertEqual(self.page.evaluate("state.activeCard.repair_order.status"), "open")
+        self.assertIn("не подтверждено", self.page.locator("#statusLine").inner_text().lower())

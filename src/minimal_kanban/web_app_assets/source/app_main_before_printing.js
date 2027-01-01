@@ -7738,14 +7738,20 @@
       return null;
     }
 
-    function repairOrderCardFromResponse(data, fallbackCard, cardId) {
-      if (data?.card) return data.card;
-      if (!data?.repair_order) return fallbackCard || null;
-      return {
-        ...(fallbackCard || {}),
-        id: String(fallbackCard?.id || cardId || '').trim(),
-        repair_order: data.repair_order,
-      };
+    function repairOrderStatusMatches(card, status, previousRevision) {
+      const order = card.repair_order;
+      return card.updated_at !== previousRevision && order.status === status
+        && (status === 'closed' ? Boolean(order.closed_at.trim()) && !order.correction_active : !order.closed_at.trim());
+    }
+
+    function repairOrderCardFromResponse(data, previousCard, cardId, status) {
+      const revision = previousCard.updated_at;
+      if (repairOrderUpdateResponseValid(data, cardId, revision) && data.meta.changed
+          && data.meta.status === status && repairOrderStatusMatches(data.card, status, revision)) {
+        return data.card;
+      }
+      // Use the same read-only verification as for a lost response, never the pre-write card.
+      throw new Error('Получен некорректный ответ о смене статуса.');
     }
 
     function repairOrderOpenResponseValid(data, cardId) {
@@ -7794,7 +7800,7 @@
       return resolvedCard;
     }
 
-    async function readRepairOrderAfterAmbiguousWrite(context) {
+    async function readRepairOrderAfterAmbiguousWrite(context, status = '', previousRevision = '') {
       try {
         const data = await api('/api/get_repair_order', {
           method: 'POST',
@@ -7807,6 +7813,8 @@
         });
         // Never apply another card or an incomplete response to the active editor.
         if (!context.isCurrent() || !repairOrderOpenResponseValid(data, context.cardId)) return null;
+        if (status && data.card.repair_order.status === status
+            && !repairOrderStatusMatches(data.card, status, previousRevision)) return null;
         return data.card;
       } catch (_) {
         return null;
@@ -8037,11 +8045,13 @@
               },
             });
             if (!isCurrent()) return null;
-            updatedCard = repairOrderCardFromResponse(statusData, updatedCard, cardId);
+            updatedCard = repairOrderCardFromResponse(statusData, updatedCard, cardId, requestedStatus);
           } catch (error) {
             if (!isCurrent()) return null;
             statusWriteError = error;
-            const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
+            const readback = await readRepairOrderAfterAmbiguousWrite(
+              { ...context, isCurrent }, requestedStatus, updatedCard.updated_at
+            );
             if (!isCurrent()) return null;
             if (readback) {
               const payments = updatedCard?.repair_order?.payments;
@@ -13374,11 +13384,13 @@
             },
           });
           if (!persisted.context.isCurrent()) return;
-          updatedCard = repairOrderCardFromResponse(data, persisted.card, persisted.cardId);
+          updatedCard = repairOrderCardFromResponse(data, persisted.card, persisted.cardId, nextStatus);
         } catch (error) {
           if (!persisted.context.isCurrent()) return;
           statusError = error;
-          updatedCard = await readRepairOrderAfterAmbiguousWrite(persisted.context);
+          updatedCard = await readRepairOrderAfterAmbiguousWrite(
+            persisted.context, nextStatus, persisted.card.updated_at
+          );
           if (!persisted.context.isCurrent()) return;
         }
         if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || persisted.repairOrder);

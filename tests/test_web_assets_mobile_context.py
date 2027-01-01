@@ -540,7 +540,11 @@ global.window={confirm(text){reopenQuestion=text;return true;},prompt(){return '
   assert.equal(closeCall.options.body.card_id,'G');
   assert.equal(closeCall.options.body.expected_updated_at,'g-r2');
   assert.equal(closeCall.options.body.actor_name,'B');
-  closeCall.resolve({card:{id:'G',updated_at:'g-r3',repair_order:{status:'closed'}}});
+  const closedOrder=orderResponse('G','g-r3');
+  closedOrder.repair_order.status='closed';
+  closedOrder.repair_order.closed_at='2026-12-30T12:00:00+07:00';
+  closedOrder.meta.status='closed';
+  closeCall.resolve(closedOrder);
   await successful;
   assert.equal(calls.filter(call=>call.path==='/api/set_repair_order_status').length,1);
   assert.equal(state.mobileRepairOrderCard.updated_at,'g-r3');
@@ -557,8 +561,21 @@ global.window={confirm(text){reopenQuestion=text;return true;},prompt(){return '
   const readyStatus=calls.at(-1);
   assert.equal(readyStatus.path,'/api/set_repair_order_status');
   assert.equal(readyStatus.options.body.status,'ready');
-  readyStatus.resolve({card:{id:'H',updated_at:'h-r3',repair_order:{status:'ready'}}});
+  const wrongStatus=orderResponse('OTHER','h-r3');
+  wrongStatus.repair_order.status='ready';
+  wrongStatus.meta.status='ready';
+  readyStatus.resolve(wrongStatus);
+  for(let i=0;i<6 && calls.at(-1)===readyStatus;i++) await Promise.resolve();
+  const readyReadback=calls.at(-1);
+  assert.equal(readyReadback.path,'/api/get_repair_order');
+  assert.equal(readyReadback.options.body.card_id,'H');
+  assert.equal(readyReadback.options.body.create_if_missing,false);
+  const readyOrder=orderResponse('H','h-r3');
+  readyOrder.repair_order.status='ready';
+  readyReadback.resolve(readyOrder);
   await readySave;
+  assert.equal(state.mobileRepairOrderCardId,'H');
+  assert.equal(state.mobileRepairOrderSaving,false);
   assert.equal(state.mobileRepairOrderCard.repair_order.status,'ready');
 
   state.mobileRepairOrderContextGeneration++;
