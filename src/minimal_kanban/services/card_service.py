@@ -25,6 +25,7 @@ from ..json_safety import json_safe_api_value as _json_safe_value
 from ..models import (
     CARD_BOARD_SUMMARY_LIMIT,
     CARD_BOARD_SUMMARY_LINE_LIMIT,
+    CARD_CREATE_RECEIPTS_SETTING,
     CARD_DESCRIPTION_LIMIT,
     CARD_MANUAL_TAG_LIMIT,
     CARD_TITLE_LIMIT,
@@ -1468,7 +1469,11 @@ class CardService(
                     settings=settings,
                 )
             return {
-                "settings": settings,
+                "settings": {
+                    key: value
+                    for key, value in settings.items()
+                    if key != CARD_CREATE_RECEIPTS_SETTING
+                },
                 "meta": {
                     "board_scale": board_scale,
                     "previous_board_scale": previous_scale,

@@ -1,9 +1,12 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from tests.source_path_support import ensure_source_path
 
 ensure_source_path()
 from minimal_kanban.services.card_service import CardService, ServiceError
+from minimal_kanban.storage import change_feed_projection
 from minimal_kanban.storage.json_store import JsonStore
 from tests.services_case import CardServiceCase
 
@@ -112,6 +115,91 @@ class AtomicCardCreateTests(CardServiceCase):
         self.assertNotIn(phone, str(masked))
         raw = self.service.audit_client_links({"redact_private": False})["cards"][0]
         self.assertIn(vin, raw["title"])
+
+    def test_receipts_remain_private_when_saving_or_previewing_settings(self):
+        created = self.service.create_card(self.request)["card"]
+        for compact in (False, True):
+            with self.subTest(compact=compact):
+                snapshot = self.service.get_board_snapshot({"compact": compact})
+                self.assertNotIn("card_create_receipts", snapshot["settings"])
+        for preview in (True, False):
+            with self.subTest(preview=preview):
+                data = self.service.update_board_settings({"board_scale": 1.25, "dry_run": preview})
+                self.assertEqual(data["settings"]["board_scale"], 1.25)
+                self.assertNotIn("card_create_receipts", data["settings"])
+        self.assertTrue(self.store.read_bundle()["settings"]["card_create_receipts"])
+        replay = self.service.create_card(self.request | {"receipt_only": True})
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["card"]["id"], created["id"])
+
+    def board_events(self, store):
+        return [
+            event
+            for event in store.change_feed_store.raw_events_for_test()
+            if event["entity_type"] == "board_settings"
+        ]
+
+    def test_receipt_is_not_a_board_edit_and_real_settings_are_still_published(self):
+        before = self.board_events(self.store)
+        self.service.create_card(self.request)
+        self.assertEqual(self.board_events(self.store), before)
+        self.service.update_board_settings({"board_scale": 1.25})
+        self.assertEqual(len(self.board_events(self.store)), len(before) + 1)
+
+    def test_receipt_rotation_does_not_change_the_board_revision_or_feed(self):
+        self.service.create_card(self.request)
+        views = [{"compact": value} for value in (True, False)]
+        revisions = [self.service.get_board_revision(view)["revision"] for view in views]
+        before = self.board_events(self.store)
+        data, signature = self.store.read_bundle_with_signature()
+        settings = data["settings"]
+        receipts = settings["card_create_receipts"]
+        receipts.clear()
+        self.store.write_bundle(
+            columns=data["columns"],
+            cards=data["cards"],
+            events=data["events"],
+            settings=settings,
+            expected_signature=signature,
+        )
+        self.assertFalse(self.store.read_bundle()["settings"]["card_create_receipts"])
+        self.assertEqual(
+            [self.service.get_board_revision(view)["revision"] for view in views], revisions
+        )
+        self.assertEqual(self.board_events(self.store), before)
+        with self.assertRaises(ServiceError) as exc:
+            self.service.create_card(self.request | {"receipt_only": True})
+        self.assertEqual(exc.exception.code, "card_create_receipt_missing")
+
+    def check_receipt_projection_upgrade(self, *, changed):
+        # Simulate a baseline made by the preceding version with receipts in the settings digest.
+        old = change_feed_projection._INTERNAL_SETTING_KEYS - {"card_create_receipts"}
+        with patch.object(change_feed_projection, "_INTERNAL_SETTING_KEYS", old):
+            created = self.service.create_card(self.request)["card"]
+        before = self.board_events(self.store)
+        if changed:
+            data = json.loads(self.state_file.read_bytes())
+            data["settings"]["board_scale"] = 1.25
+            self.state_file.write_text(json.dumps(data), encoding="utf-8")
+        self.store.close()
+        fresh = JsonStore(state_file=self.state_file, logger=self.logger)
+        self.addCleanup(fresh.close)
+        fresh.reconcile_change_feed()
+        self.assertEqual(len(self.board_events(fresh)), len(before) + int(changed))
+        service = CardService(fresh, self.logger)
+        replay = service.create_card(self.request | {"receipt_only": True})
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(created["id"], replay["card"]["id"])
+        service.create_card(
+            {"title": "Second", "idempotency_key": "second.synthetic.create", "source": "mcp"}
+        )
+        self.assertEqual(len(self.board_events(fresh)), len(before) + int(changed))
+
+    def test_receipt_projection_upgrade_has_no_false_setting_update(self):
+        self.check_receipt_projection_upgrade(changed=False)
+
+    def test_receipt_projection_upgrade_preserves_a_concurrent_public_edit(self):
+        self.check_receipt_projection_upgrade(changed=True)
 
 
 class LedgerReceiptTests(CardServiceCase):

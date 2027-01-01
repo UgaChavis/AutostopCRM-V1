@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any
 
-from ..models import CASH_REGISTRATION_SEQUENCE_SETTING, AuditEvent
+from ..models import CARD_CREATE_RECEIPTS_SETTING, CASH_REGISTRATION_SEQUENCE_SETTING, AuditEvent
 from ..operator_permissions import (
     EMPLOYEES_CASHBOXES_ACCESS_PERMISSION,
     EMPLOYEES_READ_ACCESS_PERMISSION,
@@ -186,6 +186,7 @@ def public_snapshot_settings(
     detach: bool = False,
 ) -> dict[str, Any]:
     excluded_keys = {
+        CARD_CREATE_RECEIPTS_SETTING,
         CASHBOX_NOTIFICATION_SEEN_SETTING_KEY,
         CASH_REGISTRATION_SEQUENCE_SETTING,
         "telegram_agent_behavior",

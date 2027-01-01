@@ -8,11 +8,15 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
-from ..models import CASH_REGISTRATION_SEQUENCE_SETTING
+from ..models import CARD_CREATE_RECEIPTS_SETTING, CASH_REGISTRATION_SEQUENCE_SETTING
 
 _TECHNICAL_ID_PATTERN = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 _INTERNAL_SETTING_KEYS = frozenset(
-    {"_cashbox_notification_seen_by_users", CASH_REGISTRATION_SEQUENCE_SETTING}
+    {
+        "_cashbox_notification_seen_by_users",
+        CASH_REGISTRATION_SEQUENCE_SETTING,
+        CARD_CREATE_RECEIPTS_SETTING,
+    }
 )
 OPERATOR_USER_PROJECTION_VERSION = "2"
 _SOURCE_DIGEST_CACHE_MAX_ENTRIES = 8192
@@ -327,19 +331,41 @@ def _project_collection(
         )
 
 
+_SETTING_COLLECTIONS = {
+    "employees": "employee",
+    "employee_shift_accruals": "employee_shift_accrual",
+    "employee_repair_order_accruals": "employee_repair_order_accrual",
+    "employee_salary_balance_resets": "employee_salary_balance_reset",
+}
+
+
+def _board_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
+    return _without(
+        settings,
+        *_SETTING_COLLECTIONS,
+        "ready_column_id",
+        "telegram_agent_behavior",
+        *_INTERNAL_SETTING_KEYS,
+    )
+
+
+def matches_legacy_receipt_settings(state: object, previous: ProjectedEntity | None) -> bool:
+    """Recognize the old projection only if its complete content still matches."""
+    settings = _mapping(_mapping(state).get("settings"))
+    if previous is None or CARD_CREATE_RECEIPTS_SETTING not in settings:
+        return False
+    legacy = _board_settings(settings)
+    legacy[CARD_CREATE_RECEIPTS_SETTING] = settings[CARD_CREATE_RECEIPTS_SETTING]
+    return previous.digest == _digest(legacy)
+
+
 def _project_settings(
     projected: dict[tuple[str, str], ProjectedEntity],
     settings: Mapping[str, Any],
     *,
     sources: set[SourceKey] | None,
 ) -> None:
-    collection_keys = {
-        "employees": "employee",
-        "employee_shift_accruals": "employee_shift_accrual",
-        "employee_repair_order_accruals": "employee_repair_order_accrual",
-        "employee_salary_balance_resets": "employee_salary_balance_reset",
-    }
-    for setting_key, entity_type in collection_keys.items():
+    for setting_key, entity_type in _SETTING_COLLECTIONS.items():
         for index, item in enumerate(_items(settings.get(setting_key))):
             entity_id = _technical_id(item.get("id"), fallback=f"{entity_type}-{index}")
             if not _selected(sources, entity_type, entity_id):
@@ -351,23 +377,12 @@ def _project_settings(
                 content=_without(item, "updated_at"),
                 routing_digest=_index_routing_digest(index),
             )
-    board_settings = {
-        key: value
-        for key, value in settings.items()
-        if key
-        not in {
-            *collection_keys,
-            "ready_column_id",
-            "telegram_agent_behavior",
-            *_INTERNAL_SETTING_KEYS,
-        }
-    }
     if _selected(sources, "board_settings", "board"):
         _add(
             projected,
             entity_type="board_settings",
             entity_id="board",
-            content=board_settings,
+            content=_board_settings(settings),
         )
 
 
@@ -639,21 +654,7 @@ def project_crm_source_signatures(state: Mapping[str, Any] | object) -> dict[Sou
             item.get("source"),
             cacheable=False,
         )
-    board_settings = {
-        key: value
-        for key, value in settings.items()
-        if key
-        not in {
-            "employees",
-            "employee_shift_accruals",
-            "employee_repair_order_accruals",
-            "employee_salary_balance_resets",
-            "ready_column_id",
-            "telegram_agent_behavior",
-            *_INTERNAL_SETTING_KEYS,
-        }
-    }
-    signatures[("board_settings", "board")] = _digest(board_settings)
+    signatures[("board_settings", "board")] = _digest(_board_settings(settings))
     return signatures
 
 

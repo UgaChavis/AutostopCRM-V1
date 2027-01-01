@@ -6,6 +6,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+from ..models import CARD_CREATE_RECEIPTS_SETTING
 from .errors import ServiceError
 
 
@@ -36,7 +37,7 @@ class CardCreateReceipt:
         )
 
     def existing_card_id(self, settings: dict) -> str | None:
-        prior = settings.get("card_create_receipts", {}).get(self.key)
+        prior = settings.get(CARD_CREATE_RECEIPTS_SETTING, {}).get(self.key)
         if not prior:
             return None
         if prior["fingerprint"] != self.fingerprint:
@@ -46,7 +47,7 @@ class CardCreateReceipt:
         return prior["card_id"]
 
     def stage(self, settings: dict, card_id: str) -> None:
-        receipts = settings.setdefault("card_create_receipts", {})
+        receipts = settings.setdefault(CARD_CREATE_RECEIPTS_SETTING, {})
         receipts[self.key] = {"fingerprint": self.fingerprint, "card_id": card_id}
         if len(receipts) > 2000:
             del receipts[next(iter(receipts))]

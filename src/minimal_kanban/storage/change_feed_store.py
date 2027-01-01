@@ -26,6 +26,7 @@ from .change_feed_projection import (
     ProjectedEntity,
     changed_projection_keys,
     diff_projected_entities,
+    matches_legacy_receipt_settings,
     project_crm_source_signatures,
     project_crm_state,
 )
@@ -957,6 +958,16 @@ class ChangeFeedStore:
         for change in changes:
             if change.change_type in audit_covered_entities.get(
                 (change.entity_type, change.entity_id), set()
+            ):
+                continue
+            # Update both baselines above without publishing a settings edit
+            # when an older version merely included private card receipts.
+            if (
+                change.entity_type == "board_settings"
+                and change.change_type == "update"
+                and matches_legacy_receipt_settings(
+                    state, previous.get(("board_settings", "board"))
+                )
             ):
                 continue
             event = self._structural_event(
