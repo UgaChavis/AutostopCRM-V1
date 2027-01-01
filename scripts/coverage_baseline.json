@@ -139,8 +139,10 @@
       "measurement": "runtime",
       "scope": "files",
       "paths": [
+        "src/minimal_kanban/services/card_service_cashbox_cancellation.py",
         "src/minimal_kanban/services/card_service_finance.py",
         "src/minimal_kanban/services/finance_read_core.py",
+        "src/minimal_kanban/services/finance_transfer_pairs.py",
         "src/minimal_kanban/services/journal_labels.py"
       ],
       "minimum_percent": 88.5,
