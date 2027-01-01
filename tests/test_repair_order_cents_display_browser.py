@@ -100,6 +100,80 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
         self.assertEqual([row["total"] for row in saved["works"]], expected)
         self.assertEqual(saved["subtotal_total"], "6.75")
 
+    def open_mobile_amounts(self):
+        card = self.make_order(
+            {
+                "works": [
+                    {"name": "A", "quantity": "2", "price": "250"},
+                    {"name": "B", "total": "500"},
+                ],
+                "materials": [{"name": "C", "total": "12"}],
+            }
+        )
+        self.open_order_for_edit(card, mobile=True)
+        self.page.locator('[data-mobile-repair-order-tab="works"]').click()
+        return card, self.page.locator("#mobileRepairOrderWorks [data-mobile-repair-order-row]")
+
+    def test_mobile_manual_total_must_agree_before_replacing_rows_or_saving(self):
+        card, rows = self.open_mobile_amounts()
+        writes = []
+        self.page.on(
+            "request",
+            lambda req: (
+                writes.append(req.url) if req.url.endswith("/api/update_repair_order") else None
+            ),
+        )
+        amounts = rows.locator('[data-mobile-repair-row-field="total"]')
+        amounts.first.fill("750")
+        self.page.locator('[data-mobile-repair-order-add-row="works"]').click()
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual(amounts.first.input_value(), "750")
+        rows.last.locator("[data-mobile-repair-order-remove]").click()
+        self.assertEqual(rows.count(), 2)
+        self.assertIn("ИТОГ", self.page.locator("#mobileRepairOrderTotals").inner_text().upper())
+        self.page.locator('[data-mobile-repair-order-tab="client"]').click()
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.assertTrue(amounts.first.evaluate("field=>document.activeElement===field"))
+        price = rows.first.locator('[data-mobile-repair-row-field="price"]')
+        price.fill("375")
+        amounts.first.fill("500")
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        self.assertEqual(writes, [])
+        self.assertEqual(amounts.first.input_value(), "500")
+        price.fill("250")
+        amounts.first.fill("500,01")
+        for invalid in ("1т2", "1e3", "12,345", "2 00"):
+            amounts.last.fill(invalid)
+            self.page.click("#mobileRepairOrderSaveButton")
+            self.assertEqual(amounts.last.input_value(), invalid)
+            self.assertTrue(amounts.last.evaluate("field=>document.activeElement===field"))
+        self.assertEqual(writes, [])
+        amounts.last.fill("-1 234,56")
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        self.assertEqual(len(writes), 1)
+        saved = self.runtime.service.get_repair_order({"card_id": card})["repair_order"]
+        self.assertEqual([r["total"] for r in saved["works"]], ["500.01", "-1234.56"])
+        self.assertEqual(saved["materials"][0]["total"], "12")
+
+    def test_mobile_row_removal_respects_saving_and_read_only_drafts(self):
+        _, rows = self.open_mobile_amounts()
+        remove = rows.first.locator("[data-mobile-repair-order-remove]")
+        self.assertTrue(remove.is_enabled())
+        self.page.evaluate("lockMobileRepairOrderEditor()")
+        self.assertTrue(remove.is_disabled())
+        self.page.evaluate("""() => {
+            state.mobileRepairOrderConflictMessage = 'SYNTHETIC CONFLICT';
+            renderMobileRepairOrderDetail({preserveDraft:true});
+        }""")
+        self.assertTrue(remove.is_disabled())
+        remove.evaluate("button=>button.click()")
+        self.assertEqual(rows.count(), 2)
+        self.assertTrue(
+            rows.first.locator('[data-mobile-repair-row-field="name"]').evaluate("f=>f.readOnly")
+        )
+
     def test_desktop_load_recalculate_and_save(self):
         card = self.make_order()
         self.open_order_for_edit(card, mobile=False)

@@ -7185,19 +7185,39 @@
       });
     }
 
-    function syncMobileRepairOrderLineTotals() {
+    function syncMobileRepairOrderLineTotals({ focus = false, section = '', except = null } = {}) {
+      let invalid = null;
       [els.mobileRepairOrderWorks, els.mobileRepairOrderMaterials].forEach((root) => {
         if (!root) return;
         root.querySelectorAll('[data-mobile-repair-order-row]').forEach((rowElement) => {
+          const tab = rowElement.dataset.mobileRepairOrderSection;
+          if (rowElement === except || (section && tab !== section)) return;
           const row = {};
           rowElement.querySelectorAll('[data-mobile-repair-row-field]').forEach((field) => {
             row[field.getAttribute('data-mobile-repair-row-field')] = field.value;
           });
           const total = repairOrderResolvedRowTotalValue(row);
           const totalElement = rowElement.querySelector('[data-mobile-repair-row-total]');
-          if (totalElement) totalElement.textContent = repairOrderFormatMoney(total ?? 0);
+          const field = rowElement.querySelector('[data-mobile-repair-row-field="total"]');
+          let message = '';
+          if (field?.value.trim()) {
+            const entered = parsePaymentAmount(field.value, { rowTotal: true });
+            if (!entered) message = 'Проверьте итог строки. Введите рубли и не более двух цифр копеек.';
+            else if (total === null || entered.minor !== Math.round(total * 100)) {
+              message = 'Итог не совпадает с ценой и количеством. Очистите поле «Итог» для расчёта.';
+            }
+          }
+          if (message && !invalid) invalid = { field, tab, message };
+          field?.setAttribute('aria-invalid', message ? 'true' : 'false');
+          if (totalElement) totalElement.textContent = message || repairOrderFormatMoney(total ?? 0);
         });
       });
+      if (focus && invalid) {
+        setMobileRepairOrderTab(invalid.tab);
+        invalid.field.focus();
+        setStatus(invalid.message, true);
+      }
+      return !invalid;
     }
 
     function mobileRepairOrderPaymentCashboxItems() {
@@ -7385,7 +7405,10 @@
 
     function renderMobileRepairOrderTotals() {
       if (!els.mobileRepairOrderTotals) return;
-      syncMobileRepairOrderLineTotals();
+      if (!syncMobileRepairOrderLineTotals()) {
+        els.mobileRepairOrderTotals.textContent = 'Проверьте итог строки.';
+        return;
+      }
       const worksTotal = repairOrderRowsTotalValue(readMobileRepairOrderRows('works'));
       const materialsTotal = repairOrderRowsTotalValue(readMobileRepairOrderRows('materials'));
       const subtotal = repairOrderRoundMoney(worksTotal + materialsTotal);
@@ -7444,7 +7467,7 @@
 
     function lockMobileRepairOrderEditor() {
       els.mobileRepairOrderDetail?.querySelectorAll(
-        'input, textarea, select, [data-mobile-repair-order-add-row], [data-mobile-repair-order-remove-row], [data-mobile-repair-order-payment-remove], #mobileRepairOrderAddPaymentButton'
+        'input, textarea, select, [data-mobile-repair-order-add-row], [data-mobile-repair-order-remove], [data-mobile-repair-order-payment-remove], #mobileRepairOrderAddPaymentButton'
       ).forEach((control) => { control.disabled = true; });
     }
 
@@ -7496,7 +7519,7 @@
         if ('readOnly' in field) field.readOnly = copyable;
         field.disabled = !copyable && (busy || closed);
       });
-      els.mobileRepairOrderDetail.querySelectorAll('[data-mobile-repair-order-add-row], [data-mobile-repair-order-remove-row]').forEach((button) => {
+      els.mobileRepairOrderDetail.querySelectorAll('[data-mobile-repair-order-add-row], [data-mobile-repair-order-remove]').forEach((button) => {
         button.disabled = busy || closed;
       });
       els.mobileRepairOrderDetail.querySelectorAll('[data-mobile-repair-order-payment-remove]').forEach((button) => {
@@ -7556,6 +7579,7 @@
     }
 
     function mobileRepairOrderTextWithinLimits() {
+      if (!syncMobileRepairOrderLineTotals({ focus: true })) return false;
       const root = els.mobileRepairOrderDetail;
       return repairOrderTextWithinLimits([
         [root?.querySelector('[data-mobile-repair-order-field="client"]'), 'КЛИЕНТ', 'client'],
@@ -8114,6 +8138,7 @@
       const addButton = target.closest('[data-mobile-repair-order-add-row]');
       if (addButton instanceof HTMLElement) {
         const section = addButton.getAttribute('data-mobile-repair-order-add-row') === 'materials' ? 'materials' : 'works';
+        if (!syncMobileRepairOrderLineTotals({ section, focus: true })) return;
         const rows = readMobileRepairOrderRows(section);
         rows.push(emptyRepairOrderRow());
         renderMobileRepairOrderRows(section, rows);
@@ -8126,7 +8151,8 @@
       if (removeButton instanceof HTMLElement) {
         const section = removeButton.getAttribute('data-mobile-repair-order-remove') === 'materials' ? 'materials' : 'works';
         const rowElement = removeButton.closest('[data-mobile-repair-order-row]');
-        if (rowElement) rowElement.remove();
+        if (!rowElement || !syncMobileRepairOrderLineTotals({ section, except: rowElement, focus: true })) return;
+        rowElement.remove();
         const rows = readMobileRepairOrderRows(section);
         renderMobileRepairOrderRows(section, rows);
         renderMobileRepairOrderTotals();
@@ -11157,15 +11183,17 @@
       };
     }
 
-    function parsePaymentAmount(value) {
+    function parsePaymentAmount(value, { rowTotal = false } = {}) {
       // Preview and POST must agree. Never turn "1e3" into "13" by dropping letters.
-      const text = String(value ?? '').trim().replace(/[\u00a0\u202f]/g, ' ');
+      const raw = String(value ?? '').trim().replace(/[\u00a0\u202f]/g, ' ');
+      const text = rowTotal ? raw.replace(/^[+-]/, '') : raw;
       if (!/^(?:(?:\d+|\d{1,3}(?: \d{3})+)(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(text)) return null;
       const [rubles, fraction = ''] = text.replace(/ /g, '').split(/[.,]/);
       const kopecks = fraction.padEnd(2, '0');
       const minor = Number(rubles + kopecks);
-      if (!Number.isSafeInteger(minor) || minor <= 0) return null;
+      if (!Number.isSafeInteger(minor) || (!rowTotal && minor === 0)) return null;
       const amount = String(Number(rubles)) + (kopecks === '00' ? '' : '.' + kopecks);
+      if (rowTotal && raw.startsWith('-') && minor) return { amount: '-' + amount, minor: -minor };
       return { amount, minor };
     }
 
