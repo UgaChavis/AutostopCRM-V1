@@ -119,3 +119,41 @@ class DesktopRepairOrderStatusBrowserTests(UiBrowserTestCase):
         preview["payroll_reversals"] = [{"amount_minor": 50000}, {"amount_minor": 1}]
         preview_reopen()
         self.assertIn("500,01 ₽", dialogs.pop())
+
+    def test_other_operators_correction_does_not_confirm_ours(self):
+        self.open_card(self.card)
+        self.page.click("#repairOrderButton")
+        self.change_status("closed")
+        answers = iter(("other", "SYNTHETIC OUR CHANGE"))
+        self.page.on(
+            "dialog",
+            lambda dialog: (
+                dialog.accept(next(answers)) if dialog.type == "prompt" else dialog.accept()
+            ),
+        )
+
+        def other_operator(route):
+            self.runtime.service.reopen_repair_order(
+                {
+                    **route.request.post_data_json,
+                    "reason_note": "SYNTHETIC OTHER CHANGE",
+                    "idempotency_key": "another-request",
+                    "actor_name": "OTHER",
+                }
+            )
+            response = route.fetch()
+            self.assertEqual(response.status, 409)
+            route.fulfill(response=response)
+
+        self.page.route("**/api/reopen_repair_order", other_operator)
+        with self.page.expect_request("**/api/get_repair_order") as readback:
+            self.page.click("#repairOrderCloseButton")
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assertFalse(readback.value.post_data_json["create_if_missing"])
+        self.assertEqual(self.writes.count("reopen_repair_order"), 1)
+        self.assertEqual(self.page.evaluate("state.activeCard.id"), self.card)
+        self.assertTrue(self.page.evaluate("repairOrderWriteNeedsVerification()"))
+        self.assertTrue(self.page.locator("#repairOrderCloseButton").is_disabled())
+        self.assertIn("не подтверждено", self.page.locator("#statusLine").inner_text().lower())
+        correction = self.stored_card(self.card)["repair_order"]["active_correction"]
+        self.assertEqual(correction["reason_note"], "SYNTHETIC OTHER CHANGE")

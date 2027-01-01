@@ -7687,6 +7687,57 @@
       return start + 'Сторно зарплаты ' + amount + ' ₽. Продолжить?';
     }
 
+    async function requestRepairOrderReopen(context) {
+      const { cardId, expectedUpdatedAt, actorName, isCurrent } = context;
+      const preview = await api('/api/preview_repair_order_reopen', {
+        method: 'POST',
+        body: { card_id: cardId, expected_updated_at: expectedUpdatedAt },
+      });
+      if (!isCurrent() || !window.confirm(repairOrderReopenQuestion(preview, cardId))) return null;
+      const reasonCode = String(window.prompt('Код причины: executor_error, work_error, material_error, amount_error или other', 'other') || '').trim();
+      const reasonNote = String(window.prompt('Опишите причину исправления', '') || '').trim();
+      if (!isCurrent()) return null;
+      if (!reasonCode || !reasonNote) {
+        setStatus('Нужно указать причину и пояснение.', true);
+        return null;
+      }
+      // Two editors can open the same order. A new status alone cannot identify this correction.
+      const key = 'ui-reopen-' + (window.crypto?.randomUUID?.() || Date.now() + '-' + Math.random().toString(16).slice(2));
+      const matches = (card) => {
+        const order = card?.repair_order;
+        const correction = order?.active_correction;
+        return card?.updated_at !== expectedUpdatedAt && order?.status === 'open'
+          && order.correction_active && typeof correction?.id === 'string' && correction.id.trim()
+          && correction.idempotency_key === key;
+      };
+      try {
+        const data = await api('/api/reopen_repair_order', {
+          method: 'POST',
+          body: {
+            card_id: cardId, expected_updated_at: expectedUpdatedAt,
+            reason_code: reasonCode, reason_note: reasonNote, idempotency_key: key,
+            actor_name: actorName, source: 'ui',
+          },
+        });
+        if (!isCurrent()) return null;
+        if (repairOrderUpdateResponseValid(data, cardId, expectedUpdatedAt) && data.meta.changed
+            && matches(data.card) && data.meta.correction_id === data.card.repair_order.active_correction.id) {
+          return { card: data.card, message: 'Заказ-наряд открыт для исправления.' };
+        }
+      } catch (error) {
+        if (!isCurrent()) return null;
+        if (error?.status === 400 && error?.code === 'validation_error') throw error;
+      }
+      const card = await readRepairOrderAfterAmbiguousWrite(context);
+      if (!isCurrent()) return null;
+      if (matches(card)) {
+        return { card, message: 'Заказ-наряд открыт. Результат подтвержден повторным чтением.' };
+      }
+      markRepairOrderWriteVerificationPending(cardId);
+      setStatus('Ваше исправление не подтверждено. Не повторяйте операцию. Закройте и откройте карточку заново.', true);
+      return null;
+    }
+
     function repairOrderCardFromResponse(data, fallbackCard, cardId) {
       if (data?.card) return data.card;
       if (!data?.repair_order) return fallbackCard || null;
@@ -7720,6 +7771,8 @@
           && (!operatorCanAccessEmployeesCashboxes() || strings(row, 'work_executor_id_snapshot work_executor_name_snapshot work_quantity_snapshot work_price_snapshot work_total_snapshot salary_mode_snapshot base_salary_snapshot work_percent_snapshot salary_amount salary_accrued_at work_salary_override_enabled work_salary_guarantee work_salary_percent_override work_salary_cost_price work_salary_note material_executor_id_snapshot material_executor_name_snapshot material_quantity_snapshot material_price_snapshot material_cost_price_snapshot material_percent_snapshot material_profit material_salary_amount material_salary_accrued_at'))));
       return Boolean(mobileCardHasRequiredFields(data?.card) && data.card.id === cardId
         && complete(data.card.repair_order) && complete(data.repair_order)
+        && ['open', 'ready', 'closed'].includes(data.card.repair_order.status)
+        && data.card.repair_order.status === data.repair_order.status
         && data.card.repair_order.correction_active === data.repair_order.correction_active
         && JSON.stringify(data.card.repair_order.active_correction) === JSON.stringify(data.repair_order.active_correction)
         && JSON.stringify(data.card.repair_order.payments) === JSON.stringify(data.repair_order.payments));
@@ -7899,62 +7952,14 @@
       }
       try {
         if (normalizeRepairOrderStatus(currentOrder.status) === 'closed') {
-          const preview = await api('/api/preview_repair_order_reopen', {
-            method: 'POST',
-            body: {
-              card_id: cardId,
-              expected_updated_at: expectedUpdatedAt,
-            },
-          });
-          if (!isCurrent()) return null;
-          if (!window.confirm(repairOrderReopenQuestion(preview, cardId))) return;
-          const reasonCode = String(window.prompt('Код причины исправления', 'other') || '').trim();
-          const reasonNote = String(window.prompt('Опишите причину исправления', '') || '').trim();
-          if (!reasonCode || !reasonNote) {
-            setStatus('Нужно указать причину и пояснение.', true);
-            return;
-          }
-          let reopenError = null;
-          let reopenedCard = null;
-          try {
-            const reopened = await api('/api/reopen_repair_order', {
-              method: 'POST',
-              body: {
-                card_id: cardId,
-                expected_updated_at: expectedUpdatedAt,
-                reason_code: reasonCode,
-                reason_note: reasonNote,
-                idempotency_key: 'mobile-reopen-' + cardId + '-' + Date.now(),
-                actor_name: context.actorName,
-                source: 'ui',
-              },
-            });
-            if (!isCurrent()) return null;
-            reopenedCard = repairOrderCardFromResponse(reopened, state.mobileRepairOrderCard, cardId);
-          } catch (error) {
-            if (!isCurrent()) return null;
-            reopenError = error;
-            reopenedCard = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
-            if (!isCurrent()) return null;
-          }
-          const appliedCard = applyMobileRepairOrderCard(reopenedCard || state.mobileRepairOrderCard, cardId, { persisted: Boolean(reopenedCard) });
+          const reopened = await requestRepairOrderReopen({ ...context, expectedUpdatedAt, isCurrent });
+          if (!isCurrent() || !reopened) return null;
+          const appliedCard = applyMobileRepairOrderCard(reopened.card, cardId, { persisted: true });
           preserveDraft = false;
+          savedDraft = true;
           await loadRepairOrders(false);
           if (!isCurrent()) return null;
-          const reopenConfirmed = Boolean(reopenedCard)
-            && normalizeRepairOrderStatus(reopenedCard.repair_order?.status) !== 'closed';
-          savedDraft = reopenConfirmed;
-          if (!savedDraft) preserveDraft = true;
-          if (reopenError && !reopenedCard) {
-            markRepairOrderWriteVerificationPending(cardId);
-            setStatus('РЕЗУЛЬТАТ ОТКРЫТИЯ ДЛЯ ИСПРАВЛЕНИЯ НЕ ОПРЕДЕЛЕН. НЕ ПОВТОРЯЙТЕ ОПЕРАЦИЮ; ЗАКРОЙТЕ И ОТКРОЙТЕ КАРТОЧКУ.', true);
-          } else if (reopenError && !reopenConfirmed) {
-            setStatus('ОТКРЫТИЕ ДЛЯ ИСПРАВЛЕНИЯ НЕ ПОДТВЕРЖДЕНО: ' + reopenError.message, true);
-          } else if (reopenError) {
-            setStatus('ЗАКАЗ-НАРЯД ОТКРЫТ; РЕЗУЛЬТАТ ПОДТВЕРЖДЕН ПОВТОРНЫМ ЧТЕНИЕМ.', false);
-          } else {
-            setStatus('ЗАКАЗ-НАРЯД ОТКРЫТ ДЛЯ ИСПРАВЛЕНИЯ.', false);
-          }
+          setStatus(reopened.message, false);
           return appliedCard;
         }
         repairOrderPatch = { ...repairOrder };
@@ -13339,60 +13344,11 @@
       const { request, context } = mutation;
       try {
         if (currentStatus === 'closed') {
-          const preview = await api('/api/preview_repair_order_reopen', {
-            method: 'POST',
-            body: {
-              card_id: cardId,
-              expected_updated_at: context.expectedUpdatedAt,
-            },
-          });
-          if (!context.isCurrent()) return;
-          if (!window.confirm(repairOrderReopenQuestion(preview, cardId))) return;
-          const reasonCode = String(window.prompt('Код причины: executor_error, work_error, material_error, amount_error или other', 'other') || '').trim();
-          const reasonNote = String(window.prompt('Опишите причину исправления', '') || '').trim();
-          if (!reasonCode || !reasonNote) {
-            setStatus('Нужно указать причину и пояснение.', true);
-            return;
-          }
-          if (!context.isCurrent()) return;
-          let reopenError = null;
-          let updatedCard = null;
-          try {
-            const data = await api('/api/reopen_repair_order', {
-              method: 'POST',
-              body: {
-                card_id: cardId,
-                expected_updated_at: context.expectedUpdatedAt,
-                reason_code: reasonCode,
-                reason_note: reasonNote,
-                idempotency_key: 'ui-reopen-' + cardId + '-' + Date.now(),
-                actor_name: context.actorName,
-                source: 'ui',
-              },
-            });
-            if (!context.isCurrent()) return;
-            updatedCard = repairOrderCardFromResponse(data, state.activeCard, cardId);
-          } catch (error) {
-            if (!context.isCurrent()) return;
-            reopenError = error;
-            updatedCard = await readRepairOrderAfterAmbiguousWrite(context);
-            if (!context.isCurrent()) return;
-          }
-          if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || currentOrder);
+          const reopened = await requestRepairOrderReopen(context);
+          if (!context.isCurrent() || !reopened) return;
+          applyRepairOrderCardUpdate(reopened.card, reopened.card.repair_order);
           await refreshRepairOrdersListAfterMutation();
-          if (!context.isCurrent()) return;
-          const reopenConfirmed = Boolean(updatedCard)
-            && normalizeRepairOrderStatus(updatedCard.repair_order?.status) !== 'closed';
-          if (reopenError && !updatedCard) {
-            markRepairOrderWriteVerificationPending(cardId);
-            setStatus('РЕЗУЛЬТАТ ОТКРЫТИЯ ДЛЯ ИСПРАВЛЕНИЯ НЕ ОПРЕДЕЛЕН. НЕ ПОВТОРЯЙТЕ ОПЕРАЦИЮ; ЗАКРОЙТЕ И ОТКРОЙТЕ КАРТОЧКУ.', true);
-          } else if (reopenError && !reopenConfirmed) {
-            setStatus('Открытие для исправления не подтверждено: ' + reopenError.message, true);
-          } else if (reopenError) {
-            setStatus('Заказ-наряд открыт; результат подтвержден повторным чтением.', false);
-          } else {
-            setStatus('Заказ-наряд открыт для исправления.', false);
-          }
+          if (context.isCurrent()) setStatus(reopened.message, false);
           return;
         }
         const persisted = await persistRepairOrderRecord({ silent: true, request });

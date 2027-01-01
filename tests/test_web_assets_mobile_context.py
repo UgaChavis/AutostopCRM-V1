@@ -603,7 +603,10 @@ global.window={confirm(text){reopenQuestion=text;return true;},prompt(){return '
   for(let i=0;i<5 && calls.at(-1)===reopenWrite;i++) await Promise.resolve();
   const reopenReadback=calls.at(-1);
   assert.equal(reopenReadback.path,'/api/get_repair_order');
-  reopenReadback.resolve(orderResponse('J','j-r2'));
+  const result=orderResponse('J','j-r2');
+  result.repair_order.correction_active=true;
+  result.repair_order.active_correction={id:'correction',idempotency_key:reopenWrite.options.body.idempotency_key};
+  reopenReadback.resolve(result);
   await reopen;
   assert.equal(state.mobileRepairOrderCard.updated_at,'j-r2');
   assert.equal(state.mobileRepairOrderCard.repair_order.status,'open');
@@ -612,6 +615,30 @@ global.window={confirm(text){reopenQuestion=text;return true;},prompt(){return '
   assert.equal(repaired.at(-1).id,'J');
   assert.equal(cached.at(-1).id,'J');
   assert.ok(listLoads>=4);
+
+  state.mobileRepairOrderContextGeneration++;
+  state.mobileRepairOrderCardId='K';
+  state.mobileRepairOrderCard={id:'K',updated_at:'k-r1',repair_order:{status:'closed'}};
+  const retry=saveMobileRepairOrder();
+  const nextPreview=calls.at(-1);
+  nextPreview.resolve({card_id:'K'});
+  for(let i=0;i<6 && calls.at(-1)===nextPreview;i++) await Promise.resolve();
+  const nextWrite=calls.at(-1);
+  assert.equal(nextWrite.path,'/api/reopen_repair_order');
+  assert.notEqual(nextWrite.options.body.idempotency_key,reopenWrite.options.body.idempotency_key);
+  nextWrite.resolve(orderResponse('OTHER','foreign'));
+  for(let i=0;i<7 && calls.at(-1)===nextWrite;i++) await Promise.resolve();
+  assert.equal(calls.at(-1).path,'/api/get_repair_order');
+  assert.equal(calls.at(-1).options.body.card_id,'K');
+  const verified=orderResponse('K','k-r2');
+  verified.repair_order.correction_active=true;
+  verified.repair_order.active_correction={id:'next',idempotency_key:nextWrite.options.body.idempotency_key};
+  calls.at(-1).resolve(verified);
+  await retry;
+  assert.equal(state.mobileRepairOrderCardId,'K');
+  assert.equal(state.mobileRepairOrderCard.updated_at,'k-r2');
+  assert.equal(state.mobileRepairOrderSaving,false);
+  assert.ok(!cached.some(c=>c.id==='OTHER'));
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
         )
