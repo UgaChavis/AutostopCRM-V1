@@ -62,11 +62,12 @@ class CardZeroMileageBrowserTests(UiBrowserTestCase):
             self.page.evaluate("sessionStorage.getItem('autostop:mobile-card-create-pending')")
         )
         field.fill("")
+        requests = self.watch_card_creations()
         self.page.locator("#mobileCardSaveButton").click()
         self.page.wait_for_function(
             "!state.mobileCardSaving && !state.mobileCardCreating && !!state.mobileCardId"
         )
-        self.assertEqual(self.writes.count("create_card"), 1)
+        self.assert_receipt_checks(requests, 1)
 
     def test_creating_order_cannot_create_card_with_zero(self):
         self.load_board()

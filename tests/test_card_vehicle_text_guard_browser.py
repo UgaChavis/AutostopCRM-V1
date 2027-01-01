@@ -174,6 +174,7 @@ class CardVehicleTextGuardBrowserTests(UiBrowserTestCase):
                 self.page.evaluate("sessionStorage.getItem('autostop:mobile-card-create-pending')")
             )
         method = "update_card" if existing else "create_card"
+        requests = self.watch_card_creations()
         with self.page.expect_response("**/api/" + method) as response:
             save_draft()
         self.assertEqual(response.value.status, 200)
@@ -183,7 +184,10 @@ class CardVehicleTextGuardBrowserTests(UiBrowserTestCase):
         saved = self.stored_card(saved_id)
         self.assertEqual(saved["title"], title_text)
         self.assertEqual(saved["vehicle"], " ".join(vehicle_text.split()))
-        self.assertEqual(self.writes.count(method), 1)
+        if mobile and not existing:
+            self.assert_receipt_checks(requests, 1)
+        else:
+            self.assertEqual(self.writes.count(method), 1)
         if mobile:
             self.assertEqual(self.page.evaluate("state.mobileCardId"), saved_id)
         else:

@@ -751,7 +751,7 @@ affected records and review intent before saving. After a warning about a
 committed file and pending change feed, verify the actual result and let feed
 reconciliation finish. Never replay a payment to clear a warning.
 
-### Creating a card in the desktop editor
+### Creating a card in a browser
 
 The desktop editor requests a receipt for each new card, including cards
 without a selected client. It verifies the returned card by ID before closing
@@ -765,6 +765,14 @@ the card by ID. A missing receipt or a conflicting card leaves the draft open.
 Do not repeat the business operation. The receipt key belongs to the open
 editor. After closing or reloading, verify the previous outcome before starting
 a fresh draft. A matching title alone cannot identify the saved card.
+
+The mobile editor verifies the returned ID and revision against the original
+receipt before opening the new card. On an uncertain outcome the button changes
+to `ПРОВ.`. With the same draft this checks the existing receipt and reads the
+card by ID. It cannot create another card. A changed draft, missing receipt or
+intervening edit requires review. Only the pending flag survives a page reload.
+After discarding the form or reloading, inspect the board before starting a new
+draft in another tab.
 
 ### Offline shipment review
 

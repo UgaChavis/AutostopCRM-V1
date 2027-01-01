@@ -607,7 +607,7 @@ class WebAssetsTests(unittest.TestCase):
             BOARD_WEB_APP_HTML,
         )
         self.assertIn("const isNewCard = state.mobileCardCreating;", BOARD_WEB_APP_HTML)
-        self.assertIn("mobileCardWrite('/api/create_card'", BOARD_WEB_APP_HTML)
+        self.assertIn("requestCardCreation(state.mobileCardCreateAttempt,", BOARD_WEB_APP_HTML)
         self.assertIn("state.mobileCardCreating = false;", BOARD_WEB_APP_HTML)
         self.assertIn(
             "els.mobileCardCreateButton?.addEventListener('click', openMobileNewCard);",

@@ -103,6 +103,7 @@
       mobileCardContextGeneration: 0,
       mobileCardOpenRequest: null,
       mobileCardSaveRequest: null,
+      mobileCardCreateAttempt: null,
       mobileCardFilesRequest: null,
       mobileCardJournalRequest: null,
       mobileCardId: '',
@@ -2666,6 +2667,7 @@
         operatorUsers: [], operatorPermissionEditorUsername: '', operatorEmployeeBindingUser: '',
         operatorProfileRequest: null, operatorProfileRefreshAttemptAt: 0, operatorProfileDenials: new Set(),
         mobileCardOpenRequest: null, mobileCardSaveRequest: null, mobileCardFilesRequest: null,
+        mobileCardCreateAttempt: null,
         mobileCardJournalRequest: null, mobileCardCreating: false, mobileCardLoading: false,
         mobileCardSaving: false, mobileCardFilesBusy: false, mobileCardDraftBaseline: '', mobileCardWriteVerificationPending: new Set(),
         mobileView: 'board', mobileMorePanel: '', mobileMorePanelIntent: null,
@@ -5941,7 +5943,7 @@
       if (els.mobileCardSaveButton) {
         const busy = state.mobileCardSaving || state.mobileCardLoading || state.mobileCardFilesBusy;
         els.mobileCardSaveButton.disabled = busy;
-        els.mobileCardSaveButton.textContent = busy ? '...' : 'СОХР.';
+        els.mobileCardSaveButton.textContent = busy ? '...' : (state.mobileCardCreateAttempt ? 'ПРОВ.' : 'СОХР.');
       }
     }
 
@@ -6512,13 +6514,21 @@
 
     const MOBILE_CARD_CREATE_PENDING_KEY = 'autostop:mobile-card-create-pending';
 
-    function beginMobileCardCreate() {
+    function beginMobileCardCreate(body, guard) {
+      const key = JSON.stringify(body);
+      if (state.mobileCardCreateAttempt) {
+        return state.mobileCardCreateAttempt.key === key ? ''
+          : 'ЧЕРНОВИК ИЗМЕНЁН. ДЛЯ СВЕРКИ ВЕРНИТЕ ИСХОДНЫЕ ДАННЫЕ ИЛИ ПРОВЕРЬТЕ ДОСКУ.';
+      }
       try {
         if (window.sessionStorage.getItem(MOBILE_CARD_CREATE_PENDING_KEY) !== null) {
           return 'РЕЗУЛЬТАТ СОЗДАНИЯ НЕ ПОДТВЕРЖДЁН. ПРОВЕРЬТЕ ДОСКУ; ПОСЛЕ ПРОВЕРКИ ОТКРОЙТЕ НОВУЮ ВКЛАДКУ ДЛЯ СОЗДАНИЯ.';
         }
+        const attempt = guard.cardCreateAttempt(key);
         window.sessionStorage.setItem(MOBILE_CARD_CREATE_PENDING_KEY, '1');
         if (window.sessionStorage.getItem(MOBILE_CARD_CREATE_PENDING_KEY) !== '1') throw new Error('storage');
+        // Keep the payload and key only in this editor. Reloads retain just the guard.
+        state.mobileCardCreateAttempt = attempt;
         return '';
       } catch (_) {
         return 'НЕВОЗМОЖНО СОХРАНИТЬ ЗАЩИТУ ОТ ПОВТОРА СОЗДАНИЯ КАРТОЧКИ.';
@@ -6526,6 +6536,7 @@
     }
 
     function finishMobileCardCreate() {
+      state.mobileCardCreateAttempt = null;
       try {
         window.sessionStorage.removeItem(MOBILE_CARD_CREATE_PENDING_KEY);
         return window.sessionStorage.getItem(MOBILE_CARD_CREATE_PENDING_KEY) === null;
@@ -6617,6 +6628,7 @@
       state.mobileCardContextGeneration = (state.mobileCardContextGeneration || 0) + 1;
       state.mobileCardOpenRequest = null;
       state.mobileCardSaveRequest = null;
+      state.mobileCardCreateAttempt = null;
       state.mobileCardFilesRequest = null;
       state.mobileCardJournalRequest = null;
     }
@@ -6752,12 +6764,10 @@
       if (!cardTextCanSave(payload, true)) return;
       if (!cardMileageCanSave(payload.vehicle_profile)) return;
       if (!isNewCard && !payload.expected_updated_at) return setStatus('НЕ ПОДТВЕРЖДЕНА ВЕРСИЯ КАРТОЧКИ. ОТКРОЙТЕ ЕЁ ЗАНОВО.', true);
-      if (isNewCard) {
-        const error = beginMobileCardCreate();
-        if (error) return setStatus(error, true);
-      }
       const context = captureMobileCardContext();
       payload.actor_name = context.actorName;
+      const checking = isNewCard && Boolean(state.mobileCardCreateAttempt);
+      let guard = null;
       const saveRequest = {};
       state.mobileCardSaveRequest = saveRequest;
       const isCurrent = () => state.mobileCardSaveRequest === saveRequest && context.isCurrent();
@@ -6768,18 +6778,17 @@
         els.mobileCardSaveButton.textContent = '...';
       }
       try {
-        if (!isNewCard && (!await requireCardLinkSettled(cardId, isCurrent) || !isCurrent())) return null;
+        if (isNewCard) {
+          // Lazy function proxies may be asynchronous on the first opening.
+          // Load before setting the pending flag or preparing a request.
+          guard = await ensureBoardModule('card_save');
+          if (!isCurrent()) return null;
+          delete payload.expected_updated_at;
+          const error = beginMobileCardCreate(payload, guard);
+          if (error) return setStatus(error, true);
+        } else if (!await requireCardLinkSettled(cardId, isCurrent) || !isCurrent()) return null;
         const data = isNewCard
-          ? await mobileCardWrite('/api/create_card', {
-              actor_name: payload.actor_name,
-              source: payload.source,
-              vehicle: payload.vehicle,
-              title: payload.title,
-              description: payload.description,
-              column: payload.column,
-              tags: payload.tags,
-              vehicle_profile: payload.vehicle_profile,
-          })
+          ? await guard.requestCardCreation(state.mobileCardCreateAttempt, checking, isCurrent, true)
           : await mobileCardWrite('/api/update_card', { card_id: cardId, ...payload });
         if (!isCurrent()) return null;
         const responseCard = data?.card;
@@ -6809,12 +6818,14 @@
         return updatedCard;
       } catch (error) {
         if (isCurrent()) {
-          const definite = error?.status === 400 && error?.code === 'validation_error';
+          if (isNewCard && !guard) return setStatus('НЕ УДАЛОСЬ ЗАГРУЗИТЬ МОДУЛЬ СОХРАНЕНИЯ. ЗАПРОС НЕ ОТПРАВЛЕН.', true);
+          const definite = !checking && !state.mobileCardCreateAttempt?.cardId
+            && error?.status === 400 && error?.code === 'validation_error';
           if (isNewCard && definite && !finishMobileCardCreate()) setStatus('СОЗДАНИЕ ОТКЛОНЕНО, НО ЗАЩИТА ПОВТОРА НЕ СНЯТА.', true);
           else if (!definite) {
             if (!isNewCard) state.mobileCardWriteVerificationPending.add(cardId);
             setStatus(isNewCard
-              ? 'РЕЗУЛЬТАТ СОЗДАНИЯ НЕ ПОДТВЕРЖДЁН. ПРОВЕРЬТЕ ДОСКУ; ПОВТОР ОСТАНОВЛЕН.'
+              ? 'СОЗДАНИЕ НЕ ПОДТВЕРЖДЕНО. ПОВТОРНОЕ НАЖАТИЕ ТОЛЬКО ПРОВЕРИТ РЕЗУЛЬТАТ. ПРОВЕРЬТЕ ДОСКУ ПЕРЕД ЗАКРЫТИЕМ.'
               : 'РЕЗУЛЬТАТ СОХРАНЕНИЯ НЕ ПОДТВЕРЖДЁН. ЗАКРОЙТЕ И ОТКРОЙТЕ КАРТОЧКУ ЗАНОВО.', true);
           } else setStatus(error.message, true);
         }
@@ -6826,7 +6837,7 @@
           syncMobileCardEditorBusyState();
           if (els.mobileCardSaveButton) {
             els.mobileCardSaveButton.disabled = !isNewCard && state.mobileCardWriteVerificationPending.has(cardId);
-            els.mobileCardSaveButton.textContent = 'СОХР.';
+            els.mobileCardSaveButton.textContent = state.mobileCardCreateAttempt ? 'ПРОВ.' : 'СОХР.';
           }
         }
       }

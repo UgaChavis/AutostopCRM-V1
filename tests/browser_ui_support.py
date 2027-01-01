@@ -111,6 +111,22 @@ class UiBrowserTestCase(unittest.TestCase):
             {"title": title, "source": "ui", "actor_name": "admin", **fields}
         )["card"]["id"]
 
+    def watch_card_creations(self):
+        requests = []
+
+        def observe(request):
+            if request.method == "POST" and request.url.endswith("/api/create_card"):
+                requests.append(request.post_data_json)
+
+        self.page.on("request", observe)
+        return requests
+
+    def assert_receipt_checks(self, requests, checks):
+        self.assertEqual(len(requests), 1 + checks)
+        self.assertTrue(requests[0].get("idempotency_key"))
+        self.assertNotIn("receipt_only", requests[0])
+        self.assertEqual(requests[1:], [requests[0] | {"receipt_only": True}] * checks)
+
     def create_client_and_open(self, name: str) -> str:
         client_id = self.runtime.service.create_client(
             {"client_type": "company", "display_name": name, "source": "ui"}

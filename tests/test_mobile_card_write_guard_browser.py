@@ -23,8 +23,223 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         self.page.locator("#mobileCardTitleInput").fill("SYNTHETIC MOBILE EDIT")
         return card
 
+    def saved_ids(self):
+        return {card["id"] for card in self.runtime.service.get_cards()["cards"]}
+
+    def press_save(self):
+        self.page.locator("#mobileCardSaveButton").click()
+        self.page.wait_for_function("!state.mobileCardSaving")
+
+    def assert_unconfirmed(self):
+        self.assertTrue(self.page.evaluate("state.mobileCardCreating && !state.mobileCardId"))
+        self.assertEqual(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker), "1")
+        self.assertEqual(
+            self.page.locator("#mobileCardTitleInput").input_value(), "SYNTHETIC MOBILE NEW"
+        )
+
+    def test_lost_create_reply_checks_original_request_even_with_identical_titles(self):
+        self.open_new()
+        title = "SYNTHETIC MOBILE NEW"
+        other = self.create_card(title)
+        before = self.saved_ids()
+        requests = []
+        saved = []
+
+        def lose_reply(route):
+            requests.append(route.request.post_data_json)
+            response = route.fetch()
+            if len(requests) == 1:
+                saved.append(response.json()["data"]["card"]["id"])
+                route.abort()
+            else:
+                route.fulfill(response=response)
+
+        self.page.route("**/api/create_card", lose_reply)
+        self.press_save()
+        self.assert_unconfirmed()
+        field = self.page.locator("#mobileCardTitleInput")
+        field.fill("CHANGED AFTER TIMEOUT")
+        self.press_save()
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(field.input_value(), "CHANGED AFTER TIMEOUT")
+        field.fill(title)
+        self.press_save()
+        self.assert_receipt_checks(requests, 1)
+        self.assertNotEqual(saved[0], other)
+        self.assertEqual(self.page.evaluate("state.mobileCardId"), saved[0])
+        self.assertIsNone(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker))
+        self.assertEqual(self.saved_ids(), before | {saved[0]})
+
+    def test_missing_create_and_rejected_receipt_cannot_rearm_creation(self):
+        self.open_new()
+        requests = []
+
+        before = self.saved_ids()
+
+        def missing(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                route.abort()
+            elif len(requests) == 2:
+                route.fulfill(status=400, json={"ok": False, "error": {"code": "validation_error"}})
+            else:
+                route.fulfill(response=route.fetch())
+
+        self.page.route("**/api/create_card", missing)
+        for _ in range(3):
+            self.press_save()
+            self.assert_unconfirmed()
+        self.assert_receipt_checks(requests, 2)
+        self.assertEqual(self.saved_ids(), before)
+
+    def test_create_rejects_another_full_card_even_with_identical_details(self):
+        other = self.create_card("SYNTHETIC MOBILE NEW")
+        self.open_new()
+        requests = []
+
+        def mix(route):
+            requests.append(route.request.post_data_json)
+            response = route.fetch()
+            reply = response.json()
+            if len(requests) == 1:
+                card = self.runtime.service.get_card({"card_id": other})["card"]
+                self.assertNotEqual(card["id"], reply["data"]["card"]["id"])
+                for field in ("title", "column", "description", "vehicle", "client_id"):
+                    self.assertEqual(card[field], reply["data"]["card"][field])
+                reply["data"]["card"] = card
+            route.fulfill(json=reply)
+
+        self.page.route("**/api/create_card", mix)
+        self.press_save()
+        self.assert_unconfirmed()
+        self.press_save()
+        self.assert_unconfirmed()
+        self.assert_receipt_checks(requests, 2)
+
+    def test_intervening_edit_cannot_confirm_mobile_creation(self):
+        self.open_new()
+        requests = []
+
+        def change(route):
+            requests.append(route.request.post_data_json)
+            response = route.fetch()
+            if len(requests) == 1:
+                card = response.json()["data"]["card"]
+                self.runtime.service.update_card(
+                    {
+                        "card_id": card["id"],
+                        "expected_updated_at": card["updated_at"],
+                        "description": "OTHER OPERATOR",
+                        "source": "ui",
+                        "actor_name": "admin",
+                    }
+                )
+            route.fulfill(response=response)
+
+        self.page.route("**/api/create_card", change)
+        self.press_save()
+        self.assert_unconfirmed()
+        self.press_save()
+        self.assert_unconfirmed()
+        self.assert_receipt_checks(requests, 2)
+
+    def test_create_receipt_must_be_complete_and_belong_to_this_attempt(self):
+        self.open_new()
+        requests = []
+        saved = []
+
+        def incomplete(route):
+            requests.append(route.request.post_data_json)
+            response = route.fetch()
+            reply = response.json()
+            if len(requests) == 1:
+                saved.append(reply["data"]["card"]["id"])
+            if len(requests) == 2:
+                reply["data"].pop("replayed", None)
+            if len(requests) == 3:
+                reply["data"]["card"].pop("vehicle_profile")
+            if len(requests) == 4:
+                reply["data"]["card"]["id"] = "11111111-1111-4111-8111-111111111111"
+            route.fulfill(json=reply)
+
+        self.page.route("**/api/create_card", incomplete)
+        for _ in range(3):
+            self.press_save()
+            self.assert_unconfirmed()
+        self.press_save()
+        self.assert_receipt_checks(requests, 4)
+        self.assertEqual(self.page.evaluate("state.mobileCardId"), saved[0])
+        self.assertIsNone(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker))
+
+    def test_first_mobile_create_waits_for_module_before_setting_marker_or_writing(self):
+        self.open_new()
+        requests = self.watch_card_creations()
+        module_path = self.page.evaluate("BOARD_MODULE_MANIFEST.card_save")
+        held = []
+        self.page.route("**" + module_path, lambda route: held.append(route))
+        with self.page.expect_request("**" + module_path):
+            self.page.locator("#mobileCardSaveButton").click()
+        self.page.wait_for_function("state.mobileCardSaving && boardModuleRecords.has('card_save')")
+        self.assertFalse(requests)
+        self.assertFalse(self.page.locator("#mobileCardTitleInput").is_editable())
+        self.assertIsNone(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker))
+        held.pop().abort()
+        self.page.wait_for_function("!state.mobileCardSaving")
+        self.assertFalse(requests)
+        self.assertTrue(self.page.locator("#mobileCardTitleInput").is_editable())
+        self.assertIsNone(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker))
+        self.assertIn("НЕ ОТПРАВЛЕН", self.page.locator("#mobileStatusLine").inner_text())
+        self.page.unroute("**" + module_path)
+        self.press_save()
+        self.assert_receipt_checks(requests, 1)
+        self.assertTrue(self.page.evaluate("!!state.mobileCardId && !state.mobileCardCreating"))
+
+    def test_receipt_validation_failure_does_not_undo_a_successful_creation(self):
+        self.open_new()
+        requests = []
+        saved = []
+
+        def reject_receipt(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 2:
+                route.fulfill(
+                    status=400,
+                    json={"ok": False, "error": {"code": "validation_error", "message": "TEST"}},
+                )
+                return
+            response = route.fetch()
+            saved.append(response.json()["data"]["card"]["id"])
+            route.fulfill(response=response)
+
+        self.page.route("**/api/create_card", reject_receipt)
+        self.press_save()
+        self.assert_unconfirmed()
+        self.assertEqual(self.page.locator("#mobileCardSaveButton").inner_text(), "ПРОВ.")
+        self.press_save()
+        self.assert_receipt_checks(requests, 2)
+        self.assertEqual(saved, [self.page.evaluate("state.mobileCardId")] * 2)
+        self.assertEqual(self.page.locator("#mobileCardSaveButton").inner_text(), "СОХР.")
+
+    def test_discard_forgets_request_but_cannot_remove_guard_or_reuse_receipt(self):
+        self.open_new()
+        requests = self.watch_card_creations()
+        self.page.route("**/api/create_card", lambda route: route.abort())
+        self.press_save()
+        self.assert_unconfirmed()
+        self.assertTrue(self.page.evaluate("!!state.mobileCardCreateAttempt?.createBody"))
+        self.page.once("dialog", lambda dialog: dialog.accept())
+        self.page.locator("#mobileCardBackButton").click()
+        self.assertIsNone(self.page.evaluate("state.mobileCardCreateAttempt"))
+        self.page.locator("#mobileCardCreateButton").click()
+        self.page.locator("#mobileCardTitleInput").fill("SYNTHETIC MOBILE NEW")
+        self.press_save()
+        self.assert_unconfirmed()
+        self.assert_receipt_checks(requests, 0)
+        self.assertIsNone(self.page.evaluate("state.mobileCardCreateAttempt"))
+
     def test_unknown_create_marker_survives_reload_and_blocks_repeat(self):
         self.open_new()
+        requests = self.watch_card_creations()
         created = []
 
         def lose_reply(route):
@@ -47,14 +262,17 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
             "SYNTHETIC MOBILE NEW",
         )
         self.assertEqual(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker), "1")
-        self.page.locator("#mobileCardSaveButton").click()
-        self.assertEqual(len(created), 1)
+        self.press_save()
+        self.assert_receipt_checks(requests, 1)
+        self.assertEqual(created, [created[0]] * 2)
+        self.assert_unconfirmed()
         self.page.reload(wait_until="domcontentloaded")
         self.page.wait_for_function("window.__AUTOSTOP_UI_BOUND__ && state.operatorSessionToken")
         self.page.locator("#mobileCardCreateButton").click()
         self.page.locator("#mobileCardTitleInput").fill("SYNTHETIC OTHER BODY")
-        self.page.locator("#mobileCardSaveButton").click()
-        self.assertEqual(len(created), 1)
+        self.press_save()
+        self.assert_receipt_checks(requests, 1)
+        self.assertEqual(created, [created[0]] * 2)
         self.assertEqual(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker), "1")
 
     def test_storage_failure_prevents_create(self):
@@ -224,12 +442,12 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         )
 
     def test_retryable_http_errors_keep_create_marker(self):
-        self.open_new()
         for status in (408, 429):
+            self.open_new()
             attempts = []
 
             def reject(route):
-                attempts.append(route.request.url)
+                attempts.append(route.request.post_data_json)
                 route.fulfill(
                     status=status,
                     json={
@@ -241,8 +459,8 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
             self.page.route("**/api/create_card", reject)
             self.page.locator("#mobileCardSaveButton").click()
             self.page.wait_for_function("!state.mobileCardSaving")
-            self.page.locator("#mobileCardSaveButton").click()
-            self.assertEqual(len(attempts), 1)
+            self.press_save()
+            self.assert_receipt_checks(attempts, 1)
             self.assertEqual(
                 self.page.evaluate("key => sessionStorage.getItem(key)", self.marker), "1"
             )
@@ -254,14 +472,14 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         attempts = []
 
         def malformed(route):
-            attempts.append(route.request.url)
+            attempts.append(route.request.post_data_json)
             route.fulfill(json={"ok": True, "data": {"card": {}}})
 
         self.page.route("**/api/create_card", malformed)
         self.page.locator("#mobileCardSaveButton").click()
         self.page.wait_for_function("!state.mobileCardSaving")
-        self.page.locator("#mobileCardSaveButton").click()
-        self.assertEqual(len(attempts), 1)
+        self.press_save()
+        self.assert_receipt_checks(attempts, 1)
         self.assertEqual(self.page.evaluate("key => sessionStorage.getItem(key)", self.marker), "1")
         self.assertEqual(
             self.page.locator("#mobileCardTitleInput").input_value(), "SYNTHETIC MOBILE NEW"
@@ -272,9 +490,9 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         self.open_new()
         held = []
         self.page.route("**/api/create_card", lambda route: held.append(route))
-        self.page.locator("#mobileCardSaveButton").click()
+        with self.page.expect_request("**/api/create_card"):
+            self.page.locator("#mobileCardSaveButton").click()
         self.page.wait_for_function("state.mobileCardSaving")
-        self.page.wait_for_timeout(150)
         self.assertEqual(len(held), 1)
         self.page.evaluate(
             "id => { openMobileNewCard(); openMobileCardDetail(id); closeMobileCardDetail(); }",
@@ -366,7 +584,7 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         attempts = []
 
         def partial(route):
-            attempts.append(route.request.url)
+            attempts.append(route.request.post_data_json)
             route.fulfill(
                 json={
                     "ok": True,
@@ -387,8 +605,8 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#mobileCardTitleInput").input_value(), "SYNTHETIC MOBILE NEW"
         )
-        self.page.locator("#mobileCardSaveButton").click()
-        self.assertEqual(len(attempts), 1)
+        self.press_save()
+        self.assert_receipt_checks(attempts, 1)
 
     def test_partial_update_response_blocks_retry_and_keeps_draft(self):
         card = self.open_existing()
@@ -728,6 +946,7 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
 
     def test_partial_vehicle_profile_after_create_keeps_marker(self):
         self.open_new()
+        requests = self.watch_card_creations()
         created = []
 
         def partial(route):
@@ -746,8 +965,10 @@ class MobileCardWriteGuardBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             self.page.locator("#mobileCardTitleInput").input_value(), "SYNTHETIC MOBILE NEW"
         )
-        self.page.locator("#mobileCardSaveButton").click()
-        self.assertEqual(len(created), 1)
+        self.press_save()
+        self.assert_receipt_checks(requests, 1)
+        self.assertEqual(created, [created[0]] * 2)
+        self.assert_unconfirmed()
 
     def test_partial_vehicle_profile_after_update_blocks_retry(self):
         card = self.open_existing()

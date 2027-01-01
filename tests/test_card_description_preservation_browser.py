@@ -229,8 +229,13 @@ class CardDescriptionPreservationBrowserTests(UiBrowserTestCase):
         if card_id:
             self.assertEqual(self.stored_card(card_id)["description"], "Original")
         editor.fill(description[:-1])
+        requests = self.watch_card_creations()
         self.save_mobile_description()
-        self.assertEqual(self.writes.count("update_card" if card_id else "create_card"), 1)
+        if card_id:
+            self.assertEqual(self.writes.count("update_card"), 1)
+            self.assertFalse(requests)
+        else:
+            self.assert_receipt_checks(requests, 1)
         saved_id = self.page.evaluate("state.mobileCardId")
         self.assertTrue(saved_id)
         if card_id:

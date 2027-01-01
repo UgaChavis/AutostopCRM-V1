@@ -189,6 +189,46 @@
       return checkpoint.data;
     }
 
+    function cardCreateAttempt(key) {
+      const entropy = window.crypto.getRandomValues(new Uint32Array(4));
+      return { key, createBody: { ...JSON.parse(key), idempotency_key: 'ui-card-' + entropy.join('-') } };
+    }
+
+    async function requestCardCreation(attempt, checking, isCurrent, verifyByReceipt = false) {
+      const body = attempt.createBody;
+      const lookup = { ...body, receipt_only: true };
+      const request = checking ? lookup : body;
+      const response = await cardPersistWrite('/api/create_card', request);
+      if (!isCurrent()) return null;
+      const created = response?.card;
+      // Even a truncated reply can constrain the ID, but cannot confirm a save.
+      if (!attempt.cardId && typeof created?.id === 'string' && created.id.trim() === created.id) {
+        attempt.cardId = created.id;
+      }
+      const matches = card => mobileCardHasRequiredFields(card) && !card.archived
+        && cardSaveRevisionCurrent(card, card.id)
+        && card.client_id === (body.client_id || '') && card.title === body.title.trim()
+        && card.column === body.column && card.description === body.description
+        && card.created_at === card.updated_at
+        && card.client_vehicle_id === card.client_vehicle_id.trim()
+        && (body.create_vehicle_from_card ? Boolean(card.client_vehicle_id)
+          : card.client_vehicle_id === (body.client_vehicle_id || ''));
+      if ((checking && response?.replayed !== true) || !matches(created)
+          || attempt.cardId !== created.id) throw new Error();
+      // A mobile draft has no client link. Bind its initial ID to the receipt
+      // even if another card has identical fields. A lookup already supplies
+      // this binding on recovery, so verify that reply with a fresh ID read.
+      const byReceipt = verifyByReceipt && !checking;
+      const current = byReceipt
+        ? await cardPersistWrite('/api/create_card', lookup)
+        : await api('/api/get_card?card_id=' + encodeURIComponent(created.id));
+      if (!isCurrent()) return null;
+      if ((byReceipt && current?.replayed !== true) || !matches(current?.card) || current.card.id !== created.id
+          || current.card.client_vehicle_id !== created.client_vehicle_id
+          || current.card.updated_at !== created.updated_at) throw new Error();
+      return current;
+    }
+
     async function persistNewCard(body, isCurrent) {
       const key = JSON.stringify(body);
       let attempt = state.cardPersistCheckpoint;
@@ -200,37 +240,14 @@
         if ((body.client_id && !body.expected_client_updated_at) || (body.create_vehicle_from_card && body.client_vehicle_id)) {
           throw new Error('ОБНОВИТЕ ДАННЫЕ КЛИЕНТА И ЗАНОВО ВЫБЕРИТЕ АВТОМОБИЛЬ.');
         }
-        const entropy = window.crypto.getRandomValues(new Uint32Array(4));
-        const createBody = { ...JSON.parse(key), idempotency_key: 'ui-card-' + entropy.join('-') };
-        attempt = state.cardPersistCheckpoint = { key, createBody };
+        attempt = state.cardPersistCheckpoint = cardCreateAttempt(key);
       }
       attempt.busy = true;
       // Only the first call can create. A lost response is resolved exclusively
       // through the original receipt, even if it is unavailable or has expired.
       try {
-        const request = checking ? { ...attempt.createBody, receipt_only: true } : attempt.createBody;
-        const response = await cardPersistWrite('/api/create_card', request);
-        if (!isCurrent()) return null;
-        const created = response?.card;
-        // Even a truncated reply can constrain the ID, but cannot confirm a save.
-        if (!attempt.cardId && typeof created?.id === 'string' && created.id.trim() === created.id) {
-          attempt.cardId = created.id;
-        }
-        const matches = card => mobileCardHasRequiredFields(card) && !card.archived
-          && cardSaveRevisionCurrent(card, card.id)
-          && card.client_id === (body.client_id || '') && card.title === body.title.trim()
-          && card.column === body.column && card.description === body.description
-          && card.created_at === card.updated_at
-          && card.client_vehicle_id === card.client_vehicle_id.trim()
-          && (body.create_vehicle_from_card ? Boolean(card.client_vehicle_id)
-            : card.client_vehicle_id === (body.client_vehicle_id || ''));
-        if ((checking && response?.replayed !== true) || !matches(created)
-            || attempt.cardId !== created.id) throw new Error();
-        const current = await api('/api/get_card?card_id=' + encodeURIComponent(created.id));
-        if (!isCurrent()) return null;
-        if (!matches(current?.card) || current.card.id !== created.id
-            || current.card.client_vehicle_id !== created.client_vehicle_id
-            || current.card.updated_at !== created.updated_at) throw new Error();
+        const current = await requestCardCreation(attempt, checking, isCurrent);
+        if (!current || !isCurrent()) return null;
         state.pendingCardClientVehicleId = current.card.client_vehicle_id;
         state.pendingCreateClientVehicleFromCard = false;
         attempt.data = current;
