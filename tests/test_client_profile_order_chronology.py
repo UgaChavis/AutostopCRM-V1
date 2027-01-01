@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.services_case import CardServiceCase
+from minimal_kanban.services.errors import ServiceError
 from minimal_kanban.storage.json_store import StateFileCorruptedError
 
 
@@ -56,6 +57,72 @@ class ClientProfileOrderChronologyTests(CardServiceCase):
             for path in root.rglob("*")
             if path.is_file()
         }
+
+    def install_balances(self, count, *, warning=None):
+        stamp = "2026-11-01T10:00:00Z"
+        self.install([(f"{i:03d}", stamp, stamp) for i in range(count)])
+        state = json.loads(self.state_file.read_text(encoding="utf-8"))
+        for i, card in enumerate(state["cards"]):
+            card["vehicle"] = f"SYNTHETIC CAR {i % 4}"
+            order = card["repair_order"]
+            order["works"] = [{"id": "row-1", "name": "Test", "quantity": "1", "price": "100.25"}]
+        oldest = state["cards"][0]
+        order = oldest["repair_order"]
+        order["payments"] = [{"id": "paid", "amount": "49.50", "payment_method": "cash"}]
+        if warning == "row":
+            del order["works"][0]["id"]
+        if warning == "payment":
+            del order["payments"][0]["id"]
+        if warning == "client":
+            oldest["client_id"] = ""
+            order["client"] = "SYNTHETIC"
+        temporary = self.state_file.with_name("synthetic-balances.tmp")
+        temporary.write_text(json.dumps(state), encoding="utf-8")
+        os.replace(temporary, self.state_file)
+
+    def test_truncated_debt_uses_same_snapshot_beyond_maximum_limit(self):
+        self.install_balances(201)
+        before = self.files()
+        for limit, expected in ((8, "19298.75"), (30, "17093.25"), (200, "50.75")):
+            with self.subTest(limit=limit):
+                request = {"client_id": self.client_id, "order_limit": limit}
+                basic = self.service.get_client(request)
+                self.assertNotIn("remaining_orders", basic["meta"])
+                self.assertEqual(self.service.get_client(dict(request, include_debt=False)), basic)
+                data = self.service.get_client(dict(request, include_debt=True))
+                self.assertEqual(data["meta"]["repair_orders_total"], 201)
+                self.assertEqual(len(data["repair_orders"]), limit)
+                self.assertEqual(
+                    data["meta"].pop("remaining_orders"),
+                    {"count": 201 - limit, "due_total": expected},
+                )
+                self.assertEqual(data, basic)
+        self.assertEqual(self.files(), before)
+
+    def test_no_remaining_debt_for_complete_or_unconfirmed_profiles(self):
+        request = {"client_id": self.client_id, "include_debt": True, "order_limit": 1}
+        self.assertNotIn("remaining_orders", self.service.get_client(request)["meta"])
+        self.install_balances(1)
+        self.assertNotIn("remaining_orders", self.service.get_client(request)["meta"])
+        for key, warning in (
+            ("row", "repair_order_row_identity_unverified"),
+            ("payment", "repair_order_payment_identity_unverified"),
+            ("client", "related_card_client_match_unverified"),
+        ):
+            for strict in (False, True):
+                with self.subTest(key=key, strict=strict):
+                    self.install_balances(4, warning=key)
+                    before = self.files()
+                    data = self.service.get_client(dict(request, strict_client_links=strict))
+                    self.assertGreater(data["meta"]["repair_orders_total"], 1)
+                    self.assertIn(warning, data["meta"]["read_warnings"])
+                    self.assertNotIn("remaining_orders", data["meta"])
+                    self.assertEqual(self.files(), before)
+
+    def test_include_debt_requires_boolean(self):
+        with self.assertRaises(ServiceError) as error:
+            self.service.get_client({"client_id": self.client_id, "include_debt": "false"})
+        self.assertEqual(error.exception.code, "validation_error")
 
     def test_instant_order_microseconds_ties_and_extremes(self):
         cases = (

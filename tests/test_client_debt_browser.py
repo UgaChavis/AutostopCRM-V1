@@ -8,6 +8,50 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class ClientDebtBrowserTests(UiBrowserTestCase):
+    def client_debt_locators(self, client_id: str, *, mobile: bool):
+        if mobile:
+            self.page.click('[data-mobile-view="more"]')
+            self.page.click('[data-mobile-open="clients"]')
+            row = self.page.locator(f'#mobileClientsList [data-mobile-client-id="{client_id}"]')
+            debt = self.page.locator(".mobile-client-detail__debt")
+        else:
+            self.page.locator("#clientsButton").click()
+            row = self.page.locator(f'#clientsList [data-client-id="{client_id}"]')
+            debt = self.page.locator("#clientDebtValue")
+        return row, debt
+
+    def test_debt_with_long_history_on_both_screens(self) -> None:
+        service = self.runtime.service
+        client_id = service.create_client({"display_name": "AAA SYNTHETIC HISTORY"})["client"]["id"]
+        for index in range(31):
+            card = service.create_card(
+                {"title": f"TEST {index}", "vehicle": f"CAR {index % 4}", "client_id": client_id}
+            )["card"]
+            service.update_card(
+                {
+                    "expected_updated_at": card["updated_at"],
+                    "card_id": card["id"],
+                    "repair_order": {
+                        "works": [{"name": "TEST", "quantity": "1", "price": "100.25"}],
+                    },
+                }
+            )
+        for mobile in (False, True):
+            with self.subTest(mobile=mobile):
+                if mobile:
+                    self.page.set_viewport_size({"width": 390, "height": 844})
+                self.load_board()
+                row, debt = self.client_debt_locators(client_id, mobile=mobile)
+                with self.page.expect_response("**/api/get_client?**") as response:
+                    row.click()
+                self.page.wait_for_function(
+                    "id => state.clientsActiveProfile?.client?.id === id", arg=client_id
+                )
+                data = response.value.json()["data"]
+                self.assertEqual(len(data["repair_orders"]), 8 if mobile else 30)
+                self.assertEqual(debt.inner_text().replace("\u00a0", " "), "3 108 ₽")
+                self.assertEqual(data["meta"]["remaining_orders"]["count"], 23 if mobile else 1)
+
     def check_debt(self, *, mobile: bool) -> None:
         if mobile:
             self.page.set_viewport_size({"width": 390, "height": 844})
@@ -27,15 +71,7 @@ class ClientDebtBrowserTests(UiBrowserTestCase):
         ).json()
         data = response["data"]
 
-        if mobile:
-            self.page.click('[data-mobile-view="more"]')
-            self.page.click('[data-mobile-open="clients"]')
-            row = self.page.locator(f'#mobileClientsList [data-mobile-client-id="{client_id}"]')
-            debt = self.page.locator(".mobile-client-detail__debt")
-        else:
-            self.page.locator("#clientsButton").click()
-            row = self.page.locator(f'#clientsList [data-client-id="{client_id}"]')
-            debt = self.page.locator("#clientDebtValue")
+        row, debt = self.client_debt_locators(client_id, mobile=mobile)
 
         held = []
         self.page.route("**/api/get_client?**", lambda route: held.append(route))
@@ -52,7 +88,34 @@ class ClientDebtBrowserTests(UiBrowserTestCase):
         self.page.unroute("**/api/get_client?**")
         self.page.route("**/api/get_client?**", lambda route: route.fulfill(json=response))
 
+        limit = 8 if mobile else 30
+        partial = {
+            "repair_orders_returned": limit,
+            "repair_orders_total": limit + 1,
+            "remaining_orders": {"count": 1, "due_total": "0.49"},
+        }
+        visible = ["0.01"] + ["0"] * (limit - 1)
         cases = (
+            (visible, partial, "1 ₽", True),
+            (
+                visible,
+                dict(partial, read_warnings=["repair_order_payment_identity_unverified"]),
+                "НЕТ ДАННЫХ",
+                True,
+            ),
+            *(
+                (visible, dict(partial, remaining_orders=invalid), "НЕТ ДАННЫХ", True)
+                for invalid in (
+                    None,
+                    {"count": 2, "due_total": "0.49"},
+                    {"count": "1", "due_total": "0.49"},
+                    {"count": 1, "due_total": 0.49},
+                    {"count": 1, "due_total": "-0.49"},
+                    {"count": 1, "due_total": "0.490"},
+                    {"count": 1, "due_total": "90071992547409.91"},
+                )
+            ),
+            (visible, dict(partial, repair_orders_total=limit), "НЕТ ДАННЫХ", True),
             ([], {"repair_orders_total": 0, "repair_orders_returned": 0}, "0 ₽", True),
             (["100", "25"], {"repair_orders_total": 2, "repair_orders_returned": 2}, "125 ₽", True),
             (

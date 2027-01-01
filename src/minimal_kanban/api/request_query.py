@@ -11,6 +11,7 @@ BOOLEAN_QUERY_KEYS = frozenset(
         "include_archive",
         "include_archived",
         "include_base64",
+        "include_debt",
         "include_full_details",
         "include_markdown",
         "include_removed",

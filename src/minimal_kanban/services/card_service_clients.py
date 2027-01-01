@@ -5,6 +5,7 @@ import uuid
 from collections import Counter
 from copy import copy, deepcopy
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -433,11 +434,23 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         payload = payload or {}
         order_limit = self._validated_limit(payload.get("order_limit"), default=30, maximum=200)
         strict_links = self._validated_optional_bool(payload, "strict_client_links", default=False)
+        include_debt = self._validated_optional_bool(payload, "include_debt", default=False)
         bundle, client, related_cards, read_warnings = self._read_client_profile_context(
             payload, strict_links=strict_links
         )
         result = self._client_profile_payload(
-            client, bundle["cards"], order_limit=order_limit, related_cards=related_cards
+            client,
+            bundle["cards"],
+            order_limit=order_limit,
+            related_cards=related_cards,
+            include_debt=include_debt
+            and not read_warnings.intersection(
+                {
+                    "related_card_client_match_unverified",
+                    "repair_order_payment_identity_unverified",
+                    "repair_order_row_identity_unverified",
+                }
+            ),
         )
         if read_warnings:
             result["meta"]["read_warnings"] = sorted(read_warnings)
@@ -1975,6 +1988,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         *,
         order_limit: int,
         related_cards: list[Card] | None = None,
+        include_debt: bool = False,
     ) -> dict[str, Any]:
         related_cards = (
             related_cards
@@ -1996,6 +2010,16 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             for card in order_cards[:order_limit]
         ]
         vehicles = self._client_vehicles(client, cards, related_cards=related_cards)
+        meta: dict[str, Any] = {
+            "repair_orders_total": len(order_cards),
+            "repair_orders_returned": len(orders),
+            "vehicles_total": len(vehicles),
+            "order_limit": order_limit,
+        }
+        if include_debt and len(order_cards) > len(orders):
+            remaining = order_cards[len(orders) :]
+            due = sum((card.repair_order.due_total_value() for card in remaining), Decimal(0))
+            meta["remaining_orders"] = {"count": len(remaining), "due_total": format(due, ".2f")}
         return {
             "client": self._serialize_client(
                 client,
@@ -2006,12 +2030,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             ),
             "vehicles": vehicles,
             "repair_orders": orders,
-            "meta": {
-                "repair_orders_total": len(order_cards),
-                "repair_orders_returned": len(orders),
-                "vehicles_total": len(vehicles),
-                "order_limit": order_limit,
-            },
+            "meta": meta,
         }
 
     def _sync_card_client_fields(

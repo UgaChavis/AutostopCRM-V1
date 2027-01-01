@@ -3865,14 +3865,25 @@
       const returned = profile?.meta?.repair_orders_returned;
       const warnings = profile?.meta?.read_warnings;
       if (!Array.isArray(orders) || !Number.isSafeInteger(total) || total < 0
-          || !Number.isSafeInteger(returned) || returned !== total || returned !== orders.length
+          || !Number.isSafeInteger(returned) || returned > total || returned !== orders.length
           || (warnings != null && (!Array.isArray(warnings) || warnings.some((warning) =>
             typeof warning !== 'string' || ['related_card_client_match_unverified',
               'repair_order_payment_identity_unverified', 'repair_order_row_identity_unverified'].includes(warning))))) {
         return 'НЕТ ДАННЫХ';
       }
+      const remaining = profile.meta.remaining_orders;
+      if (returned < total) {
+        if (returned === 0 || returned !== profile.meta.order_limit
+            || !remaining || typeof remaining !== 'object' || Array.isArray(remaining)
+            || remaining.count !== total - returned
+            || typeof remaining.due_total !== 'string' || !/^\d+\.\d{2}$/.test(remaining.due_total)) {
+          return 'НЕТ ДАННЫХ';
+        }
+      } else if (remaining !== undefined) {
+        return 'НЕТ ДАННЫХ';
+      }
       let debtMinor = 0;
-      for (const order of orders) {
+      for (const order of (remaining ? [...orders, remaining] : orders)) {
         const value = order?.due_total;
         const text = String(value ?? '').trim().replace(',', '.');
         if (!['string', 'number'].includes(typeof value) || !/^\d+(?:\.\d{1,2})?$/.test(text)) {
@@ -4515,7 +4526,7 @@
       const request = beginClientProfileSelection(normalizedId, 30, requestSeq);
       const isCurrent = request.isCurrent;
       try {
-        const data = await api('/api/get_client?client_id=' + encodeURIComponent(normalizedId) + '&order_limit=30');
+        const data = await api('/api/get_client?client_id=' + encodeURIComponent(normalizedId) + '&order_limit=30&include_debt=true');
         if (!isCurrent()) return;
         if (!clientProfileReadValid(data, normalizedId)) throw new Error('ПРОФИЛЬ КЛИЕНТА НЕ ПОДТВЕРЖДЁН.');
         state.clientVehicleEditor = null;
@@ -8305,7 +8316,7 @@
       state.mobileClientProfileLoading = true;
       renderMobileClientsPanel(true);
       try {
-        const data = await api('/api/get_client?client_id=' + encodeURIComponent(normalizedId) + '&order_limit=8');
+        const data = await api('/api/get_client?client_id=' + encodeURIComponent(normalizedId) + '&order_limit=8&include_debt=true');
         if (!isCurrent()) return;
         if (!clientProfileReadValid(data, normalizedId, 8)) throw new Error('ПРОФИЛЬ КЛИЕНТА НЕ ПОДТВЕРЖДЁН.');
         state.clientsActiveProfile = data || null;

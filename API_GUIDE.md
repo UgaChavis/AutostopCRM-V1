@@ -607,6 +607,15 @@ from one state version; event normalization and retention run in memory only.
 Ambiguous source cards or archive retention fail closed. An omitted query is
 still formed from the card's customer and vehicle details.
 
+The browser requests `get_client` with the optional boolean `include_debt=true`.
+When the order list is truncated and the client links, line items and payments
+are verified, `meta.remaining_orders` reports the omitted `count` and their
+combined `due_total` as a decimal string with two fractional digits. The sum
+uses each order's cash due from that same snapshot. It excludes every order
+in the response. The browser adds it to the visible amounts before rounding.
+Without a valid subtotal, a partial list cannot establish the client's debt.
+The default response, complete lists and unverified reads omit this field.
+
 The MCP `get_client` and `agent_entity_context(client)` request
 `strict_client_links=true`: related cards, orders and derived vehicles then
 require an exact stored `client_id`, and their totals count only those records.
