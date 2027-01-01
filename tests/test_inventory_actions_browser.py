@@ -61,6 +61,70 @@ class InventoryActionsBrowserTests(UiBrowserTestCase):
         self.page.locator(f'button[data-inventory-item-id="{item["id"]}"]').click()
         self.page.locator("#inventoryReplenishQuantityInput").fill("2.5")
 
+    def test_timeout_reply_after_creation_never_adds_the_same_stock_twice(self):
+        self.open_inventory()
+        self.page.locator("#inventoryNewButton").click()
+        self.fill_new_item()
+        created = []
+
+        def timeout_after_commit(route):
+            reply = route.fetch()
+            self.assertEqual(reply.status, 200)
+            created.append(reply.json()["data"]["item"]["id"])
+            route.fulfill(
+                status=408,
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "ok": False,
+                        "error": {"code": "timeout", "message": "Synthetic timeout"},
+                    }
+                ),
+            )
+
+        self.page.route("**/api/save_inventory_item", timeout_after_commit)
+        self.page.locator("#inventorySaveButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.page.unroute("**/api/save_inventory_item")
+        self.page.locator("#inventorySaveButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(self.writes.count("save_inventory_item"), 1)
+        self.assertEqual(len(created), 1)
+        item = self.runtime.service.get_inventory_item({"item_id": created[0]})
+        self.assertEqual(item["item"]["quantity"], "2")
+        self.assertEqual(len(item["movements"]), 1)
+        self.assertIn("СВЕРЬТЕ", self.page.locator("#inventoryStatusLine").text_content())
+
+    def test_unrelated_replenishment_receipt_never_selects_another_item(self):
+        other = self.stocked_item()
+        item = self.stocked_item()
+        self.select_stocked_item(item)
+
+        def another_item(route):
+            reply = route.fetch()
+            self.assertEqual(reply.status, 200)
+            packet = reply.json()
+            packet["data"]["item"] = other
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(packet))
+
+        self.page.route("**/api/replenish_inventory_item", another_item)
+        self.page.locator("#inventoryReplenishButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.page.unroute("**/api/replenish_inventory_item")
+        self.assertEqual(self.page.evaluate("state.inventoryActiveId"), item["id"])
+        self.assertEqual(
+            self.page.locator("#inventoryStatusLine").get_attribute("data-tone"), "error"
+        )
+        self.assertEqual(self.page.locator("#inventoryReplenishQuantityInput").input_value(), "2.5")
+        self.page.locator("#inventoryReplenishButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(self.writes.count("replenish_inventory_item"), 1)
+        stored = self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"]
+        self.assertEqual(stored["quantity"], "12.5")
+        self.assertEqual(
+            self.runtime.service.get_inventory_item({"item_id": other["id"]})["item"], other
+        )
+
     def test_lost_replenishment_reply_does_not_add_stock_twice(self):
         item = self.stocked_item()
         self.select_stocked_item(item)

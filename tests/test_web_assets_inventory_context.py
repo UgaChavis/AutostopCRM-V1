@@ -274,6 +274,33 @@ assert.equal(state.inventorySaving,false);
 """,
         )
 
+    def test_inventory_receipt_checks_the_posted_quantity_without_rounding(self) -> None:
+        self.run_node(
+            self.inventory_functions(),
+            """
+const path='/api/replenish_inventory_item';
+const body={item_id:'item',expected_updated_at:'before',quantity:'2,500',sale_price:'0100.00'};
+const item={id:'item',updated_at:'after',sale_price:'100'};
+const movement={id:'move',kind:'incoming',item_id:'item',quantity:'2.5',quantity_delta:'2.5'};
+const check=(posted=body,m=movement)=>inventoryWriteConfirmed(path,posted,{item,movement:m});
+assert.equal(check(),true);
+assert.equal(check({...body,quantity:'25e-1'}),true);
+assert.equal(check({...body,quantity:'2.5000000000000000000001'}),false);
+assert.equal(check({...body,sale_price:'100.0000000000000000000001'}),false);
+for(const change of [{id:''},{item_id:'other'},{kind:'return'},{quantity:'22.5'},{quantity_delta:'-2.5'}]){
+ assert.equal(check(body,{...movement,...change}),false);
+}
+const zero={name:'new',unit:'шт',catalog_number:'',quantity:'0',cost_price:'0',sale_price:'1'};
+const created={item:{...zero,id:'new',updated_at:'fresh'},meta:{created:true},movement:null};
+assert.equal(inventoryWriteConfirmed('/api/save_inventory_item',zero,created),true);
+assert.equal(inventoryWriteConfirmed('/api/save_inventory_item',{...zero,name:'other'},created),false);
+assert.equal(inventoryWriteConfirmed('/api/save_inventory_item',{...zero,quantity:'1'},created),false);
+for(const status of [408,429,500])assert.equal(inventoryWriteRejected({status}),false);
+assert.equal(inventoryWriteRejected({status:422,code:'invalid_json'}),false);
+assert.equal(inventoryWriteRejected({status:422,code:'validation_error'}),true);
+""",
+        )
+
     def test_inventory_edit_payload_contains_observed_revision(self) -> None:
         self.run_node(
             functions("inventory_workspace.js", "inventoryPayloadFromForm"),
@@ -345,7 +372,9 @@ state.inventoryActiveId='item';const old=replenishInventoryItem();
 state.viewerStateGeneration++;state.inventorySaving=false;
 const current=replenishInventoryItem();calls[0].reject(new Error('old failure'));await old;
 assert.equal(state.inventorySaving,true);assert.deepEqual(statuses,[]);assert.equal(calls.length,2);
-calls[1].resolve({item:{id:'item'}});await Promise.resolve();await Promise.resolve();
+calls[1].resolve({item:{id:'item',updated_at:'new'},
+ movement:{id:'move',item_id:'item',kind:'incoming',quantity:'1',quantity_delta:'1'}});
+await Promise.resolve();await Promise.resolve();
 assert.equal(calls.length,3);calls[2].resolve({items:[{id:'item'}]});await current;
 assert.equal(state.inventorySaving,false);assert.equal(statuses[0][0],'ОСТАТОК ПОПОЛНЕН.');
 """,

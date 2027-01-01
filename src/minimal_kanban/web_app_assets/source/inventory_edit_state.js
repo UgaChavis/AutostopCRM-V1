@@ -63,6 +63,46 @@
       }
     }
 
+    function inventoryWriteRejected(error) {
+      return error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
+        && error.code !== 'invalid_json';
+    }
+
+    // Keep all decimal digits, including quantities below the precision of Number.
+    function inventoryReceiptNumber(value) {
+      const parts = /^([+-]?)(\d*)(?:[.,](\d*))?(?:[eE]([+-]?\d+))?$/.exec(String(value ?? '').trim().replace(/_/g, ''));
+      if (!parts || !(parts[2] || parts[3])) return null;
+      const fraction = parts[3] || '';
+      const digits = (parts[2] + fraction).replace(/^0+/, '');
+      if (!digits) return '0';
+      const significant = digits.replace(/0+$/, '');
+      const power = Number(parts[4] || 0) - fraction.length + digits.length - significant.length;
+      if (!Number.isSafeInteger(power) || parts[1] === '-') return null;
+      return significant + 'e' + power;
+    }
+
+    function inventoryWriteConfirmed(path, body, data) {
+      const { item, movement, meta } = data || {};
+      const replenish = path === '/api/replenish_inventory_item';
+      const creating = !body.item_id;
+      if (typeof item?.id !== 'string' || !item.id.trim() || (!creating && item.id !== body.item_id)
+        || typeof item.updated_at !== 'string' || !item.updated_at.trim() || item.updated_at === body.expected_updated_at) return false;
+      if (!replenish && (meta?.created !== creating || item.name !== body.name
+        || item.catalog_number !== body.catalog_number || item.unit !== body.unit)) return false;
+      for (const field of ['cost_price', 'sale_price']) {
+        if (!body[field]) continue;
+        const price = inventoryReceiptNumber(body[field]);
+        if (!price || price !== inventoryReceiptNumber(item[field])) return false;
+      }
+      if (!creating && !replenish) return !movement;
+      const amount = inventoryReceiptNumber(body.quantity || '0');
+      if (!amount || (creating && amount !== inventoryReceiptNumber(item.quantity))) return false;
+      if (amount === '0') return creating && !movement;
+      return typeof movement?.id === 'string' && Boolean(movement.id.trim()) && movement.item_id === item.id
+        && movement.kind === 'incoming' && inventoryReceiptNumber(movement.quantity) === amount
+        && inventoryReceiptNumber(movement.quantity_delta) === amount;
+    }
+
     function inventoryWriteIntent(path, payload) {
       const intent = { ...payload };
       delete intent.expected_updated_at;
@@ -118,11 +158,13 @@
           try {
             const data = await api(path, { method: 'POST', body: checkpoint.body, signal: controller.signal });
             if (!context.isCurrent()) return;
-            if (!data?.item?.id) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ЗАПИСЬ ПОЗИЦИИ.');
+            if (!inventoryWriteConfirmed(path, checkpoint.body, data)) {
+              throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ЗАПИСЬ ПОЗИЦИИ.');
+            }
             checkpoint.confirmed = data;
             checkpoint.uncertain = false;
           } catch (error) {
-            if (previouslyUncertain || !(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) {
+            if (previouslyUncertain || !inventoryWriteRejected(error)) {
               checkpoint.uncertain = true;
             } else {
               inventoryWriteCheckpoints.delete(checkpoint);
@@ -158,7 +200,7 @@
               ? await api('/api/get_inventory_item?item_id=' + encodeURIComponent(targetId))
               : await readInventoryItems('');
             if (!context.isCurrent()) return;
-            if (fresh?.item) {
+            if (targetId && fresh?.item?.id === targetId) {
               upsertInventoryItem(fresh.item);
               checkpoint.retrySafe = Boolean(checkpoint.uncertain && checkpoint.body.expected_updated_at
                 && fresh.item.updated_at === checkpoint.body.expected_updated_at);
@@ -169,9 +211,12 @@
           } catch (_) { /* Keep the unresolved write and draft if readback also fails. */ }
         }
         if (!context.isCurrent()) return;
-        const message = error.code === 'inventory_item_update_conflict'
-          ? 'ПОЗИЦИЯ ИЗМЕНИЛАСЬ. СКОПИРУЙТЕ СВОИ ПРАВКИ, ВЫБЕРИТЕ ПОЗИЦИЮ ЗАНОВО И СВЕРЬТЕ ЦЕНЫ.'
-          : error.message;
+        let message = error.message;
+        if ((checkpoint.uncertain && !checkpoint.retrySafe) || match.unresolved) {
+          message = 'РЕЗУЛЬТАТ НЕ ПОДТВЕРЖДЁН. ПОВТОР ОСТАНОВЛЕН. СВЕРЬТЕ ПОЗИЦИЮ И ДВИЖЕНИЯ СКЛАДА.';
+        } else if (error.code === 'inventory_item_update_conflict') {
+          message = 'ПОЗИЦИЯ ИЗМЕНИЛАСЬ. СКОПИРУЙТЕ СВОИ ПРАВКИ, ВЫБЕРИТЕ ПОЗИЦИЮ ЗАНОВО И СВЕРЬТЕ ЦЕНЫ.';
+        }
         inventoryStatus(message, true);
         setStatus(message, true);
       } finally {

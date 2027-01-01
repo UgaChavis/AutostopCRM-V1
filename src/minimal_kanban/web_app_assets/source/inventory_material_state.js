@@ -229,7 +229,7 @@
             checkpoint.confirmed = data;
             checkpoint.uncertain = false;
           } catch (error) {
-            if (previouslyUncertain || !(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) {
+            if (previouslyUncertain || !inventoryWriteRejected(error)) {
               checkpoint.uncertain = true;
             } else inventoryMaterialCheckpoints.delete(key);
             throw error;
