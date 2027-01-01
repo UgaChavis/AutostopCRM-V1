@@ -7668,7 +7668,7 @@
       return resolvedCard;
     }
 
-    async function readRepairOrderAfterAmbiguousWrite(context, fallbackCard) {
+    async function readRepairOrderAfterAmbiguousWrite(context) {
       try {
         const data = await api('/api/get_repair_order', {
           method: 'POST',
@@ -7679,23 +7679,12 @@
             create_if_missing: false,
           },
         });
-        if (!context.isCurrent() || (!data?.card && !data?.repair_order)) return null;
-        return repairOrderCardFromResponse(data, fallbackCard, context.cardId);
+        // Never apply another card or an incomplete response to the active editor.
+        if (!context.isCurrent() || !repairOrderOpenResponseValid(data, context.cardId)) return null;
+        return data.card;
       } catch (_) {
         return null;
       }
-    }
-
-    function mobileRepairOrderExactMoney(value) {
-      const match = String(value ?? '').trim().match(/^(\d+)(?:[.,](\d{1,2}))?$/);
-      return match ? match[1].replace(/^0+(?=\d)/, '') + (match[2] || '').padEnd(2, '0') : null;
-    }
-
-    function mobileRepairOrderPaymentRecorded(payments, expected) {
-      const amount = mobileRepairOrderExactMoney(expected?.amount);
-      const payment = Array.isArray(payments) ? payments.find((item) => String(item?.id || '').trim() === String(expected?.id || '').trim()) : null;
-      return amount !== null && mobileRepairOrderExactMoney(payment?.amount) === amount
-        && repairOrderNewPaymentRecorded(payments, expected);
     }
 
     function mobileRepairOrderReadbackMatches(order, patch) {
@@ -7704,8 +7693,8 @@
       if (['payments', 'tags', 'works', 'materials'].some((key) => !Array.isArray(order[key]))) return false;
       const expected = normalizeRepairOrder(patch);
       const actual = normalizeRepairOrder(order);
-      const prepayment = mobileRepairOrderExactMoney(order.prepayment);
-      if (prepayment === null || prepayment !== mobileRepairOrderExactMoney(patch.prepayment)
+      const prepayment = repairOrderExactMoney(order.prepayment);
+      if (prepayment === null || prepayment !== repairOrderExactMoney(patch.prepayment)
           || String(order.payment_method || '') !== String(patch.payment_method || '')) return false;
       // payment_summary is calculated by the UI and ignored by the server's patch contract.
       const keys = Object.keys(patch).filter((key) => !['payments', 'payment_summary'].includes(key));
@@ -7725,8 +7714,8 @@
             return row.cash_transaction_id === payment.cash_transaction_id
               && order.payments[index]?.amount === patch.payments[index]?.amount;
           }
-          const amount = mobileRepairOrderExactMoney(order.payments[index]?.amount);
-          return amount !== null && amount === mobileRepairOrderExactMoney(patch.payments[index]?.amount);
+          const amount = repairOrderExactMoney(order.payments[index]?.amount);
+          return amount !== null && amount === repairOrderExactMoney(patch.payments[index]?.amount);
         });
     }
 
@@ -7873,7 +7862,7 @@
           } catch (error) {
             if (!isCurrent()) return null;
             reopenError = error;
-            reopenedCard = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent }, state.mobileRepairOrderCard);
+            reopenedCard = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
             if (!isCurrent()) return null;
           }
           const appliedCard = applyMobileRepairOrderCard(reopenedCard || state.mobileRepairOrderCard, cardId, { persisted: Boolean(reopenedCard) });
@@ -7926,13 +7915,13 @@
           const responsePayments = data?.card?.repair_order?.payments || data?.repair_order?.payments || [];
           const responseHasNewPayment = Array.isArray(responsePayments)
             && responsePayments.some((item) => addedPaymentIds.includes(String(item?.id || '').trim()));
-          const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent }, updatedCard);
+          const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
           if (!isCurrent()) return null;
           if (readback) applyMobileRepairOrderCard(readback, cardId, { persisted: true });
           const readbackPayments = readback?.repair_order?.payments || [];
           const prefixUnchanged = repairOrderPaymentPrefixUnchanged(previousPayments, readback?.repair_order?.payments);
           const confirmed = prefixUnchanged
-            && addedPayments.every((item) => mobileRepairOrderPaymentRecorded(readbackPayments, item));
+            && addedPayments.every((item) => repairOrderNewPaymentRecorded(readbackPayments, item));
           if (!confirmed) {
             if (!readback || responseHasNewPayment
                 || !prefixUnchanged
@@ -7975,7 +7964,7 @@
           } catch (error) {
             if (!isCurrent()) return null;
             statusWriteError = error;
-            const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent }, updatedCard);
+            const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
             if (!isCurrent()) return null;
             if (readback) {
               const payments = updatedCard?.repair_order?.payments;
@@ -8023,11 +8012,11 @@
           return null;
         }
         if (addedPayments.length) {
-          const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent }, state.mobileRepairOrderCard);
+          const readback = await readRepairOrderAfterAmbiguousWrite({ ...context, isCurrent });
           if (!isCurrent()) return null;
           const prefixUnchanged = repairOrderPaymentPrefixUnchanged(previousPayments, readback?.repair_order?.payments);
           const confirmed = prefixUnchanged
-            && addedPayments.every((item) => mobileRepairOrderPaymentRecorded(readback?.repair_order?.payments, item));
+            && addedPayments.every((item) => repairOrderNewPaymentRecorded(readback?.repair_order?.payments, item));
           if (confirmed) {
             applyMobileRepairOrderCard(readback, cardId, { persisted: true });
             if (!mobileRepairOrderReadbackMatches(readback.repair_order, repairOrderPatch)) {
@@ -11353,14 +11342,20 @@
       });
     }
 
+    function repairOrderExactMoney(value) {
+      const match = String(value ?? '').trim().match(/^(\d+)(?:[.,](\d{1,2}))?$/);
+      return match ? match[1].replace(/^0+(?=\d)/, '') + (match[2] || '').padEnd(2, '0') : null;
+    }
+
     function repairOrderNewPaymentRecorded(payments, expected) {
-      return (Array.isArray(payments) ? payments : []).some((item) =>
-        String(item?.id || '').trim() === String(expected?.id || '').trim()
-        && repairOrderRoundMoney(repairOrderParseNumber(item?.amount) ?? -1)
-          === repairOrderRoundMoney(repairOrderParseNumber(expected?.amount) ?? -2)
-        && String(item?.cashbox_id || '').trim() === String(expected?.cashbox_id || '').trim()
-        && Boolean(String(item?.cash_transaction_id || '').trim())
-      );
+      const amount = repairOrderExactMoney(expected?.amount);
+      if (!Array.isArray(payments) || !expected?.id || !expected.cashbox_id || amount === null) return false;
+      const matches = payments.filter((item) => item?.id === expected.id);
+      if (matches.length !== 1) return false;
+      const [row] = matches;
+      return row.cashbox_id === expected.cashbox_id && repairOrderExactMoney(row.amount) === amount
+        && typeof row.cash_transaction_id === 'string' && Boolean(row.cash_transaction_id.trim())
+        && payments.filter((item) => item?.cash_transaction_id === row.cash_transaction_id).length === 1;
     }
 
     function repairOrderPaymentsTotalValue(payments) {
@@ -12683,7 +12678,7 @@
           ? context
           : captureRepairOrderMutationContext(request, resolvedCardId);
         const readback = resolvedCardId
-          ? await readRepairOrderAfterAmbiguousWrite(readContext, state.activeCard)
+          ? await readRepairOrderAfterAmbiguousWrite(readContext)
           : null;
         if (!readContext.isCurrent()) return;
         if (readback) applyRepairOrderCardUpdate(readback, readback.repair_order || {});
@@ -12769,7 +12764,7 @@
         }
         const responseHasPayment = (persisted.repairOrder?.payments || [])
           .some((item) => String(item?.id || '').trim() === payment.id);
-        const readback = await readRepairOrderAfterAmbiguousWrite(context, persisted.card);
+        const readback = await readRepairOrderAfterAmbiguousWrite(context);
         if (!context.isCurrent()) return;
         if (readback) applyRepairOrderCardUpdate(readback, readback.repair_order || {});
         const recordedPayment = (readback?.repair_order?.payments || [])
@@ -12800,7 +12795,7 @@
           ? context
           : captureRepairOrderMutationContext(request, resolvedCardId);
         const readback = resolvedCardId
-          ? await readRepairOrderAfterAmbiguousWrite(readContext, state.activeCard)
+          ? await readRepairOrderAfterAmbiguousWrite(readContext)
           : null;
         if (!readContext.isCurrent()) return;
         if (readback) applyRepairOrderCardUpdate(readback, readback.repair_order || {});
@@ -13286,7 +13281,7 @@
           } catch (error) {
             if (!context.isCurrent()) return;
             reopenError = error;
-            updatedCard = await readRepairOrderAfterAmbiguousWrite(context, state.activeCard);
+            updatedCard = await readRepairOrderAfterAmbiguousWrite(context);
             if (!context.isCurrent()) return;
           }
           if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || currentOrder);
@@ -13333,7 +13328,7 @@
         } catch (error) {
           if (!persisted.context.isCurrent()) return;
           statusError = error;
-          updatedCard = await readRepairOrderAfterAmbiguousWrite(persisted.context, persisted.card);
+          updatedCard = await readRepairOrderAfterAmbiguousWrite(persisted.context);
           if (!persisted.context.isCurrent()) return;
         }
         if (updatedCard) applyRepairOrderCardUpdate(updatedCard, updatedCard.repair_order || persisted.repairOrder);

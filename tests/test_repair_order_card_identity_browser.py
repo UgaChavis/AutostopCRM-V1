@@ -241,6 +241,97 @@ class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.evaluate("state.editingId"), card)
         self.assertIn("НЕ УДАЛОСЬ ПОДТВЕРДИТЬ", self.page.locator("#statusLine").text_content())
 
+    def check_payment_readback(self, problem, *, mobile=False):
+        service = self.runtime.service
+        card = self.create_card("SYNTHETIC PAYMENT")
+        other = self.create_card("SYNTHETIC UNRELATED")
+        for key in (card, other):
+            service.get_repair_order({"card_id": key, "create_if_missing": True})
+        if mobile:
+            self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        if mobile:
+            self.page.click('[data-mobile-view="repair-orders"]')
+            self.page.click(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]')
+            self.page.wait_for_function(
+                "id=>state.mobileRepairOrderCardId===id && !state.mobileRepairOrderLoading",
+                arg=card,
+            )
+            self.page.click('[data-mobile-repair-order-tab="payments"]')
+            self.page.locator("#mobileRepairOrderPaymentCashbox").select_option(
+                self.runtime.cashbox_id
+            )
+        else:
+            self.page.click("#repairOrdersButton")
+            self.page.click(f'#repairOrdersList [data-open-repair-order-card="{card}"]')
+            self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+            self.page.click("#repairOrderPaymentsButton")
+            self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
+
+        reads = []
+
+        def wrong_reply(route):
+            request = route.request.post_data_json
+            reads.append(request["card_id"])
+            if problem == "other":
+                route.fulfill(response=route.fetch(post_data={**request, "card_id": other}))
+                return
+            response = route.fetch()
+            obj = response.json()
+            data = obj["data"]
+            if problem == "conflict":
+                data["repair_order"]["payments"][0]["cash_transaction_id"] = ""
+            else:
+                for order in [data["card"]["repair_order"], data["repair_order"]]:
+                    order["payments"][0]["amount"] = "17.354"
+            route.fulfill(response=response, json=obj)
+
+        self.page.route("**/api/get_repair_order", wrong_reply)
+        field = self.page.locator(
+            "#mobileRepairOrderPaymentAmount" if mobile else "#repairOrderPaymentAmount"
+        )
+        field.fill("17.35")
+        if mobile:
+            self.page.click("#mobileRepairOrderAddPaymentButton")
+            self.page.click("#mobileRepairOrderSaveButton")
+            self.page.wait_for_function(
+                "id=>!state.mobileRepairOrderSaving || state.mobileRepairOrderCardId!==id",
+                arg=card,
+            )
+            self.assertEqual(self.page.evaluate("state.mobileRepairOrderCardId"), card)
+            self.assertFalse(self.page.evaluate("state.mobileRepairOrderSaving"))
+        else:
+            self.page.click("#repairOrderPaymentAddButton")
+            self.page.wait_for_function("!state.repairOrderMutationRequest")
+            self.assertEqual(self.page.evaluate("state.editingId"), card)
+            self.assertEqual(field.input_value(), "17.35")
+        self.assertEqual(reads, [card])
+        self.assertEqual(self.page.evaluate("state.activeCard.id"), card)
+        self.assertTrue(self.page.evaluate("id=>repairOrderNeedsVerification(id)", card))
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+        self.assertEqual(
+            len(service.get_card({"card_id": card})["card"]["repair_order"]["payments"]),
+            1,
+        )
+        self.assertEqual(
+            service.get_card({"card_id": other})["card"]["repair_order"]["payments"], []
+        )
+
+    def test_desktop_payment_readback_cannot_switch_cards(self):
+        self.check_payment_readback("other")
+
+    def test_mobile_payment_readback_cannot_switch_cards(self):
+        self.check_payment_readback("other", mobile=True)
+
+    def test_desktop_payment_requires_consistent_server_orders(self):
+        self.check_payment_readback("conflict")
+
+    def test_mobile_payment_requires_consistent_server_orders(self):
+        self.check_payment_readback("conflict", mobile=True)
+
+    def test_desktop_payment_requires_exact_kopecks(self):
+        self.check_payment_readback("subkopeck")
+
     def test_reopen_accepts_real_payment_with_pending_verification(self):
         card = self.create_card("SYNTHETIC ORDER PAYMENT")
         self.runtime.service.get_repair_order({"card_id": card, "create_if_missing": True})

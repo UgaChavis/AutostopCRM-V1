@@ -24,6 +24,7 @@ def functions(*names: str) -> str:
         "clearRepairOrderVerificationPending",
         "repairOrderPaymentsForSave",
         "repairOrderPaymentPrefixUnchanged",
+        "repairOrderExactMoney",
         "repairOrderNewPaymentRecorded",
     )
     for name in dict.fromkeys((*dependencies, *names)):
@@ -92,7 +93,8 @@ function repairOrderIsoFieldsValid(){return true;}
 function desktopRepairOrderTextWithinLimits(){return true;}
 function repairOrderModalHasUnsavedChanges(){return false;}
 function repairOrderPaymentHasDraft(){return false;}
-function repairOrderOpenResponseValid(data,id){return data?.card_id===id&&data?.card?.id===id;}
+function repairOrderOpenResponseValid(data,id){return data?.card_id===id&&data?.card?.id===id&&data.repair_order===data.card.repair_order;}
+function orderReadback(card){return {card_id:card.id,card,repair_order:card.repair_order};}
 function repairOrderCardDraft(_card,order){return {...(order||{}),payments:[...((order||{}).payments||[])]};}
 function applyRepairOrderToForm(order={}){
   state.currentOrder={...order};
@@ -316,6 +318,22 @@ assert.ok(statuses.slice(-4).every(item=>item.message.includes('НЕ ПОДТВ�
 """,
         )
 
+    def test_new_payment_needs_one_matching_cash_transaction(self) -> None:
+        self.run_node(
+            self.payment_functions(),
+            r"""
+const draft={id:'p1',amount:'17.35',cashbox_id:'box'};
+const recorded={...draft,cash_transaction_id:'t1'};
+const other={...recorded,id:'p2',cash_transaction_id:'t2'};
+assert.equal(repairOrderNewPaymentRecorded([other,recorded],draft),true);
+for(const rows of [[recorded,recorded],[recorded,{...other,cash_transaction_id:'t1'}],
+    [{...recorded,amount:'17.354'}],[{...recorded,cash_transaction_id:' '}],
+    [{...recorded,cashbox_id:'other'}],[{...recorded,amount:'17x.35'}]]) {
+  assert.equal(repairOrderNewPaymentRecorded(rows,draft),false);
+}
+""",
+        )
+
     def test_successful_readback_confirms_ambiguous_add_and_delete(self) -> None:
         definitions = self.payment_functions(
             "deleteRepairOrderPayment", "addRepairOrderPayment", "persistRepairOrderRecord"
@@ -328,12 +346,12 @@ let operation='add';
 api=async(path,options)=>{
   calls.push({path,options,operation});
   if(path==='/api/update_repair_order')throw new Error(operation+' response lost');
-  if(path==='/api/get_repair_order'&&operation==='add')return {card:{
+  if(path==='/api/get_repair_order'&&operation==='add')return orderReadback({
     id:'A',updated_at:'r1',repair_order:{revision:'confirmed-add',status:'open',payments:[{id:'payment-1000',amount:'100',cashbox_id:'cashbox-A',cash_transaction_id:'transaction-1'}]},
-  }};
-  if(path==='/api/get_repair_order'&&operation==='delete')return {card:{
+  });
+  if(path==='/api/get_repair_order'&&operation==='delete')return orderReadback({
     id:'A',updated_at:'r2',repair_order:{revision:'confirmed-delete',status:'open',payments:[]},
-  }};
+  });
   throw new Error('unexpected request '+path);
 };
 
@@ -402,7 +420,7 @@ api=async(path,options)=>{
       {...sent[1],cash_transaction_id:'new-transaction'}]}};
     return {card:savedCard};
   }
-  if(path==='/api/get_repair_order')return {card:savedCard};
+  if(path==='/api/get_repair_order')return orderReadback(savedCard);
   throw new Error('unexpected request '+path);
 };
 
@@ -493,7 +511,7 @@ const unchanged={id:'A',updated_at:'r0',repair_order:state.activeCard.repair_ord
 api=async(path,options)=>{
   calls.push({path,options});
   if(path==='/api/update_repair_order')return {card:unchanged};
-  if(path==='/api/get_repair_order')return {card:unchanged};
+  if(path==='/api/get_repair_order')return orderReadback(unchanged);
   throw new Error('unexpected request '+path);
 };
 await addRepairOrderPayment();
@@ -522,7 +540,7 @@ api=async(path,options)=>{
       payments:options.body.repair_order.payments}};
     return {card:responseCard};
   }
-  if(path==='/api/get_repair_order')return {card:responseCard};
+  if(path==='/api/get_repair_order')return orderReadback(responseCard);
   throw new Error('unexpected request '+path);
 };
 await addRepairOrderPayment();
@@ -538,8 +556,6 @@ assert.equal(calls.length,2,'unconfirmed payment was submitted twice');
 
     def test_mobile_correction_add_preserves_old_payment_and_verifies_cash(self) -> None:
         definitions = self.payment_functions(
-            "mobileRepairOrderExactMoney",
-            "mobileRepairOrderPaymentRecorded",
             "mobileRepairOrderReadbackMatches",
             "saveMobileRepairOrder",
         )
@@ -581,7 +597,7 @@ api=async(path,options)=>{
       {...sent[1],cash_transaction_id:'new-transaction'}]}};
     return {card:savedCard};
   }
-  if(path==='/api/get_repair_order')return {card:savedCard};
+  if(path==='/api/get_repair_order')return orderReadback(savedCard);
   throw new Error('unexpected request '+path);
 };
 const result=await saveMobileRepairOrder();

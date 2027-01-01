@@ -424,6 +424,10 @@ function renderMobileShell(){}
             source,
             "    function closeMobileRepairOrderDetail(",
             "    function handleMobileRepairOrdersListClick(",
+        ) + section(
+            source,
+            "    function repairOrderExactMoney(",
+            "    function repairOrderPaymentsTotalValue(",
         )
         self.run_node(
             """
@@ -596,7 +600,7 @@ global.window={confirm(){return true;},prompt(){return 'reason';}};
   for(let i=0;i<5 && calls.at(-1)===reopenWrite;i++) await Promise.resolve();
   const reopenReadback=calls.at(-1);
   assert.equal(reopenReadback.path,'/api/get_repair_order');
-  reopenReadback.resolve({card:{id:'J',updated_at:'j-r2',repair_order:{status:'open'}}});
+  reopenReadback.resolve(orderResponse('J','j-r2'));
   await reopen;
   assert.equal(state.mobileRepairOrderCard.updated_at,'j-r2');
   assert.equal(state.mobileRepairOrderCard.repair_order.status,'open');
