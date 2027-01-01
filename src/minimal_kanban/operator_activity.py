@@ -5,10 +5,12 @@ import math
 import os
 import shutil
 import stat
+import tempfile
 import time
 import uuid
 from collections import OrderedDict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import nullcontext
 from datetime import timedelta
 from logging import Logger
 from pathlib import Path
@@ -249,36 +251,30 @@ class OperatorActivityService:
         if apply and not backup:
             self._fail("validation_error", "--apply требует backup.", details={"field": "backup"})
 
-        def build_result(*, rows: list[dict[str, Any]], write: bool) -> dict:
-            cutoff = utc_now() - timedelta(days=retention_days)
-            old_rows: list[dict[str, Any]] = []
-            recent_rows: list[dict[str, Any]] = []
-            for row in rows:
-                timestamp = parse_datetime(row.get("timestamp"))
-                if timestamp is not None and timestamp < cutoff:
-                    old_rows.append(row)
-                else:
-                    recent_rows.append(row)
-            backup_dir = ""
-            if write:
-                backup_dir = self._backup_activity_dir()
-                self._write_aggregates(old_rows)
-                self._rewrite_current_rows(recent_rows)
-                self._rewrite_details(recent_rows)
-            return {
-                "dry_run": not write,
-                "retention_days": retention_days,
-                "current_rows_total": len(rows),
-                "eligible_rows": len(old_rows),
-                "removed_rows": len(old_rows) if write else 0,
-                "remaining_rows": len(recent_rows) if write else len(rows),
-                "backup_dir": backup_dir,
-            }
-
+        backup_dir = ""
         if dry_run:
-            return build_result(rows=self._read_current_rows(), write=False)
-        with self._lock.acquire():
-            return build_result(rows=self._read_current_rows(), write=True)
+            total, eligible = self._prepare_compaction(retention_days, stage=None)
+        else:
+            with (
+                self._lock.acquire(),
+                tempfile.TemporaryDirectory(
+                    prefix=".operator-activity-", dir=self._activity_dir.parent
+                ) as temp,
+            ):
+                stage = Path(temp)
+                total, eligible = self._prepare_compaction(retention_days, stage=stage)
+                backup_dir = self._backup_activity_dir()
+                self._install_compaction(stage, Path(backup_dir))
+        removed = 0 if dry_run else eligible
+        return {
+            "dry_run": dry_run,
+            "retention_days": retention_days,
+            "current_rows_total": total,
+            "eligible_rows": eligible,
+            "removed_rows": removed,
+            "remaining_rows": total - removed,
+            "backup_dir": backup_dir,
+        }
 
     def export_activity(self, payload: dict | None = None) -> dict:
         payload = payload or {}
@@ -426,21 +422,26 @@ class OperatorActivityService:
             _increment_by(counts, parts[dimension_index], count)
         return counts
 
-    def _write_aggregates(self, rows: list[dict[str, Any]]) -> None:
-        if not rows:
-            return
-        self._aggregates_dir.mkdir(parents=True, exist_ok=True)
-        by_month: dict[str, list[dict[str, Any]]] = {}
+    def _write_aggregates(
+        self,
+        rows: Iterable[dict[str, Any]],
+        *,
+        destination: Path | None = None,
+        dry_run: bool = False,
+    ) -> None:
+        by_month: dict[str, dict[str, Any]] = {}
         for row in rows:
-            by_month.setdefault(_month_from_timestamp(str(row.get("timestamp") or "")), []).append(
-                row
-            )
-        for month, month_rows in by_month.items():
-            path = self._aggregates_dir / f"{month}.json"
-            aggregate = self._read_aggregate_file(path, month)
-            for row in month_rows:
-                self._add_row_to_aggregate(aggregate, row)
-            self._write_text_atomic(path, self._aggregate_payload_text(aggregate))
+            month = _month_from_timestamp(str(row.get("timestamp") or ""))
+            if month not in by_month:
+                path = self._aggregates_dir / f"{month}.json"
+                by_month[month] = self._read_aggregate_file(path, month)
+            self._add_row_to_aggregate(by_month[month], row)
+        for month, aggregate in by_month.items():
+            text = self._aggregate_payload_text(aggregate)
+            if not dry_run:
+                self._write_text_atomic(
+                    (destination or self._aggregates_dir) / f"{month}.json", text
+                )
 
     def _aggregate_payload_text(self, aggregate: dict[str, Any]) -> str:
         payload = _json_dumps(aggregate, indent=2, sort_keys=True) + "\n"
@@ -458,20 +459,33 @@ class OperatorActivityService:
             temp_path.unlink(missing_ok=True)
 
     def _read_aggregate_file(self, path: Path, month: str) -> dict[str, Any]:
+        if path.is_symlink():
+            raise ValueError("Cannot compact a linked activity aggregate")
         if not path.exists():
             return self._normalized_aggregate_payload({}, month)
         try:
-            raw = json.loads(
-                self._read_aggregate_text(path),
-                parse_constant=_reject_json_constant,
-            )
-        except (OSError, ValueError, RecursionError) as exc:
-            if self._logger is not None:
-                self._logger.warning(
-                    "operator_activity_aggregate_read_failed path=%s error=%s", path, exc
+            raw = json.loads(self._read_aggregate_text(path), parse_constant=_reject_json_constant)
+        except RecursionError as exc:
+            raise ValueError("Invalid activity aggregate") from exc
+        if (
+            not isinstance(raw, dict)
+            or raw.get("month", month) != month
+            or raw.get("schema_version", OPERATOR_ACTIVITY_SCHEMA_VERSION)
+            != OPERATOR_ACTIVITY_SCHEMA_VERSION
+        ):
+            raise ValueError("Invalid activity aggregate")
+        aggregate = self._normalized_aggregate_payload(raw, month)
+        # Adding the first bucket to a legacy summary would hide all earlier
+        # counts from readers, which prefer buckets whenever available.
+        if any(raw.get(k) for k in ("by_user", "by_module", "by_action", "by_source")):
+            if (
+                not aggregate["buckets"]
+                or sum(aggregate["buckets"].values()) != aggregate["rows_total"]
+            ):
+                raise ValueError(
+                    "Incomplete operator activity aggregate. Keep the original summary."
                 )
-            raw = {}
-        return self._normalized_aggregate_payload(raw if isinstance(raw, dict) else {}, month)
+        return aggregate
 
     def _read_aggregate_text(self, path: Path) -> str:
         return read_text_limited(
@@ -513,25 +527,94 @@ class OperatorActivityService:
         _increment(aggregate["by_source"], source)
         _increment(aggregate["buckets"], "|".join((username, module, action, source)))
 
-    def _rewrite_current_rows(self, rows: list[dict[str, Any]]) -> None:
-        self._current_dir.mkdir(parents=True, exist_ok=True)
-        for path in self._current_dir.glob("*.jsonl"):
-            path.unlink(missing_ok=True)
-        for row in sorted(rows, key=lambda item: str(item.get("timestamp") or "")):
-            self._append_jsonl(self._current_file(str(row.get("timestamp") or "")), row)
+    def _prepare_compaction(self, retention_days: int, *, stage: Path | None) -> tuple[int, int]:
+        if self._aggregates_dir.is_symlink():
+            raise ValueError("Cannot compact a linked activity directory")
+        cutoff = utc_now() - timedelta(days=retention_days)
+        seen: set[str] = set()
+        expired: set[str] = set()
 
-    def _rewrite_details(self, current_rows: list[dict[str, Any]]) -> None:
-        if not self._details_dir.exists():
-            return
-        current_ids = {str(row.get("id") or "") for row in current_rows}
-        retained_records: list[dict[str, Any]] = []
-        for path in sorted(self._details_dir.glob("*.jsonl")):
-            for record in self._read_jsonl(path):
-                if str(record.get("activity_id") or "") in current_ids:
-                    retained_records.append(record)
-            path.unlink(missing_ok=True)
-        for record in sorted(retained_records, key=lambda item: str(item.get("timestamp") or "")):
-            self._append_jsonl(self._details_file(str(record.get("timestamp") or "")), record)
+        def remove_event(row: dict[str, Any]) -> bool:
+            key = row.get("id")
+            timestamp = parse_datetime(row.get("timestamp"))
+            if not isinstance(key, str) or not key or key in seen or timestamp is None:
+                raise ValueError("Invalid or duplicate operator activity")
+            seen.add(key)
+            if timestamp >= cutoff:
+                return False
+            expired.add(key)
+            return True
+
+        def remove_details(row: dict[str, Any]) -> bool:
+            key = row.get("activity_id")
+            if not isinstance(key, str) or not key:
+                raise ValueError("Invalid operator activity details")
+            return key in expired
+
+        events = self._filter_for_compaction(self._current_dir, stage, remove_event)
+        self._write_aggregates(
+            events,
+            destination=stage / "aggregates" if stage else None,
+            dry_run=stage is None,
+        )
+        if expired:
+            for _ in self._filter_for_compaction(self._details_dir, stage, remove_details):
+                pass
+        return len(seen), len(expired)
+
+    def _filter_for_compaction(
+        self, directory: Path, stage: Path | None, remove: Callable[[dict[str, Any]], bool]
+    ) -> Iterator[dict[str, Any]]:
+        # Listing may sample a tail and skip damaged lines. Replacement must account
+        # for every record, retaining its original bytes even for a large month.
+        if directory.is_symlink():
+            raise ValueError("Cannot compact a linked activity directory")
+        for path in sorted(directory.glob("*.jsonl")):
+            if not stat.S_ISREG(path.lstat().st_mode):
+                raise ValueError("Cannot compact a non-regular activity file")
+            target = stage / directory.name / path.name if stage else None
+            if target:
+                target.parent.mkdir(exist_ok=True)
+            changed = False
+            with (
+                path.open("rb") as source,
+                target.open("xb") if target else nullcontext() as output,
+            ):
+                while raw := source.readline(OPERATOR_ACTIVITY_JSONL_LINE_MAX_BYTES + 2):
+                    if len(raw.rstrip(b"\r\n")) > OPERATOR_ACTIVITY_JSONL_LINE_MAX_BYTES:
+                        raise ValueError("Operator activity line too large")
+                    row = self._decode_jsonl_record(path, raw)
+                    if row is None:
+                        raise ValueError("Invalid operator activity record")
+                    if remove(row):
+                        changed = True
+                        yield row
+                    elif output:
+                        output.write(raw)
+            if target and not changed:
+                target.unlink()
+
+    def _install_compaction(self, stage: Path, backup: Path) -> None:
+        installed = []
+        try:
+            for source in sorted(stage.glob("*/*")):
+                relative = source.relative_to(stage)
+                target = self._activity_dir / relative
+                target.parent.mkdir(exist_ok=True)
+                if target.exists():
+                    shutil.copymode(target, source)
+                source.replace(target)
+                installed.append(relative)
+        except BaseException:
+            for relative in reversed(installed):
+                saved = backup / relative
+                target = self._activity_dir / relative
+                if saved.exists():
+                    shutil.copy2(saved, stage / relative)
+                    (stage / relative).replace(target)
+                else:
+                    target.unlink()
+            raise
 
     def _backup_activity_dir(self) -> str:
         if not self._activity_dir.exists():

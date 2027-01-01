@@ -625,7 +625,12 @@ dry-run byte estimates use the same untruncated JSON representation as the save.
 Operator activity lives under `operator-activity/current`,
 `operator-activity/details`, and `operator-activity/aggregates`. Use
 `scripts/operator_activity_maintenance.py --dry-run --json` first; apply only
-with `--apply --backup`.
+with `--apply --backup`. Both modes scan complete monthly event files, even when
+the interactive list uses only a recent tail. For affected months, unreadable
+records or incomplete counters stop the operation before replacement. Apply
+prepares changes under the activity lock, keeps the backup and restores files
+if a replacement fails. After a process or host interruption, check current
+rows, details and monthly totals against that backup before any retry.
 
 Client maintenance is also audit-first and must target an explicit copied or
 approved state file. These commands are read-only unless `--apply --backup`

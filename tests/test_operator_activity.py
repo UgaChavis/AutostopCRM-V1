@@ -396,6 +396,101 @@ class OperatorActivityServiceTests(unittest.TestCase):
         self.assertEqual([record["activity_id"] for record in detail_records], [recent["id"]])
         self.assertNotEqual(old["id"], recent["id"])
 
+    def test_compaction_reads_complete_files_and_preserves_recent_rows(self) -> None:
+        now = utc_now()
+        events = []
+        for index in range(10):
+            at = now - timedelta(days=120 if index % 2 else 2)
+            events.append(
+                self.service.record_activity(
+                    {
+                        "timestamp": at.isoformat(),
+                        "username": "OPERATOR",
+                        "module": "card",
+                        "details": {"index": index, "note": "x" * 256},
+                    }
+                )["activity"]
+            )
+        with patch("minimal_kanban.operator_activity.OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES", 700):
+            self.assertLess(self.service.list_activity()["meta"]["total"], len(events))
+            dry = self.service.compact_activity({"dry_run": True})
+            self.assertEqual((dry["current_rows_total"], dry["eligible_rows"]), (10, 5))
+            result = self.service.compact_activity({"apply": True, "backup": True})
+        self.assertEqual((result["removed_rows"], result["remaining_rows"]), (5, 5))
+        self.assertEqual(self.service.get_activity_aggregates()["meta"]["total"], 10)
+        self.assertTrue(Path(result["backup_dir"]).is_dir())
+        for index in range(0, 10, 2):
+            details = self.service.get_activity_details({"activity_id": events[index]["id"]})
+            self.assertEqual(details["details"]["index"], index)
+        before = self._journal_contents()
+        again = self.service.compact_activity({"apply": True, "backup": True})
+        self.assertEqual(again["eligible_rows"], 0)
+        self.assertEqual(before, self._journal_contents())
+
+    def _journal_contents(self):
+        return {path: path.read_bytes() for path in self.activity_dir.glob("*/*") if path.is_file()}
+
+    def test_compaction_refuses_incomplete_source_before_replacement(self) -> None:
+        at = (utc_now() - timedelta(days=120)).isoformat()
+        self.service.record_activity({"timestamp": at, "username": "ADMIN", "details": {"a": 1}})
+        aggregate = self.activity_dir / "aggregates" / f"{at[:7]}.json"
+        aggregate.parent.mkdir()
+        aggregate.write_text('{"rows_total":1}', encoding="utf-8")
+        for path, data in [
+            (next((self.activity_dir / "current").glob("*.jsonl")), b'{"incomplete":'),
+            (next((self.activity_dir / "details").glob("*.jsonl")), b"not-json\n"),
+            (aggregate, b"broken"),
+        ]:
+            with self.subTest(path=path.name):
+                original = path.read_bytes()
+                path.write_bytes(original + data)
+                before = self._journal_contents()
+                for request in ({"dry_run": True}, {"apply": True, "backup": True}):
+                    with self.assertRaises(ValueError):
+                        self.service.compact_activity(request)
+                    self.assertEqual(before, self._journal_contents())
+                path.write_bytes(original)
+
+    def test_compaction_preserves_legacy_counters_without_matching_buckets(self) -> None:
+        timestamp = (utc_now() - timedelta(days=120)).isoformat()
+        self.service.record_activity({"timestamp": timestamp, "username": "ADMIN"})
+        summary = self.activity_dir / "aggregates" / f"{timestamp[:7]}.json"
+        summary.parent.mkdir()
+        summary.write_text('{"rows_total": 3, "by_user": {"ADMIN": 3}}', encoding="utf-8")
+        before = self._journal_contents()
+        with self.assertRaisesRegex(ValueError, "Incomplete operator activity aggregate"):
+            self.service.compact_activity({"apply": True, "backup": True})
+        self.assertEqual(before, self._journal_contents())
+        self.assertEqual(self.service.get_activity_aggregates()["meta"]["total"], 4)
+
+    def test_compaction_rolls_back_if_installation_stops_part_way(self) -> None:
+        for age in (2, 120, 180):
+            self.service.record_activity(
+                {
+                    "timestamp": (utc_now() - timedelta(days=age)).isoformat(),
+                    "username": "ADMIN",
+                    "details": {"days": age},
+                }
+            )
+        before = self._journal_contents()
+        replace = Path.replace
+        writes = 0
+
+        def fail_second(source, target):
+            nonlocal writes
+            if Path(target).parent.parent == self.activity_dir:
+                writes += 1
+                if writes == 2:
+                    raise OSError("storage unavailable")
+            return replace(source, target)
+
+        with patch.object(Path, "replace", fail_second), self.assertRaises(OSError):
+            self.service.compact_activity({"apply": True, "backup": True})
+        self.assertGreaterEqual(writes, 2)
+        self.assertEqual(before, self._journal_contents())
+        self.service.compact_activity({"apply": True, "backup": True})
+        self.assertEqual(self.service.get_activity_aggregates()["meta"]["total"], 3)
+
     def test_oversized_aggregate_file_is_ignored(self) -> None:
         aggregate_dir = self.activity_dir / "aggregates"
         aggregate_dir.mkdir(parents=True)
