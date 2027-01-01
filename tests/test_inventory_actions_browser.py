@@ -284,6 +284,75 @@ class InventoryActionsBrowserTests(UiBrowserTestCase):
             self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"], peer
         )
 
+        self.page.locator("#inventoryNameInput").fill("Edited again after conflict")
+        with self.page.expect_response("**/api/save_inventory_item") as retry:
+            self.page.locator("#inventorySaveButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(retry.value.status, 409)
+        self.assertEqual(
+            retry.value.request.post_data_json["expected_updated_at"], item["updated_at"]
+        )
+        self.assertEqual(
+            self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"], peer
+        )
+        self.assertEqual(self.page.locator("#inventoryCostPriceInput").input_value(), "200")
+        self.assertIn("ЗАНОВО", self.page.locator("#inventoryStatusLine").text_content())
+
+        self.page.locator(f'button[data-inventory-item-id="{item["id"]}"]').click()
+        self.assertEqual(self.page.locator("#inventoryNameInput").input_value(), peer["name"])
+        self.assertEqual(self.page.locator("#inventoryCostPriceInput").input_value(), "300")
+        self.page.locator("#inventoryNameInput").fill("Reconciled name")
+        with self.page.expect_response("**/api/save_inventory_item") as accepted:
+            self.page.locator("#inventorySaveButton").click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(accepted.value.status, 200)
+        stored = self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"]
+        self.assertEqual(stored["name"], "Reconciled name")
+        self.assertEqual(stored["cost_price"], "300")
+
+    def test_mobile_search_keeps_original_revision_for_replenishment(self):
+        item = self.stocked_item()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.locator('[data-mobile-view="inventory"]').click()
+        self.page.wait_for_function("state.inventoryLoaded && state.mobileView==='inventory'")
+        row = self.page.locator(f'button[data-mobile-inventory-item-id="{item["id"]}"]')
+        row.click()
+        quantity = self.page.locator("#mobileInventoryReplenishQuantityInput")
+        sale = self.page.locator("#mobileInventorySalePriceInput")
+        replenish = self.page.locator("#mobileInventoryReplenishButton")
+        quantity.fill("2.5")
+        peer = self.runtime.service.save_inventory_item(
+            {"item_id": item["id"], "sale_price": "400"}
+        )["item"]
+        with self.page.expect_response("**/api/search_inventory_items"):
+            self.page.locator("#mobileInventorySearchInput").fill("Synthetic")
+        self.page.wait_for_function(
+            "ts=>state.inventoryItems.find(i=>i.id===state.inventoryActiveId)?.updated_at===ts",
+            arg=peer["updated_at"],
+        )
+        self.assertEqual(sale.input_value(), "150")
+        with self.page.expect_response("**/api/replenish_inventory_item") as stale:
+            replenish.click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(stale.value.status, 409)
+        self.assertEqual(
+            self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"], peer
+        )
+        self.assertEqual(quantity.input_value(), "2.5")
+        self.assertIn("ЗАНОВО", self.page.locator("#mobileInventoryStatusLine").text_content())
+
+        row.click()
+        self.assertEqual(sale.input_value(), "400")
+        quantity.fill("2.5")
+        with self.page.expect_response("**/api/replenish_inventory_item") as accepted:
+            replenish.click()
+        self.page.wait_for_function("!state.inventorySaving")
+        self.assertEqual(accepted.value.status, 200)
+        stored = self.runtime.service.get_inventory_item({"item_id": item["id"]})["item"]
+        self.assertEqual(stored["quantity"], "12.5")
+        self.assertEqual(stored["sale_price"], "400")
+
     def test_lost_create_reply_cannot_create_the_reentered_draft_again(self):
         self.open_inventory()
         self.page.locator("#inventoryNewButton").click()

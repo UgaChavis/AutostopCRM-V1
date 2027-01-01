@@ -498,7 +498,7 @@
       };
       if (itemId) {
         payload.item_id = itemId;
-        payload.expected_updated_at = inventoryItemById(itemId)?.updated_at || undefined;
+        payload.expected_updated_at = inventoryDraftRevision(inventoryItemById(itemId));
       }
       else payload.quantity = String(refs.quantity?.value || '0').trim();
       return payload;
@@ -527,7 +527,7 @@
       }
       const payload = {
         item_id: item.id,
-        expected_updated_at: item.updated_at || undefined,
+        expected_updated_at: inventoryDraftRevision(item),
         quantity,
         cost_price: String(refs.costPrice?.value || '').trim(),
         sale_price: String(refs.salePrice?.value || '').trim(),

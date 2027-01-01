@@ -26,9 +26,15 @@
         && inventoryFormDraft.itemId === String(state.inventoryActiveId || '');
     }
 
+    function inventoryDraftRevision(item) {
+      // A list refresh can change the item while the editor still shows the original prices.
+      return inventoryDraftIsCurrent() ? inventoryFormDraft.expectedUpdatedAt : item?.updated_at || undefined;
+    }
+
     function rememberInventoryDraft() {
       inventoryFormDraft = { viewer: state.viewerStateGeneration, session: state.operatorSessionToken,
-        itemId: String(state.inventoryActiveId || ''), values: inventoryDraftValues() };
+        itemId: String(state.inventoryActiveId || ''), expectedUpdatedAt: inventoryDraftRevision(activeInventoryItem()),
+        values: inventoryDraftValues() };
     }
 
     function releaseInventoryEditControls() {
@@ -133,6 +139,7 @@
         state.inventoryActiveId = activeId;
         state.repairOrderInventorySelectedId = activeId;
         inventoryFormDraft.itemId = activeId;
+        inventoryFormDraft.expectedUpdatedAt = data.item.updated_at;
         if (data.movement || path === '/api/replenish_inventory_item') invalidateInventoryMovements();
         if (!await loadInventoryItems(false, { query: state.inventoryQuery })) {
           throw new Error('ПОЗИЦИЯ ЗАПИСАНА, НО СПИСОК НЕ ОБНОВИЛСЯ. ПОВТОРИТЕ ОБНОВЛЕНИЕ.');
@@ -162,8 +169,11 @@
           } catch (_) { /* Keep the unresolved write and draft if readback also fails. */ }
         }
         if (!context.isCurrent()) return;
-        inventoryStatus(error.message, true);
-        setStatus(error.message, true);
+        const message = error.code === 'inventory_item_update_conflict'
+          ? 'ПОЗИЦИЯ ИЗМЕНИЛАСЬ. СКОПИРУЙТЕ СВОИ ПРАВКИ, ВЫБЕРИТЕ ПОЗИЦИЮ ЗАНОВО И СВЕРЬТЕ ЦЕНЫ.'
+          : error.message;
+        inventoryStatus(message, true);
+        setStatus(message, true);
       } finally {
         if (context.owns()) {
           state.inventorySaving = false;
