@@ -489,7 +489,7 @@ class WindowsCommittedCardLockTests(CardServiceCase):
             self.assertEqual(search(new_query)["clients"][0]["name"], "SYNTHETIC_WIN_TWO")
             self.assertIsNone(self.store._committed_card_source)
             self.assertEqual(search(new_query)["clients"][0]["name"], "SYNTHETIC_WIN_TWO")
-            decode.assert_called_once_with(changed.decode("utf-8"))
+            decode.assert_called_once_with(changed)
             changed = changed.replace(b"SYNTHETIC_WIN_TWO", b"SYNTHETIC_WIN_ONE")
             self.state_file.write_bytes(changed)
             os.utime(self.state_file, ns=(previous.st_atime_ns, previous.st_mtime_ns))

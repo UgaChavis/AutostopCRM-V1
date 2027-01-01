@@ -92,6 +92,29 @@ def detached_context(payload: bytes, state: dict, previous: dict) -> dict:
     return orjson.loads(payload)
 
 
+def verified_native_state(payload: bytes) -> dict | None:
+    """Use the native decoder only when every input byte can be reproduced."""
+    from .readonly_context_snapshot import (
+        _ENCODER_ENFORCES_STATE_DEPTH,
+        reject_deeply_nested_native_json,
+    )
+
+    if not payload.startswith((b'{"', b"{}")) or not payload.endswith(b"}"):
+        return None
+    try:
+        decoded = orjson.loads(payload)
+        # A large legacy integer can be silently read as an approximate float.
+        if not isinstance(decoded, dict) or orjson.dumps(decoded) != payload:
+            return None
+    except (TypeError, ValueError):
+        return None
+    # As with a freshly committed source, keep the full depth walk when the
+    # encoder cannot prove that the complete document is within the limit.
+    if not _ENCODER_ENFORCES_STATE_DEPTH:
+        reject_deeply_nested_native_json(decoded)
+    return decoded
+
+
 def warm_posix_card_source(store):
     """Index a validated generation once, outside the business writer lock."""
     from .readonly_context_snapshot import CommittedCardSource
@@ -109,14 +132,8 @@ def warm_posix_card_source(store):
                 max_bytes=json_store.JSON_STORE_STATE_MAX_BYTES,
                 label="state file",
             )
-            # Disk input can contain integers outside the native JSON codec's
-            # range. Only use a native decode if it reproduces every byte.
-            decoded = orjson.loads(payload)
-            if (
-                not isinstance(decoded, dict)
-                or signature != store._repair_order_file_signature()
-                or orjson.dumps(decoded) != payload
-            ):
+            decoded = verified_native_state(payload)
+            if decoded is None or signature != store._repair_order_file_signature():
                 return
             source = CommittedCardSource(store, decoded)
         except (OSError, ValueError, TypeError):
@@ -149,7 +166,7 @@ def _cold_windows_card_source(store):
         if hashlib.sha256(payload).hexdigest() != store._cold_card_digest:
             return None
         # Use the ordinary decoder for legacy formatting, large integers and depth checks.
-        state = store._decode_state(payload.decode("utf-8"))
+        state = store._decode_state(payload)
         return (
             signature,
             payload,

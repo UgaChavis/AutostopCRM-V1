@@ -876,7 +876,7 @@ def read_locked_search_snapshot(store, domains):
             if domains in projections:
                 return projections[domains]
         del cached
-        state = store._decode_state(raw.decode("utf-8"))
+        state = store._decode_state(raw)
     except (ValueError, RecursionError):
         raise StateFileCorruptedError("Файл состояния поврежден.") from None
     snapshot = build_context_snapshot(

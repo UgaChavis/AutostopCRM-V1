@@ -229,6 +229,62 @@ class JsonStoreTests(unittest.TestCase):
         self.assertEqual(len(backups), 2)
         self.assertTrue(any(path.read_text(encoding="utf-8") == "{broken json" for path in backups))
 
+    def test_canonical_state_read_does_not_reparse_text(self) -> None:
+        state = {"title": "Работы", "amount": 137.5, "stamp": 2**64 - 1}
+        raw = json.dumps(state, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.state_file.write_bytes(raw)
+        store = JsonStore(state_file=self.state_file, logger=self.logger)
+        with patch.object(json, "loads", side_effect=AssertionError("duplicate decoder")):
+            self.assertEqual(store._read_state(preserve_corrupted=False), state)
+        self.assertEqual(self.state_file.read_bytes(), raw)
+
+    def test_noncanonical_bytes_keep_standard_number_and_text_semantics(self) -> None:
+        for raw in (
+            b'{"n":18446744073709551619}',
+            b'{"n":-18446744073709551619}',
+            b'{"n":-0,"x":1.2500}',
+            b'{"n":2,"n":3}',
+            b'{ "n": 5 }\n',
+            rb'{"s":"\u0410\u0411"}',
+        ):
+            with self.subTest(raw=raw):
+                text = raw.decode("utf-8")
+                reference = JsonStore._decode_state(text)
+                with patch.object(json, "loads", wraps=json.loads) as standard:
+                    actual = JsonStore._decode_state(raw)
+                standard.assert_called_once()
+                self.assertEqual(repr(actual), repr(reference))
+
+    def test_native_reader_checks_depth_when_encoder_guarantee_is_unavailable(self):
+        from minimal_kanban.storage import readonly_context_snapshot as snapshots
+
+        with (
+            patch.object(snapshots, "_ENCODER_ENFORCES_STATE_DEPTH", False),
+            patch.object(
+                snapshots,
+                "reject_deeply_nested_native_json",
+                wraps=snapshots.reject_deeply_nested_native_json,
+            ) as check,
+        ):
+            value = JsonStore._decode_state(b'{"orders":[1,2,3]}')
+        check.assert_called_once_with(value)
+
+    def test_indented_file_goes_directly_to_the_legacy_reader(self):
+        from minimal_kanban.storage import committed_context
+
+        with patch.object(committed_context.orjson, "loads", side_effect=AssertionError):
+            value = JsonStore._decode_state(b'{\n  "extra": true\n}')
+        self.assertEqual(value, {"extra": True})
+
+    def test_byte_reader_never_accepts_auto_detected_utf16_or_bom(self) -> None:
+        for encoding in ("utf-16", "utf-8-sig", "utf-32"):
+            with self.subTest(encoding=encoding):
+                self.state_file.write_bytes('{"n":1}'.encode(encoding))
+                store = JsonStore(state_file=self.state_file, logger=self.logger)
+                with self.assertRaises(StateFileCorruptedError):
+                    store._read_state(preserve_corrupted=False)
+                self.assertFalse(list(self.state_file.parent.glob("state.corrupted*.json")))
+
     def test_rejects_nonstandard_json_constants_without_silent_repair(self) -> None:
         self.state_file.write_text('{"settings":{"board_scale":NaN}}', encoding="utf-8")
         store = JsonStore(state_file=self.state_file, logger=self.logger)

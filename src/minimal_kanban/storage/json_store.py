@@ -614,7 +614,7 @@ class JsonStore:
             except (FileNotFoundError, ValueError) as exc:
                 raise StateFileCorruptedError("Файл состояния отсутствует или поврежден.") from exc
         try:
-            state = self._decode_state(raw.decode("utf-8"))
+            state = self._decode_state(raw)
             validate_state_shape(state)
             _validate_raw_financial_references(state)
             _validate_cash_transaction_ids(state)
@@ -1557,9 +1557,8 @@ class JsonStore:
             # Bind both the feed and the cache to these exact bytes. A second
             # open during reconciliation could already read a different file.
             digest = hashlib.sha256(raw).hexdigest() if preserve_corrupted else None
-            text = raw.decode("utf-8")
+            payload = self._decode_state(raw)
             del raw
-            payload = self._decode_state(text)
             if preserve_corrupted:
                 # Full normalization/feed publication may write every domain.
                 # Read-only snapshots validate just their requested domains and
@@ -1589,14 +1588,17 @@ class JsonStore:
         return payload
 
     @staticmethod
-    def _decode_state(raw_state: str) -> dict:
+    def _decode_state(raw_state: str | bytes) -> dict:
+        from .committed_context import verified_native_state
         from .readonly_context_snapshot import reject_deeply_nested_native_json
 
-        payload = json.loads(raw_state, parse_constant=_reject_json_constant)
-        # Native containers need only the depth guard before domain validation.
-        reject_deeply_nested_native_json(payload)
-        if not isinstance(payload, dict):
-            raise ValueError("state file must contain an object")
+        payload = verified_native_state(raw_state) if isinstance(raw_state, bytes) else None
+        if payload is None:
+            text = raw_state.decode("utf-8") if isinstance(raw_state, bytes) else raw_state
+            payload = json.loads(text, parse_constant=_reject_json_constant)
+            reject_deeply_nested_native_json(payload)
+            if not isinstance(payload, dict):
+                raise ValueError("state file must contain an object")
         return payload
 
     def _corrupted_backup_path(self) -> Path:
