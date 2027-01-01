@@ -1199,6 +1199,13 @@ next page. A relative `days` filter becomes a fixed lower bound. If
 `meta.has_more` is true but `next_page` is null, narrow the date range.
 Restart after compaction or backdated imports. Pages are read separately.
 
+When `meta.tail_limited` is true, the list, export or report only includes
+complete records within the last 5 MiB of each large current file. A report
+sets `meta.aggregate_incomplete` if monthly counts are unreadable or lack
+the requested breakdown. Older counters without joint dimensions are
+omitted for module, action or source filters. A personal report includes
+only that user's known counts, even when team totals are available.
+
 ### Personal additional board column
 
 `GET /api/get_operator_profile` returns the current operator's top-level

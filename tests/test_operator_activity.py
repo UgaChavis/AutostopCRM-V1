@@ -164,6 +164,17 @@ class OperatorActivityServiceTests(unittest.TestCase):
         refreshed = self.service.list_activity({"username": "operator"})
         self.assertEqual(refreshed["activities"][0]["value"], 2)
 
+    def test_same_size_write_with_an_identical_file_stamp_refreshes_the_cache(self) -> None:
+        path = self.activity_dir / "current" / "2026-05.jsonl"
+        path.parent.mkdir(parents=True)
+        original = b'{"username":"OP","timestamp":"2026-05-01T00:00:00Z","summary":"old"}\n'
+        stamp = (1, 2, 3, 4, len(original))
+        with patch("minimal_kanban.operator_activity._file_version", return_value=stamp):
+            for word in ("old", "new", "old"):
+                path.write_bytes(original.replace(b"old", word.encode()))
+                page = self.service.list_activity()
+                self.assertEqual(page["activities"][0]["summary"], word)
+
     def test_legacy_nested_history_uses_fresh_rows(self) -> None:
         current = self.activity_dir / "current"
         current.mkdir(parents=True)
@@ -316,6 +327,103 @@ class OperatorActivityServiceTests(unittest.TestCase):
 
         self.assertGreaterEqual(len(listed["activities"]), 1)
         self.assertEqual(listed["activities"][0]["id"], "fresh")
+
+    def test_tail_keeps_a_complete_first_line_and_discloses_the_read_limit(self) -> None:
+        path = self.activity_dir / "current" / "2026-05.jsonl"
+        path.parent.mkdir(parents=True)
+        lines = [
+            (
+                json.dumps(
+                    {
+                        "id": str(i),
+                        "timestamp": f"2026-05-02T10:00:0{i}Z",
+                        "username": "ADMIN",
+                    }
+                )
+                + "\n"
+            ).encode()
+            for i in range(6)
+        ]
+        path.write_bytes(b"".join(lines))
+        self.assertFalse(self.service.list_activity()["meta"]["tail_limited"])
+        for delta, expected in [(-1, ["5", "4"]), (0, ["5", "4", "3"]), (1, ["5", "4", "3"])]:
+            with (
+                self.subTest(delta=delta),
+                patch(
+                    "minimal_kanban.operator_activity.OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES",
+                    sum(map(len, lines[3:])) + delta,
+                ),
+            ):
+                page = self.service.list_activity()
+                report = self.service.get_activity_aggregates()
+                export = self.service.export_activity()
+                self.assertEqual([row["id"] for row in page["activities"]], expected)
+                for result in [page, report, export]:
+                    self.assertTrue(result["meta"]["tail_limited"])
+                    self.assertEqual(result["meta"]["total"], len(expected))
+                self.assertIn("конец", export["text"])
+        self.assertFalse(self.service.export_activity()["meta"]["tail_limited"])
+
+    def test_legacy_totals_do_not_assign_team_activity_to_one_user(self) -> None:
+        path = self.activity_dir / "aggregates" / "2026-05.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "by_user": {"STAFF": 1, "ADMIN": 3},
+                    "by_action": {"opened": 4},
+                    "by_module": {"card": 3, "file": 1},
+                    "by_source": {"ui": 4},
+                    "by_user_module": {"STAFF": {"file": 1}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        team = self.service.get_activity_aggregates()
+        self.assertEqual(team["by_action"], {"opened": 4})
+        self.assertFalse(team["meta"]["aggregate_incomplete"])
+        own = self.service.get_activity_aggregates({"username": "STAFF"})
+        self.assertEqual(own["by_user"], {"STAFF": 1})
+        self.assertEqual(own["by_module"], {"file": 1})
+        self.assertEqual(own["by_action"], {})
+        self.assertEqual(own["by_source"], {})
+        self.assertTrue(own["meta"]["aggregate_incomplete"])
+        absent = self.service.get_activity_aggregates({"username": "OTHER"})
+        self.assertEqual(absent["meta"]["total"], 0)
+        self.assertFalse(absent["by_action"])
+
+    def test_filtered_totals_mix_only_compatible_monthly_counters(self) -> None:
+        folder = self.activity_dir / "aggregates"
+        folder.mkdir(parents=True)
+        (folder / "2026-05.json").write_text(
+            json.dumps(
+                {
+                    "by_user": {"STAFF": 50},
+                    "by_action": {"opened": 50},
+                }
+            ),
+            encoding="utf-8",
+        )
+        (folder / "2026-06.json").write_text(
+            json.dumps({"buckets": {"STAFF|card|opened|ui": 2, "ADMIN|file|edited|api": 1}}),
+            encoding="utf-8",
+        )
+        self.service.record_activity(
+            {"username": "STAFF", "module": "card", "action": "opened", "source": "ui"}
+        )
+        for request in [{"module": "card"}, {"action": "opened"}, {"source": "ui"}]:
+            with self.subTest(request=request):
+                report = self.service.get_activity_aggregates(request)
+                self.assertEqual(report["meta"]["total"], 3)
+                self.assertEqual(report["by_user"], {"STAFF": 3})
+                self.assertEqual(report["by_action"], {"opened": 3})
+                self.assertTrue(report["meta"]["aggregate_incomplete"])
+        (folder / "2026-05.json").unlink()
+        self.assertFalse(
+            self.service.get_activity_aggregates({"action": "opened"})["meta"][
+                "aggregate_incomplete"
+            ]
+        )
 
     def test_jsonl_reader_skips_oversized_lines(self) -> None:
         current_file = self.activity_dir / "current" / "2026-05.jsonl"

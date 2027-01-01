@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -16,7 +17,7 @@ from datetime import datetime, timedelta
 from logging import Logger
 from pathlib import Path
 from threading import Lock
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, NamedTuple
 
 from .config import get_operator_activity_dir
 from .models import (
@@ -139,6 +140,11 @@ def _file_version(info: os.stat_result) -> _FileVersion:
     return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
 
 
+class _ActivityRows(NamedTuple):
+    rows: list[dict[str, Any]]
+    tail_limited: bool = False
+
+
 class OperatorActivityService:
     def __init__(self, *, activity_dir: Path | None = None, logger: Logger | None = None) -> None:
         self._activity_dir = activity_dir or get_operator_activity_dir()
@@ -148,9 +154,7 @@ class OperatorActivityService:
         self._logger = logger
         self._lock = ProcessFileLock(self._activity_dir / ".operator-activity.lock")
         self._listing_cache_lock = Lock()
-        self._listing_cache: OrderedDict[Path, tuple[_FileVersion, list[dict[str, Any]]]] = (
-            OrderedDict()
-        )
+        self._listing_cache: OrderedDict[Path, tuple[bytes, list[dict[str, Any]]]] = OrderedDict()
 
     @property
     def activity_dir(self) -> Path:
@@ -189,7 +193,8 @@ class OperatorActivityService:
                 maximum=MAX_ACTIVITY_PAGE_SIZE,
             ),
         )
-        rows, _ = self._filtered_current_rows(payload, cached=True)
+        selection, _ = self._filtered_current_rows(payload, cached=True)
+        rows = selection.rows
         rows.sort(key=lambda item: parse_datetime(item["timestamp"]), reverse=True)
         page = [dict(row) for row in rows[offset : offset + limit]]
         return {
@@ -199,6 +204,7 @@ class OperatorActivityService:
                 "offset": offset,
                 "limit": limit,
                 "has_more": offset + limit < len(rows),
+                "tail_limited": selection.tail_limited,
             },
         }
 
@@ -225,7 +231,7 @@ class OperatorActivityService:
 
     def get_activity_aggregates(self, payload: dict | None = None) -> dict:
         payload = payload or {}
-        rows, include_aggregates = self._filtered_current_rows(payload)
+        selection, include_aggregates = self._filtered_current_rows(payload)
         fields = {
             "by_user": "username",
             "by_module": "module",
@@ -233,9 +239,8 @@ class OperatorActivityService:
             "by_source": "source",
         }
         counts: dict[str, dict[str, int]] = {key: {} for key in fields}
-        if include_aggregates:
-            self._add_aggregate_counts(counts, payload)
-        for row in rows:
+        incomplete = include_aggregates and self._add_aggregate_counts(counts, payload)
+        for row in selection.rows:
             for key, field in fields.items():
                 _increment(counts[key], str(row.get(field) or ""))
         return {
@@ -243,6 +248,8 @@ class OperatorActivityService:
             "meta": {
                 "source": "current_and_aggregates" if include_aggregates else "current",
                 "total": sum(counts["by_user"].values()),
+                "tail_limited": selection.tail_limited,
+                "aggregate_incomplete": incomplete,
             },
         }
 
@@ -316,6 +323,8 @@ class OperatorActivityService:
             lines.append(f"Показаны строки {offset + 1}–{end} из {meta['total']}.")
         else:
             lines.append(f"Всего найдено: {meta['total']}.")
+        if meta["tail_limited"]:
+            lines.append("Журнал неполный. Для больших файлов прочитан только конец.")
         if meta["has_more"]:
             lines.append("Есть продолжение." if next_page else "Для продолжения сузьте период.")
         lines.append("")
@@ -389,17 +398,31 @@ class OperatorActivityService:
         self._append_jsonl(details_file, record)
         return f"{details_file.name}#{row['id']}"
 
-    def _read_current_rows(self, *, cached: bool = False) -> list[dict[str, Any]]:
+    def _read_current_rows(self, *, cached: bool = False) -> _ActivityRows:
         paths = sorted(self._current_dir.glob("*.jsonl"))
         if cached:
             with self._listing_cache_lock:
                 for path in self._listing_cache.keys() - set(paths):
                     del self._listing_cache[path]
-        return [row for path in paths for row in self._read_jsonl(path, cached=cached)]
+        rows = []
+        tail_limited = False
+        for path in paths:
+            page = self._read_jsonl(path, cached=cached)
+            rows.extend(page.rows)
+            tail_limited |= page.tail_limited
+        return _ActivityRows(rows, tail_limited)
 
     def _add_aggregate_counts(
         self, counts: dict[str, dict[str, int]], payload: dict[str, Any]
-    ) -> None:
+    ) -> bool:
+        """Add compatible monthly counts and report incomplete archive data."""
+        filters = (
+            _normalized_username(payload.get("username")),
+            _normalized_slug(payload.get("module"), default="", limit=80),
+            _normalized_slug(payload.get("action"), default="", limit=80),
+            _normalized_slug(payload.get("source"), default="", limit=80),
+        )
+        incomplete = False
         for path in sorted(self._aggregates_dir.glob("*.json")):
             try:
                 aggregate = json.loads(
@@ -411,56 +434,60 @@ class OperatorActivityService:
                     self._logger.warning(
                         "operator_activity_aggregate_read_failed path=%s error=%s", path, exc
                     )
+                incomplete = True
                 continue
             if not isinstance(aggregate, dict):
+                incomplete = True
                 continue
-            for key, values in counts.items():
-                for label, count in self._aggregate_counts_from_payload(
-                    aggregate, key, payload
-                ).items():
-                    values[label] = values.get(label, 0) + count
+            buckets = _clean_count_mapping(aggregate.get("buckets"))
+            if not buckets:
+                if any(filters[1:]):
+                    # Legacy totals cannot reconstruct intersections of dimensions.
+                    incomplete = True
+                else:
+                    incomplete |= self._add_legacy_counts(counts, aggregate, filters[0])
+                continue
+            for bucket, count in buckets.items():
+                parts = bucket.split("|", maxsplit=3)
+                if len(parts) != 4:
+                    incomplete = True
+                    continue
+                if any(
+                    wanted and actual != wanted
+                    for wanted, actual in zip(filters, parts, strict=True)
+                ):
+                    continue
+                for key, label in zip(
+                    ("by_user", "by_module", "by_action", "by_source"), parts, strict=True
+                ):
+                    _increment_by(counts[key], label, count)
+        return incomplete
 
-    def _aggregate_counts_from_payload(
-        self, aggregate: dict[str, Any], key: str, payload: dict[str, Any]
-    ) -> dict[str, int]:
-        buckets = _clean_count_mapping(aggregate.get("buckets"))
-        if buckets:
-            return self._aggregate_bucket_counts(buckets, key, payload)
-        username = _normalized_username(payload.get("username"))
-        if username and key == "by_user":
-            return {username: _clean_count_mapping(aggregate.get(key)).get(username, 0)}
+    @staticmethod
+    def _add_legacy_counts(
+        counts: dict[str, dict[str, int]], aggregate: dict[str, Any], username: str
+    ) -> bool:
+        users = _clean_count_mapping(aggregate.get("by_user"))
         if username:
-            nested_key = {
-                "by_module": "by_user_module",
-                "by_action": "by_user_action",
-                "by_source": "by_user_source",
-            }.get(key)
-            nested = aggregate.get(nested_key or "")
-            if isinstance(nested, dict):
-                return _clean_count_mapping(nested.get(username))
-        return _clean_count_mapping(aggregate.get(key))
-
-    def _aggregate_bucket_counts(
-        self, buckets: dict[str, int], key: str, payload: dict[str, Any]
-    ) -> dict[str, int]:
-        dimension_index = {"by_user": 0, "by_module": 1, "by_action": 2, "by_source": 3}.get(key)
-        if dimension_index is None:
-            return {}
-        filters = (
-            _normalized_username(payload.get("username")),
-            _normalized_slug(payload.get("module"), default="", limit=80),
-            _normalized_slug(payload.get("action"), default="", limit=80),
-            _normalized_slug(payload.get("source"), default="", limit=80),
-        )
-        counts: dict[str, int] = {}
-        for bucket, count in buckets.items():
-            parts = str(bucket).split("|", maxsplit=3)
-            if len(parts) != 4:
-                continue
-            if any(expected and parts[index] != expected for index, expected in enumerate(filters)):
-                continue
-            _increment_by(counts, parts[dimension_index], count)
-        return counts
+            users = {username: users.get(username, 0)}
+        total = sum(users.values())
+        incomplete = False
+        for key, values in counts.items():
+            if key == "by_user":
+                entries = users
+            elif username:
+                # A missing per-user breakdown must never fall back to team totals.
+                nested = aggregate.get(key.replace("by_", "by_user_", 1))
+                entries = (
+                    _clean_count_mapping(nested.get(username)) if isinstance(nested, dict) else {}
+                )
+            else:
+                entries = _clean_count_mapping(aggregate.get(key))
+            if sum(entries.values()) != total:
+                incomplete = True
+            for label, count in entries.items():
+                _increment_by(values, label, count)
+        return incomplete
 
     def _write_aggregates(
         self,
@@ -701,7 +728,7 @@ class OperatorActivityService:
 
     def _filtered_current_rows(
         self, payload: dict[str, Any], *, cached: bool = False
-    ) -> tuple[list[dict[str, Any]], bool]:
+    ) -> tuple[_ActivityRows, bool]:
         filters = [("username", _normalized_username(payload.get("username")))]
         filters.extend(
             (field, _normalized_slug(payload.get(field), default="", limit=80))
@@ -710,7 +737,8 @@ class OperatorActivityService:
         date_from, date_to = self._activity_bounds(payload)
         query = str(payload.get("query") or payload.get("search") or "").strip().lower()
 
-        candidates = self._read_current_rows(cached=cached)
+        visible = self._read_current_rows(cached=cached)
+        candidates = visible.rows
         for field, value in filters:
             if value:
                 candidates = [row for row in candidates if str(row.get(field) or "") == value]
@@ -727,12 +755,12 @@ class OperatorActivityService:
             rows.append(row)
         # A monthly counter does not retain exact event times or searchable text.
         include_aggregates = not (date_from or date_to or query)
-        return rows, include_aggregates
+        return _ActivityRows(rows, visible.tail_limited), include_aggregates
 
     def _find_activity(
         self, *, activity_id: str = "", details_ref: str = ""
     ) -> dict[str, Any] | None:
-        for row in self._read_current_rows():
+        for row in self._read_current_rows().rows:
             if activity_id and row.get("id") == activity_id:
                 return row
             if details_ref and row.get("details_ref") == details_ref:
@@ -747,7 +775,7 @@ class OperatorActivityService:
         path = self._details_dir / Path(file_part.replace("\\", "/")).name
         if not path.exists():
             return None
-        for record in self._read_jsonl(path):
+        for record in self._read_jsonl(path).rows:
             if expected_activity_id and record.get("activity_id") != expected_activity_id:
                 continue
             details = record.get("details")
@@ -763,49 +791,59 @@ class OperatorActivityService:
         with path.open("ab") as handle:
             handle.write(payload)
 
-    def _read_jsonl(self, path: Path, *, cached: bool = False) -> list[dict[str, Any]]:
+    def _read_jsonl(self, path: Path, *, cached: bool = False) -> _ActivityRows:
         rows: list[dict[str, Any]] = []
+        tail_limited = False
         try:
             with path.open("rb") as handle:
                 info = os.fstat(handle.fileno())
                 size = info.st_size
-                version = None
+                raw = None
                 if cached and os.name != "nt":
                     if (
                         stat.S_ISREG(info.st_mode)
                         and size <= OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES
                     ):
-                        version = _file_version(info)
+                        # Two same-size writes can share all filesystem timestamps.
+                        # Compare the bounded input and decode only changed files.
+                        raw = handle.read(size)
                     with self._listing_cache_lock:
                         entry = self._listing_cache.get(path)
-                        if version is not None and entry is not None and entry[0] == version:
+                        if raw is not None and entry is not None and entry[0] == raw:
                             self._listing_cache.move_to_end(path)
-                            return entry[1]
+                            return _ActivityRows(entry[1])
                         self._listing_cache.pop(path, None)
                 if size > OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES:
-                    handle.seek(size - OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES)
-                    discarded = handle.readline(OPERATOR_ACTIVITY_JSONL_LINE_MAX_BYTES + 1)
-                    if discarded and not discarded.endswith(b"\n"):
+                    tail_limited = True
+                    # Drop only a partial record. A newline before the boundary
+                    # means the first record within the limit is complete.
+                    handle.seek(size - OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES - 1)
+                    if handle.read(1) != b"\n":
                         self._discard_jsonl_line_tail(handle)
-                        if self._logger is not None:
-                            self._logger.warning(
-                                "operator_activity_jsonl_tail_used path=%s size=%s limit=%s",
-                                path,
-                                size,
-                                OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES,
-                            )
-                for raw_line in self._iter_jsonl_lines(handle):
+                    if self._logger is not None:
+                        self._logger.debug(
+                            "operator_activity_jsonl_tail_used path=%s size=%s limit=%s",
+                            path,
+                            size,
+                            OPERATOR_ACTIVITY_JSONL_TAIL_MAX_BYTES,
+                        )
+                source = handle if raw is None else io.BytesIO(raw)
+                for raw_line in self._iter_jsonl_lines(source):
                     payload = self._decode_jsonl_record(path, raw_line)
                     if payload is not None:
                         rows.append(payload)
-                if version is not None and version == _file_version(os.fstat(handle.fileno())):
-                    self._remember_listing_rows(path, version, rows)
+                if (
+                    raw is not None
+                    and len(raw) == size
+                    and _file_version(info) == _file_version(os.fstat(handle.fileno()))
+                ):
+                    self._remember_listing_rows(path, raw, rows)
         except OSError as exc:
             if self._logger is not None:
                 self._logger.warning("operator_activity_read_failed path=%s error=%s", path, exc)
-        return rows
+        return _ActivityRows(rows, tail_limited)
 
-    def _remember_listing_rows(self, path: Path, version: _FileVersion, rows: list[dict[str, Any]]):
+    def _remember_listing_rows(self, path: Path, raw: bytes, rows: list[dict[str, Any]]):
         # Current compact records have scalar fields only. Imported nested data
         # keeps the ordinary parser path without sharing mutable payloads.
         if len(rows) > _ACTIVITY_LIST_CACHE_MAX_ROWS or any(
@@ -813,11 +851,11 @@ class OperatorActivityService:
         ):
             return
         with self._listing_cache_lock:
-            self._listing_cache[path] = (version, rows)
+            self._listing_cache[path] = (raw, rows)
             self._listing_cache.move_to_end(path)
             while (
                 len(self._listing_cache) > _ACTIVITY_LIST_CACHE_MAX_FILES
-                or sum(file_version[-1] for file_version, _ in self._listing_cache.values())
+                or sum(len(content) for content, _ in self._listing_cache.values())
                 > _ACTIVITY_LIST_CACHE_MAX_BYTES
                 or sum(len(items) for _, items in self._listing_cache.values())
                 > _ACTIVITY_LIST_CACHE_MAX_ROWS
