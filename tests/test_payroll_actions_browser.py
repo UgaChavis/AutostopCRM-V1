@@ -410,6 +410,38 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
             "Synthetic advance UI recovery"
         )
 
+    def test_rate_limit_reply_cannot_release_an_unverified_salary_advance(self):
+        self.open_advance()
+        cashbox = {"cashbox_id": self.runtime.cashbox_id}
+        before = self.runtime.service.get_cashbox(cashbox)
+
+        def limited_after_posting(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(
+                status=429,
+                content_type="application/json",
+                body=json.dumps(
+                    {
+                        "ok": False,
+                        "error": {"code": "rate_limit", "message": "Synthetic rate limit"},
+                    }
+                ),
+            )
+
+        self.page.route("**/api/create_employee_salary_transaction", limited_after_posting, times=1)
+        for _ in range(3):
+            self.page.locator("#employeeSalaryAdvanceConfirmButton").click()
+            self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+        after = self.runtime.service.get_cashbox(cashbox)
+        self.assertEqual(len(after["transactions"]), len(before["transactions"]) + 1)
+        self.assertEqual(
+            after["cashbox"]["statistics"]["balance_minor"],
+            before["cashbox"]["statistics"]["balance_minor"] - 1735,
+        )
+        self.assertEqual(self.writes.count("create_employee_salary_transaction"), 1)
+        alert = self.page.locator("#employeeSalaryAdvanceDialog").get_by_role("alert")
+        self.assertIn("не повторяйте", alert.inner_text().lower())
+
     def test_lost_advance_reply_cannot_create_a_second_cash_receipt(self):
         self.open_advance()
         before = self.runtime.service.get_cashbox({"cashbox_id": self.runtime.cashbox_id})

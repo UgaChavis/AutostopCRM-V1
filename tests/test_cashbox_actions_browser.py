@@ -655,6 +655,32 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
     def cashbox(self, cashbox_id: str) -> dict:
         return self.runtime.service.get_cashbox({"cashbox_id": cashbox_id})
 
+    def test_timeout_then_conflict_cannot_post_the_same_income_twice(self) -> None:
+        box = self.open_cashbox()
+        self.fill_transaction()
+
+        def timeout_after_posting(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(
+                status=408,
+                content_type="application/json",
+                body=json.dumps(
+                    {"ok": False, "error": {"code": "timeout", "message": "Synthetic timeout"}}
+                ),
+            )
+
+        self.page.route("**/api/create_cash_transaction", timeout_after_posting, times=1)
+        for _ in range(3):
+            self.page.locator("#cashboxIncomeButton").click()
+            self.finish_transaction()
+        result = self.cashbox(box)
+        self.assertEqual(len(result["transactions"]), self.transaction_count + 1)
+        self.assertEqual(
+            result["cashbox"]["statistics"]["balance_minor"], self.balance_minor + 1735
+        )
+        self.assertEqual(self.writes.count("create_cash_transaction"), 1)
+        self.assertEqual(self.page.input_value("#cashboxAmountInput"), "17.35")
+
     def test_lost_committed_income_reply_cannot_create_a_second_receipt(self) -> None:
         cashbox_id = self.open_cashbox()
         self.fill_transaction()
