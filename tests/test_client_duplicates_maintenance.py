@@ -284,6 +284,92 @@ class ClientDuplicatesMaintenanceTests(unittest.TestCase):
         self.assertEqual(Path(result["backup_file"]), backup_file)
         self.assertTrue(backup_file.exists())
 
+    def _seed_two_profiles(self) -> None:
+        for key in ("original", "duplicate"):
+            self.service.create_client(
+                {"client_id": key, "display_name": "Тестовый профиль", "phone": "+7 000 000-00-11"}
+            )
+
+    def test_apply_rejects_a_prepared_plan_if_bytes_change_before_backup(self) -> None:
+        self._seed_two_profiles()
+        before = self.state_file.read_bytes()
+        build = self.module.build_client_duplicate_plan
+
+        def change_name(path):
+            plan = build(path)
+            data = json.loads(before)
+            data["clients"][0]["display_name"] = "Другой профиль"
+            path.write_bytes(json.dumps(data).encode())
+            return plan
+
+        with (
+            patch.object(self.module, "build_client_duplicate_plan", side_effect=change_name),
+            self.assertRaisesRegex(ValueError, "changed"),
+        ):
+            self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertEqual(len(json.loads(self.state_file.read_bytes())["clients"]), 2)
+
+    def test_apply_rejects_replacement_after_backup(self) -> None:
+        self._seed_two_profiles()
+        backup = self.module._backup_state_file
+        expected = self.state_file.read_bytes() + b"\n"
+
+        def change_after_backup(path):
+            copy = backup(path)
+            path.write_bytes(expected)
+            return copy
+
+        with (
+            patch.object(self.module, "_backup_state_file", side_effect=change_after_backup),
+            self.assertRaisesRegex(ValueError, "changed"),
+        ):
+            self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertEqual(self.state_file.read_bytes(), expected)
+
+    def test_apply_never_overwrites_a_concurrent_card_save(self) -> None:
+        self._seed_two_profiles()
+        previous = self.state_file.read_bytes()
+        apply_group = self.module._apply_client_duplicate_group
+        committed = []
+
+        def save_another_card(*args, **kwargs):
+            result = apply_group(*args, **kwargs)
+            self.service.create_card({"title": "Параллельно созданная карточка"})
+            committed.append(self.state_file.read_bytes())
+            return result
+
+        with (
+            patch.object(
+                self.module, "_apply_client_duplicate_group", side_effect=save_another_card
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertEqual(committed, [self.state_file.read_bytes()])
+        bundle = JsonStore(self.state_file, self.logger).read_bundle()
+        self.assertEqual((len(bundle["clients"]), len(bundle["cards"])), (2, 1))
+        (backup,) = self.state_file.parent.glob("state.json.backup-client-duplicates-*")
+        self.assertEqual(backup.read_bytes(), previous)
+
+    def test_disappearance_after_backup_does_not_recreate_an_empty_board(self) -> None:
+        self._seed_two_profiles()
+        original = self.state_file.read_bytes()
+        backup = self.module._backup_state_file
+
+        def remove_after_backup(path):
+            copy = backup(path)
+            path.unlink()
+            return copy
+
+        with (
+            patch.object(self.module, "_backup_state_file", side_effect=remove_after_backup),
+            self.assertRaisesRegex(ValueError, "changed"),
+        ):
+            self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertFalse(self.state_file.exists())
+        (copy,) = self.state_file.parent.glob("state.json.backup-client-duplicates-*")
+        self.assertEqual(copy.read_bytes(), original)
+
     def test_apply_requires_backup(self) -> None:
         with self.assertRaisesRegex(ValueError, "backup"):
             self.module.apply_client_duplicate_plan(self.state_file, backup=False)

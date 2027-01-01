@@ -638,7 +638,11 @@ are both supplied:
 
 The first reports placeholder/invalid vehicle VIN values; the second plans
 exact duplicate-client merges and card relinks. Review the full plan and a
-verified backup before any apply.
+verified backup before any apply. The duplicates report includes `state_sha256`.
+Run the approved merge with CRM writers stopped. The backup must match the
+planned file, and the final write checks the revision read for the merge.
+If the state changes, keep the backup, inspect the current data and review
+a fresh plan before retrying.
 
 ### Finance Audit-First
 

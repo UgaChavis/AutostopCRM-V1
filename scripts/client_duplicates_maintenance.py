@@ -2,6 +2,7 @@ from __future__ import annotations
 # ruff: noqa: E402,I001
 
 import argparse
+import hashlib
 import json
 import logging
 import math
@@ -25,8 +26,9 @@ from minimal_kanban.models import (
     normalize_client_vehicles,
     utc_now_iso,
 )
+from minimal_kanban.storage.file_lock import ProcessFileLock
 from minimal_kanban.storage.json_store import JsonStore
-from minimal_kanban.storage.limited_io import copy_file_limited
+from minimal_kanban.storage.limited_io import copy_file_limited, files_have_same_content
 
 STATE_FILE_MAX_BYTES = 100 * 1024 * 1024
 
@@ -62,27 +64,28 @@ def _text(value: object) -> str:
     return str(value or "").strip()
 
 
-def _read_state_text(state_file: Path) -> str:
+def _read_state_bytes(state_file: Path) -> bytes:
     with state_file.open("rb") as handle:
         raw = handle.read(STATE_FILE_MAX_BYTES + 1)
     if len(raw) > STATE_FILE_MAX_BYTES:
         raise ValueError("client duplicates state file is too large")
-    return raw.decode("utf-8")
+    return raw
 
 
-def _read_state_for_plan(state_file: Path) -> dict[str, Any]:
+def _read_state_for_plan(state_file: Path) -> tuple[dict[str, Any], str]:
     if not state_file.exists():
-        return {"clients": [], "cards": []}
+        return {"clients": [], "cards": []}, ""
+    raw = _read_state_bytes(state_file)
     try:
         state = json.loads(
-            _read_state_text(state_file),
+            raw.decode("utf-8"),
             parse_constant=_reject_json_constant,
         )
     except RecursionError as exc:
         raise ValueError("client duplicates state file JSON is too deeply nested") from exc
     if not isinstance(state, dict):
         raise ValueError("state file must contain a JSON object")
-    return state
+    return state, hashlib.sha256(raw).hexdigest()
 
 
 def _clients_from_state(state: dict[str, Any]) -> list[ClientProfile]:
@@ -350,7 +353,7 @@ def _duplicate_group_client_ids_for_name_key(
 
 def build_client_duplicate_plan(state_file: Path | None = None) -> dict[str, Any]:
     state_file = state_file or get_state_file()
-    state = _read_state_for_plan(state_file)
+    state, digest = _read_state_for_plan(state_file)
     clients = _clients_from_state(state)
     cards = _cards_from_state(state)
     linked_cards_by_client: dict[str, list[Any]] = defaultdict(list)
@@ -410,7 +413,8 @@ def build_client_duplicate_plan(state_file: Path | None = None) -> dict[str, Any
     return {
         "schema": "client_duplicates_maintenance.v1",
         "read_only": True,
-        "state_file": str((state_file or get_state_file()).resolve()),
+        "state_file": str(state_file.resolve()),
+        "state_sha256": digest,
         "summary": {
             "groups_total": len(groups),
             "clients_to_remove": sum(len(group["duplicate_ids"]) for group in groups),
@@ -541,10 +545,20 @@ def apply_client_duplicate_plan(
     if not plan["groups"]:
         return {**plan, "read_only": False, "applied": False, "backup_file": ""}
 
-    backup_file = _backup_state_file(state_file)
+    # Copy the planned generation under the same lock as the ordinary writer.
+    # JsonStore takes this lock itself on read and compare-and-save.
+    with ProcessFileLock(state_file.with_suffix(".lock")).acquire():
+        backup_file = _backup_state_file(state_file)
+        with backup_file.open("rb") as handle:
+            if hashlib.file_digest(handle, "sha256").hexdigest() != plan["state_sha256"]:
+                raise ValueError("State changed before backup. Review a fresh duplicate plan.")
 
+    if not state_file.is_file():
+        raise ValueError("State changed since backup. Review a fresh duplicate plan.")
     store = JsonStore(state_file=state_file, logger=logging.getLogger(__name__))
-    bundle = store.read_bundle()
+    bundle, signature = store.read_bundle_with_signature()
+    if signature is None or not files_have_same_content(backup_file, state_file):
+        raise ValueError("State changed since backup. Review a fresh duplicate plan.")
     clients: list[ClientProfile] = list(bundle["clients"])
     cards = bundle["cards"]
     events = list(bundle["events"])
@@ -567,14 +581,8 @@ def apply_client_duplicate_plan(
 
     next_clients = [client for client in clients if client.id not in removed_ids]
     store.write_bundle(
-        columns=bundle["columns"],
-        cards=cards,
-        clients=next_clients,
-        stickies=bundle["stickies"],
-        cashboxes=bundle["cashboxes"],
-        cash_transactions=bundle["cash_transactions"],
-        events=events,
-        settings=bundle["settings"],
+        **{**bundle, "clients": next_clients, "events": events},
+        expected_signature=signature,
     )
     return {
         **plan,
