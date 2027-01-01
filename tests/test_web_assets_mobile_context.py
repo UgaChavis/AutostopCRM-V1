@@ -163,7 +163,9 @@ function emptyMobileCardDraft() {return {id:''};}
 
     def test_mobile_card_save_does_not_mutate_replacement_workspace(self) -> None:
         source = SOURCE.read_text(encoding="utf-8")
-        definitions = functions(SOURCE.name, "cardUpdateResponseValid") + section(
+        definitions = functions(
+            SOURCE.name, "cardUpdateResponseValid", "cardDescriptionCanSave"
+        ) + section(
             source,
             "    function closeMobileCardDetail(",
             "    function handleMobileBoardClick(",
@@ -185,6 +187,7 @@ const els = {mobileCardSaveButton:{disabled:false,textContent:''},mobileCardTitl
 global.requestAnimationFrame=(callback)=>callback();
 function deferredApi(path,options) {const task=deferred();calls.push({path,options,...task});return task.promise;}
 const api=deferredApi;
+const DESCRIPTION_MAX_LENGTH = 20000;
 state.fullCardCache=new Map();
 const before='2027-01-01T00:00:00Z', saved='2027-01-01T00:00:01Z';
 function readMobileCardDraft(){

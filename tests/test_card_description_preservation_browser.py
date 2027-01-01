@@ -153,3 +153,92 @@ class CardDescriptionPreservationBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.page.evaluate("getCardDescriptionValue()"), oversized)
         self.assertIsNone(self.page.evaluate("ensureRepairOrderCard()"))
         self.assertNotIn("create_card", self.writes)
+
+    def open_mobile_description(self, card_id=None):
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        if card_id:
+            self.page.locator(f'[data-mobile-card-id="{card_id}"]').click()
+            self.page.wait_for_function(
+                "id => state.mobileCardId === id && !state.mobileCardLoading", arg=card_id
+            )
+        else:
+            self.page.locator("#mobileCardCreateButton").click()
+            self.page.locator("#mobileCardTitleInput").fill("Mobile draft")
+        return self.page.locator("#mobileCardDescriptionInput")
+
+    def save_mobile_description(self):
+        self.page.locator("#mobileCardSaveButton").click()
+        self.page.wait_for_function("!state.mobileCardSaving")
+
+    def test_mobile_title_change_preserves_legacy_line_endings_until_description_edit(self):
+        card_id = self.create_card("Legacy mobile", description="initial")
+        path = Path(self.runtime.temp_dir.name) / "state.json"
+        state = json.loads(path.read_text(encoding="utf-8"))
+        description = "A\r\n\r\nB\rC\u00a0D"
+        next(card for card in state["cards"] if card["id"] == card_id)["description"] = description
+        path.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+
+        def description_changes():
+            events = json.loads(path.read_text(encoding="utf-8"))["events"]
+            return sum(
+                e.get("card_id") == card_id and e["action"] == "description_changed" for e in events
+            )
+
+        editor = self.open_mobile_description(card_id)
+        self.page.locator("#mobileCardTitleInput").fill("Different mobile title")
+        self.save_mobile_description()
+        saved = self.stored_card(card_id)
+        self.assertEqual(saved["title"], "Different mobile title")
+        self.assertEqual(saved["description"], description)
+        self.assertEqual(description_changes(), 0)
+        edited = editor.input_value() + "\nAdded"
+        editor.fill(edited)
+        self.save_mobile_description()
+        self.assertEqual(self.stored_card(card_id)["description"], edited)
+        self.assertEqual(description_changes(), 1)
+
+    def test_mobile_paste_keeps_last_character_up_to_server_limit(self):
+        card_id = self.create_card("Existing mobile")
+        editor = self.open_mobile_description(card_id)
+        description = "🚘" * 10001 + "А" * 9998 + "!"
+        editor.focus()
+        self.page.keyboard.insert_text(description)
+        self.save_mobile_description()
+        saved = self.stored_card(card_id)["description"]
+        self.assertEqual(len(saved), 20000)
+        self.assertEqual(saved, description)
+        self.assertEqual(editor.input_value(), description)
+        self.assertEqual(self.writes.count("update_card"), 1)
+
+    def check_mobile_oversize(self, card_id=None):
+        editor = self.open_mobile_description(card_id)
+        description = "Т" * 19999 + "🚘!"
+        editor.fill("")
+        editor.focus()
+        self.page.keyboard.insert_text(description)
+        self.save_mobile_description()
+        self.assertNotIn("create_card", self.writes)
+        self.assertNotIn("update_card", self.writes)
+        self.assertEqual(editor.input_value(), description)
+        self.assertIn("20000", self.page.locator("#mobileStatusLine").inner_text())
+        self.assertTrue(editor.evaluate("el => document.activeElement === el"))
+        self.assertIsNone(
+            self.page.evaluate("sessionStorage.getItem('autostop:mobile-card-create-pending')")
+        )
+        if card_id:
+            self.assertEqual(self.stored_card(card_id)["description"], "Original")
+        editor.fill(description[:-1])
+        self.save_mobile_description()
+        self.assertEqual(self.writes.count("update_card" if card_id else "create_card"), 1)
+        saved_id = self.page.evaluate("state.mobileCardId")
+        self.assertTrue(saved_id)
+        if card_id:
+            self.assertEqual(saved_id, card_id)
+        self.assertEqual(self.stored_card(saved_id)["description"], description[:-1])
+
+    def test_mobile_limit_retains_new_draft_and_allows_correction(self):
+        self.check_mobile_oversize()
+
+    def test_mobile_limit_retains_existing_draft_and_allows_correction(self):
+        self.check_mobile_oversize(self.create_card("Existing mobile", description="Original"))

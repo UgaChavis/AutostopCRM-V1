@@ -546,7 +546,7 @@ class WebAssetsTests(unittest.TestCase):
         self.assertNotIn(".mobile-card-tags", BOARD_WEB_APP_HTML)
         self.assertNotIn(".mobile-card-tag", BOARD_WEB_APP_HTML)
         self.assertIn(
-            '<textarea id="mobileCardDescriptionInput" maxlength="12000" rows="10"',
+            '<textarea id="mobileCardDescriptionInput" rows="10"',
             BOARD_WEB_APP_HTML,
         )
 

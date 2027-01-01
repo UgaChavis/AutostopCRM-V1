@@ -614,6 +614,7 @@
       mobileCardTitleLine: document.getElementById('mobileCardTitleLine'),
       mobileCardLinkWarning: document.getElementById('mobileCardLinkWarning'),
       mobileCardTitleInput: document.getElementById('mobileCardTitleInput'),
+      mobileCardDescriptionInput: document.getElementById('mobileCardDescriptionInput'),
       mobileCardColumnSelect: document.getElementById('mobileCardColumnSelect'),
       mobileCardDeadlineDays: document.getElementById('mobileCardDeadlineDays'),
       mobileCardDeadlineHours: document.getElementById('mobileCardDeadlineHours'),
@@ -1412,10 +1413,10 @@
       return syncCardDescriptionSourceFromEditor() ?? String(els.cardDescription?.value || '');
     }
 
-    function cardDescriptionCanSave(value) {
+    function cardDescriptionCanSave(value, editor = els.cardDescriptionEditor) {
       if (Array.from(value).length <= DESCRIPTION_MAX_LENGTH) return true;
       setStatus('ОПИСАНИЕ КАРТОЧКИ: НЕ БОЛЕЕ 20000 СИМВОЛОВ.', true);
-      els.cardDescriptionEditor?.focus();
+      editor?.focus();
       return false;
     }
 
@@ -6441,13 +6442,16 @@
       els.mobileCardDetail?.querySelectorAll('[data-mobile-card-field]').forEach((field) => {
         values[field.getAttribute('data-mobile-card-field')] = field.value;
       });
+      // Textareas normalize CRLF and CR. Keep the original when only other fields changed.
+      const original = String(card.description ?? '');
+      const description = String(values.description ?? original);
       return {
         actor_name: state.actor,
         source: 'ui',
         expected_updated_at: String(card.updated_at || ''),
         vehicle: String(values.vehicle ?? card.vehicle ?? '').trim(),
         title: String(values.title ?? card.title ?? '').trim(),
-        description: String(values.description ?? card.description ?? ''),
+        description: description === original.replace(/\r\n?/g, '\n') ? original : description,
         column: String(values.column || card.column || state.snapshot?.columns?.[0]?.id || '').trim(),
         tags: readMobileCardTags(),
         vehicle_profile: readMobileCardVehicleProfile(card),
@@ -6727,6 +6731,7 @@
       if (!cardVehicleNumbersCanSave(true) || !cardVehicleTextCanSave(true)) return;
       const payload = readMobileCardDraft();
       if (!payload.title) return setStatus(MOBILE_CARD_TITLE_REQUIRED_MESSAGE, true);
+      if (!cardDescriptionCanSave(payload.description, els.mobileCardDescriptionInput)) return;
       if (!cardMileageCanSave(payload.vehicle_profile)) return;
       if (!isNewCard && !payload.expected_updated_at) return setStatus('НЕ ПОДТВЕРЖДЕНА ВЕРСИЯ КАРТОЧКИ. ОТКРОЙТЕ ЕЁ ЗАНОВО.', true);
       if (isNewCard) {
