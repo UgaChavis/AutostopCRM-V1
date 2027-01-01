@@ -6,7 +6,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from functools import lru_cache
 from itertools import chain
@@ -726,6 +726,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
         salary_balance_resets: list[dict[str, Any]] | None = None,
         period_start: datetime,
         period_end: datetime,
+        generated_at: datetime,
     ) -> dict[str, Any]:
         repair_order_accruals = self._legacy_overall_accruals_without_postings(
             cards, repair_order_accruals or []
@@ -745,11 +746,14 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             date_payload = self._employee_salary_reconciliation_datetime_payload(sort_at)
             rows.append({**payload, **date_payload, "_sort_at": sort_at.astimezone(UTC)})
 
+        # A selected calendar range can extend past this snapshot. A weekly salary
+        # is accrued only once the scheduled local time has arrived.
+        accrued_through = min(period_end, generated_at)
         for accrual in self._employee_weekly_base_salary_accruals(
             employee,
             period_start=period_start,
-            period_end=period_end + timedelta(seconds=1),
-            as_of=period_end,
+            period_end=accrued_through + timedelta(microseconds=1),
+            as_of=accrued_through,
         ):
             accrued_at = accrual["accrued_at"]
             if accrued_at.astimezone(UTC) < period_start or accrued_at.astimezone(UTC) > period_end:
@@ -1198,33 +1202,16 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         "max": EMPLOYEE_SALARY_RECONCILIATION_MAX_DAYS,
                     },
                 )
-            local_start = datetime(
-                date_from.year,
-                date_from.month,
-                date_from.day,
-                0,
-                0,
-                0,
-                0,
-                tzinfo=business_tz,
-            )
-            local_end = datetime(
-                date_to.year,
-                date_to.month,
-                date_to.day,
-                23,
-                59,
-                59,
-                999999,
-                tzinfo=business_tz,
-            )
-            return (
-                local_start.astimezone(UTC),
-                local_end.astimezone(UTC),
-                period_days,
-                "date_range",
-                generated_at,
-            )
+            try:
+                start = datetime.combine(date_from, time.min, business_tz).astimezone(UTC)
+                end = datetime.combine(date_to, time.max, business_tz).astimezone(UTC)
+            except OverflowError:
+                self._fail(
+                    "validation_error",
+                    "Период акта выходит за допустимые границы дат.",
+                    details={"fields": ["date_from", "date_to"]},
+                )
+            return start, end, period_days, "date_range", generated_at
 
         period_days = self._employee_salary_reconciliation_days(
             payload.get("days", payload.get("period_days"))
@@ -1266,6 +1253,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             salary_balance_resets=salary_balance_resets,
             period_start=period_start,
             period_end=period_end,
+            generated_at=generated_at,
         )
         business_start = period_start.astimezone(business_timezone())
         business_end = period_end.astimezone(business_timezone())

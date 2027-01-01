@@ -3,7 +3,7 @@ from __future__ import annotations
 # The fixture import sets up the source path before application imports.
 # ruff: noqa: I001
 import unittest
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from tests import test_api as api_test_module
@@ -16,6 +16,58 @@ INVALID_CALENDAR_MONTHS = ("2026-00", "2026-13", "0000-01", "9999-12")
 
 
 class PayrollMonthValidationTests(CardServiceCase):
+    @patch.dict("os.environ", {"AUTOSTOPCRM_BUSINESS_TIMEZONE": "Asia/Krasnoyarsk"})
+    def test_weekly_salary_in_dated_statement_stops_at_generation_time(self) -> None:
+        created = datetime(2026, 12, 28, 3, tzinfo=UTC)
+        patches = self._patch_time(created)
+        with patches[0], patches[1], patches[2]:
+            employee = self.service.save_employee(
+                {"name": "Weekly", "salary_mode": "salary_only", "base_salary": "1000"}
+            )["employee"]
+        before = self.state_file.read_bytes()
+        payday = datetime(2027, 1, 1, 13, tzinfo=UTC)  # Friday, 20:00 in Krasnoyarsk
+        query = {"employee_id": employee["id"]}
+        for moment, expected in (
+            (payday - timedelta(microseconds=1), "0"),
+            (payday, "1000"),
+            (payday + timedelta(days=7), "2000"),
+        ):
+            with (
+                self.subTest(moment=moment),
+                patch("minimal_kanban.models.utc_now", return_value=moment),
+            ):
+                statement = self.service.get_employee_salary_reconciliation(
+                    {**query, "date_from": "2027-01-01", "date_to": "2027-01-31"}
+                )
+                self.assertEqual(statement["period"]["date_to"], "2027-01-31")
+                self.assertEqual(statement["totals"]["accrued_total"], expected)
+                report = self.service.get_employee_salary_report({**query, "month": "2027-01"})
+                self.assertEqual(report["totals"]["accrued_total"], expected)
+                self.assertTrue(
+                    all(
+                        datetime.fromisoformat(row["date_iso"]) <= moment
+                        for row in statement["rows"]
+                    )
+                )
+        self.assertEqual(self.state_file.read_bytes(), before)
+
+    @patch.dict("os.environ", {"AUTOSTOPCRM_BUSINESS_TIMEZONE": "Asia/Krasnoyarsk"})
+    def test_reconciliation_calendar_limits_do_not_overflow(self) -> None:
+        employee = self.service.save_employee(
+            {"name": "Limits", "salary_mode": "salary_only", "base_salary": "1000"}
+        )["employee"]
+        before = self.state_file.read_bytes()
+        with self.assertRaises(ServiceError) as error:
+            self.service.get_employee_salary_reconciliation(
+                {"employee_id": employee["id"], "date_from": "0001-01-01", "date_to": "0001-01-01"}
+            )
+        self.assertEqual(error.exception.status_code, 400)
+        result = self.service.get_employee_salary_reconciliation(
+            {"employee_id": employee["id"], "date_from": "9999-12-31", "date_to": "9999-12-31"}
+        )
+        self.assertEqual(result["rows"], [])
+        self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_calendar_month_errors_are_validation_errors_and_do_not_write(self) -> None:
         employee = self.service.save_employee({"name": "Calendar boundary"})["employee"]
         before = self.state_file.read_bytes()
