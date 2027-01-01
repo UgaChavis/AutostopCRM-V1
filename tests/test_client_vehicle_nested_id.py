@@ -142,6 +142,56 @@ class ClientVehicleNestedIdTests(CardServiceCase):
                 self.assertEqual(failure.exception.status_code, 409)
                 self.assertEqual(self.files(), before)
 
+    def test_profile_writes_never_silently_drop_submitted_vehicles(self):
+        unlinked = self.service.create_client(
+            {
+                "display_name": "OTHER",
+                "vehicles": [{"id": "saved", "vehicle": "SAVED"}],
+            }
+        )["client"]
+        prefix = "X" * 159
+        for vehicles, status in (
+            ([{"id": "one", "vehicle": "CAR"}, {"id": "two", "vehicle": "car"}], 409),
+            ([{"vehicle": prefix + " tail"}, {"vehicle": prefix}], 409),
+            ([{"vehicle": f"CAR {index}"} for index in range(51)], 409),
+            ([{"body_number": "BODY ONLY"}], 409),
+            ([{}], 409),
+            ([None], 400),
+            (None, 400),
+            ([True], 400),
+        ):
+            for operation, payload in (
+                (self.service.create_client, {"display_name": "NEW", "vehicles": vehicles}),
+                (
+                    self.service.update_client,
+                    {"client_id": unlinked["id"], "patch": {"vehicles": vehicles}},
+                ),
+            ):
+                with self.subTest(operation=operation.__name__, vehicles=vehicles):
+                    before = self.files()
+                    with self.assertRaises(ServiceError) as failure:
+                        operation(payload)
+                    self.assertEqual(failure.exception.status_code, status)
+                    self.assertEqual(failure.exception.details["field"], "vehicles")
+                    self.assertEqual(self.files(), before)
+
+    def test_updating_first_vehicle_cannot_silently_remove_an_unlinked_second(self):
+        self.service.upsert_client_vehicle(
+            {"client_id": self.client_id, "vehicle": {"id": "second", "vehicle": "SECOND"}}
+        )
+        before = self.files()
+        with self.assertRaises(ServiceError) as failure:
+            self.service.upsert_client_vehicle(
+                {
+                    "client_id": self.client_id,
+                    "client_vehicle_id": self.vehicle_id,
+                    "vehicle": {"vehicle": "SECOND"},
+                }
+            )
+        self.assertEqual(failure.exception.code, "client_vehicle_conflict")
+        self.assertEqual(failure.exception.status_code, 409)
+        self.assertEqual(self.files(), before)
+
     def test_client_create_and_update_accept_distinct_vehicle_ids(self):
         vehicles = [{"id": "id-one", "vehicle": "FIRST"}, {"id": "id-two", "vehicle": "SECOND"}]
         created = self.service.create_client({"display_name": "NEW", "vehicles": vehicles})

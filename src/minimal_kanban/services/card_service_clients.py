@@ -14,6 +14,7 @@ from ..models import (
     ClientProfile,
     ClientVehicle,
     _parse_repair_order_seconds,
+    normalize_client_vehicles,
     normalize_text,
     parse_business_datetime,
     parse_datetime,
@@ -565,10 +566,13 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                     details={"client_id": client.id},
                 )
             before = client.to_storage_dict()
-            merged = {**before, **self._client_patch_payload(payload)}
+            patch = self._client_patch_payload(payload)
+            merged = {**before, **patch}
             merged["id"] = client.id
             merged["created_at"] = client.created_at
             next_client = ClientProfile.from_dict(merged)
+            if "vehicles" in patch:
+                self._require_complete_vehicles(next_client.vehicles, len(patch["vehicles"]))
             existing_ids = {vehicle.id for vehicle in client.vehicles}
             next_ids = {vehicle.id for vehicle in next_client.vehicles}
             self._validate_client_vehicle_alias_collisions(
@@ -757,7 +761,7 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 self._validate_client_vehicle_alias_collisions(
                     existing_ids | {next_vehicle.id}, existing_ids=existing_ids
                 )
-                next_vehicles = self._dedupe_client_vehicles([*client.vehicles, next_vehicle])
+                next_vehicles = normalize_client_vehicles([*client.vehicles, next_vehicle])
             else:
                 metadata_keys = set(payload).intersection(CLIENT_VEHICLE_METADATA_FIELDS)
                 if isinstance(payload.get("vehicle"), dict):
@@ -770,17 +774,16 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                     existing, next_vehicle, metadata_keys=metadata_keys
                 )
                 changed = existing.to_dict() != merged.to_dict()
-                next_vehicles = self._dedupe_client_vehicles(
+                next_vehicles = normalize_client_vehicles(
                     [merged if vehicle is existing else vehicle for vehicle in client.vehicles]
                 )
                 next_vehicle = merged
-            if not any(vehicle.id == next_vehicle.id for vehicle in next_vehicles):
-                self._fail(
-                    "client_vehicle_conflict",
-                    "Не удалось сохранить автомобиль. Проверьте данные, дубликаты и лимит.",
-                    status_code=409,
-                    details={"client_id": client.id},
-                )
+            self._require_complete_vehicles(
+                next_vehicles,
+                len(client.vehicles) + int(created),
+                client_id=client.id,
+                required_id=next_vehicle.id,
+            )
             self._guard_client_vehicle_reference_changes(client, clients, cards, next_vehicles)
             client.vehicles = next_vehicles
             next_vehicle_key = self._client_vehicle_identity_key(
@@ -1364,17 +1367,26 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                     f"Для поля {field} передайте {expected}.",
                     details={"field": field},
                 )
-        vehicles = result.get("vehicles")
+        if "vehicles" not in result:
+            return result
+        if not isinstance(result["vehicles"], list):
+            result["vehicles"] = [result["vehicles"]]
         seen_vehicle_ids: set[str] = set()
-        for vehicle in vehicles if isinstance(vehicles, list) else [vehicles]:
+        for vehicle in result["vehicles"]:
             if isinstance(vehicle, dict):
                 vehicle_id = self._validated_client_vehicle_id(
                     vehicle.get("id") or vehicle.get("client_vehicle_id")
                 )
             elif isinstance(vehicle, ClientVehicle):
                 vehicle_id = self._validated_client_vehicle_id(vehicle.id)
-            else:
+            elif isinstance(vehicle, str):
                 continue
+            else:
+                self._fail(
+                    "validation_error",
+                    "Передайте список автомобилей. Для очистки передайте пустой список.",
+                    details={"field": "vehicles"},
+                )
             if vehicle_id and vehicle_id in seen_vehicle_ids:
                 self._fail(
                     "client_vehicle_id_conflict",
@@ -1397,6 +1409,8 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         raw_payload["created_at"] = now_iso
         raw_payload["updated_at"] = now_iso
         client = ClientProfile.from_dict(raw_payload)
+        if "vehicles" in raw_payload:
+            self._require_complete_vehicles(client.vehicles, len(raw_payload["vehicles"]))
         self._validate_client_vehicle_alias_collisions({vehicle.id for vehicle in client.vehicles})
         if not client.name().strip() or client.name() in {"Без имени", "Без названия"}:
             self._fail(
@@ -2164,12 +2178,29 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
                 return
         client.vehicles.append(vehicle)
 
-    def _dedupe_client_vehicles(self, vehicles: list[ClientVehicle]) -> list[ClientVehicle]:
-        return ClientProfile(
-            id=str(uuid.uuid4()),
-            display_name="temporary",
-            vehicles=vehicles,
-        ).vehicles
+    def _require_complete_vehicles(
+        self,
+        vehicles: list[ClientVehicle],
+        expected: int,
+        *,
+        client_id: str = "",
+        required_id: str | None = None,
+    ) -> None:
+        # Storage rebuilds a changed profile from its serialized rows. For example,
+        # truncation can leave a trailing space that disappears on the second pass.
+        stored = normalize_client_vehicles([vehicle.to_dict() for vehicle in vehicles])
+        ids = [vehicle.id for vehicle in vehicles]
+        if (
+            len(ids) != expected
+            or (required_id is not None and required_id not in ids)
+            or [vehicle.id for vehicle in stored] != ids
+        ):
+            self._fail(
+                "client_vehicle_conflict",
+                "Не удалось сохранить все автомобили. Проверьте данные, дубликаты и лимит.",
+                status_code=409,
+                details={"field": "vehicles", **({"client_id": client_id} if client_id else {})},
+            )
 
     def _validated_client_vehicle(self, payload: dict[str, Any]) -> ClientVehicle:
         source_payload: dict[str, Any] = {}
@@ -2269,14 +2300,10 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
         self._validate_client_vehicle_alias_collisions(
             existing_ids | {vehicle.id}, existing_ids=existing_ids
         )
-        next_vehicles = self._dedupe_client_vehicles([*client.vehicles, vehicle])
-        if not any(item.id == vehicle.id for item in next_vehicles):
-            self._fail(
-                "client_vehicle_conflict",
-                "Не удалось сохранить автомобиль. Проверьте данные, дубликаты и лимит.",
-                status_code=409,
-                details={"client_id": client.id},
-            )
+        next_vehicles = normalize_client_vehicles([*client.vehicles, vehicle])
+        self._require_complete_vehicles(
+            next_vehicles, len(client.vehicles) + 1, client_id=client.id, required_id=vehicle.id
+        )
         self._guard_client_vehicle_reference_changes(client, clients, cards, next_vehicles)
         client.vehicles = next_vehicles
         return vehicle

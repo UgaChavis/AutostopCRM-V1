@@ -652,9 +652,14 @@ ID collisions are rejected. Client update, vehicle upsert and vehicle delete
 reject changes that would redirect an existing card link; an explicit delete
 with `unlink_cards=true` still unlinks exact links. Unchanged historical
 collisions are not silently repaired. An upsert that would lose the requested
-vehicle during deduplication returns 409 instead of reporting success. Creating
-a vehicle from a card also returns 409 when deduplication or the vehicle limit
-would discard the new vehicle; no card is linked to an absent ID.
+vehicle or a different vehicle during deduplication returns 409. Client creation
+and updates also reject a supplied list if normalization, the 50-vehicle limit
+or storage conversion would drop a row. The error is `client_vehicle_conflict`
+(409). Omitting `vehicles` keeps the current list on update. An explicit empty
+list clears it only when no card link would be broken. Null and unsupported
+entry types are rejected with `validation_error` (400). Creating a vehicle from
+a card also returns 409 when deduplication or the vehicle limit would discard
+the new vehicle. No card is linked to an absent ID.
 
 The MCP `get_card_context` requests a read-only snapshot for both values of
 `include_repair_order_text`. When text is requested, it is rendered in memory
