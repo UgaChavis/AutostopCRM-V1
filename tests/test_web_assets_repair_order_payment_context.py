@@ -96,6 +96,8 @@ function repairOrderModalHasUnsavedChanges(){return false;}
 function repairOrderPaymentHasDraft(){return false;}
 function repairOrderOpenResponseValid(data,id){return data?.card_id===id&&data?.card?.id===id&&data.repair_order===data.card.repair_order;}
 function orderReadback(card){return {card_id:card.id,card,repair_order:card.repair_order};}
+function repairOrderCardMatches(data,id){return data?.card?.id===id&&data.repair_order===data.card.repair_order;}
+function orderWrite(card,changed=true){return {card,repair_order:card.repair_order,meta:{changed}};}
 function repairOrderCardDraft(_card,order){return {...(order||{}),payments:[...((order||{}).payments||[])]};}
 function applyRepairOrderToForm(order={}){
   state.currentOrder={...order};
@@ -182,6 +184,7 @@ function closeCardModal(options){closedCards.push(options);}
             "beginRepairOrderMutation",
             "finishRepairOrderMutation",
             "repairOrderResponseCard",
+            "repairOrderUpdateResponseValid",
             "repairOrderCardFromResponse",
             "readRepairOrderAfterAmbiguousWrite",
             "repairOrderPaymentNeedsVerification",
@@ -436,7 +439,7 @@ api=async(path,options)=>{
     assert.equal(sent[1].cashbox_id,'cashbox-A');
     savedCard={id:'A',updated_at:'r1',repair_order:{...savedOrder,payments:[sent[0],
       {...sent[1],cash_transaction_id:'new-transaction'}]}};
-    return {card:savedCard};
+    return orderWrite(savedCard);
   }
   if(path==='/api/get_repair_order')return orderReadback(savedCard);
   throw new Error('unexpected request '+path);
@@ -528,7 +531,7 @@ state.currentOrder=state.activeCard.repair_order;
 const unchanged={id:'A',updated_at:'r0',repair_order:state.activeCard.repair_order};
 api=async(path,options)=>{
   calls.push({path,options});
-  if(path==='/api/update_repair_order')return {card:unchanged};
+  if(path==='/api/update_repair_order')return orderWrite(unchanged,false);
   if(path==='/api/get_repair_order')return orderReadback(unchanged);
   throw new Error('unexpected request '+path);
 };
@@ -556,7 +559,7 @@ api=async(path,options)=>{
   if(path==='/api/update_repair_order'){
     responseCard={id:'A',updated_at:'r1',repair_order:{...state.currentOrder,
       payments:options.body.repair_order.payments}};
-    return {card:responseCard};
+    return orderWrite(responseCard);
   }
   if(path==='/api/get_repair_order')return orderReadback(responseCard);
   throw new Error('unexpected request '+path);
@@ -613,7 +616,7 @@ api=async(path,options)=>{
     assert.equal(sent[1].cashbox_id,'cashbox-A');
     savedCard={id:'A',updated_at:'r1',repair_order:{...savedOrder,prepayment:'95290',payments:[sent[0],
       {...sent[1],cash_transaction_id:'new-transaction'}]}};
-    return {card:savedCard};
+    return orderWrite(savedCard);
   }
   if(path==='/api/get_repair_order')return orderReadback(savedCard);
   throw new Error('unexpected request '+path);

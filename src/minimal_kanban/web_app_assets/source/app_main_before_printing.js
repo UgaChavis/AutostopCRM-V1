@@ -7651,6 +7651,17 @@
     }
 
     function repairOrderOpenResponseValid(data, cardId) {
+      return data?.card_id === cardId && repairOrderCardMatches(data, cardId);
+    }
+
+    function repairOrderUpdateResponseValid(data, cardId, previousRevision) {
+      return typeof data?.meta?.changed === 'boolean'
+        && (data.card_id === undefined || data.card_id === cardId)
+        && repairOrderCardMatches(data, cardId)
+        && (!data.meta.changed || data.card.updated_at !== previousRevision);
+    }
+
+    function repairOrderCardMatches(data, cardId) {
       const strings = (object, fields) => Boolean(object && typeof object === 'object' && !Array.isArray(object)
         && fields.split(' ').every((key) => typeof object[key] === 'string'));
       const complete = (order) => strings(order, 'number date status opened_at closed_at client phone vehicle license_plate vin mileage payment_method tax_label prepayment reason comment note')
@@ -7660,7 +7671,7 @@
         && Array.isArray(order.payments) && order.payments.every((payment) => strings(payment, 'id amount paid_at note payment_method actor_name cashbox_id cashbox_name cash_transaction_id'))
         && ['works', 'materials'].every((section) => Array.isArray(order[section]) && order[section].every((row) => strings(row, 'id name catalog_number quantity cost_price price total executor_id executor_name inventory_item_id inventory_movement_id inventory_unit')
           && (!operatorCanAccessEmployeesCashboxes() || strings(row, 'work_executor_id_snapshot work_executor_name_snapshot work_quantity_snapshot work_price_snapshot work_total_snapshot salary_mode_snapshot base_salary_snapshot work_percent_snapshot salary_amount salary_accrued_at work_salary_override_enabled work_salary_guarantee work_salary_percent_override work_salary_cost_price work_salary_note material_executor_id_snapshot material_executor_name_snapshot material_quantity_snapshot material_price_snapshot material_cost_price_snapshot material_percent_snapshot material_profit material_salary_amount material_salary_accrued_at'))));
-      return Boolean(mobileCardHasRequiredFields(data?.card) && data.card.id === cardId && data.card_id === cardId
+      return Boolean(mobileCardHasRequiredFields(data?.card) && data.card.id === cardId
         && complete(data.card.repair_order) && complete(data.repair_order)
         && data.card.repair_order.correction_active === data.repair_order.correction_active
         && JSON.stringify(data.card.repair_order.active_correction) === JSON.stringify(data.repair_order.active_correction)
@@ -7920,10 +7931,10 @@
           },
         });
         if (!isCurrent()) return null;
-        let updatedCard = repairOrderCardFromResponse(data, {
-          ...state.mobileRepairOrderCard,
-          repair_order: repairOrder,
-        }, cardId);
+        if (!repairOrderUpdateResponseValid(data, cardId, expectedUpdatedAt)) {
+          throw new Error('Заказ-наряд не подтверждён.');
+        }
+        let updatedCard = data.card;
         applyMobileRepairOrderCard(updatedCard, cardId, { persisted: true });
         updatePending = false;
         if (addedPaymentIds.length) {
@@ -13158,9 +13169,7 @@
         // a rejected request itself before the editor sees the HTTP conflict.
         const data = await mobileCardWrite('/api/update_repair_order', body);
         if (!context.isCurrent()) return null;
-        if (!mobileCardHasRequiredFields(data?.card) || data.card.id !== context.cardId
-            || typeof data.meta?.changed !== 'boolean'
-            || (data.meta.changed && data.card.updated_at === context.expectedUpdatedAt)) {
+        if (!repairOrderUpdateResponseValid(data, context.cardId, context.expectedUpdatedAt)) {
           throw new Error('Заказ-наряд не подтверждён.');
         }
         return data;
@@ -13201,8 +13210,11 @@
         ? await writeRepairOrderDraft(context, body)
         : await api('/api/update_repair_order', { method: 'POST', body });
       if (!context.isCurrent()) return null;
-      const updatedCard = repairOrderResponseCard(data, repairOrder);
-      const nextOrder = applyRepairOrderCardUpdate(updatedCard, data?.repair_order || repairOrder);
+      if (!editorSave && !repairOrderUpdateResponseValid(data, cardId, context.expectedUpdatedAt)) {
+        throw new Error('Заказ-наряд не подтверждён.');
+      }
+      const updatedCard = data.card;
+      const nextOrder = applyRepairOrderCardUpdate(updatedCard, data.repair_order);
       if (editorSave && repairOrdersModalIsOpen()) {
         // The editor has the committed revision. The list replaces stale rows with
         // a loading state immediately and only applies its latest viewer request.

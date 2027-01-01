@@ -120,6 +120,31 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
         )
         self.assertEqual(result["repair_order"]["client"], "SYNTHETIC CORRECTED")
 
+    def test_wrong_write_card_preserves_client_draft_and_blocks_repeat(self):
+        card = self.prepare_order()
+        other = self.create_card("SYNTHETIC UNRELATED")
+        self.page.fill("#mobileRepairOrderClient", "SYNTHETIC CLIENT EDIT")
+
+        def wrong_card(route):
+            reply = route.fetch()
+            self.assertEqual(reply.status, 200)
+            result = reply.json()
+            result["data"]["card"]["id"] = other
+            route.fulfill(response=reply, json=result)
+
+        self.page.route("**/api/update_repair_order", wrong_card)
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function(
+            "id=>!state.mobileRepairOrderSaving || state.mobileRepairOrderCardId!==id", arg=card
+        )
+        self.assertEqual(self.page.evaluate("state.mobileRepairOrderCardId"), card)
+        self.assertFalse(self.page.evaluate("state.mobileRepairOrderSaving"))
+        self.assertEqual(self.page.evaluate("state.activeCard.id"), card)
+        self.assertTrue(self.page.evaluate("id=>repairOrderNeedsVerification(id)", card))
+        self.assertEqual(self.page.input_value("#mobileRepairOrderClient"), "SYNTHETIC CLIENT EDIT")
+        self.assertTrue(self.page.locator("#mobileRepairOrderSaveButton").is_disabled())
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
     def test_unknown_write_preserves_draft_and_blocks_repeat_until_reload(self):
         card = self.prepare_order()
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC APPLIED")

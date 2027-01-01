@@ -478,7 +478,7 @@ function operatorCanAccessEmployeesCashboxes(){return false;}
 function orderResponse(id,revision='revision'){
   const order=Object.fromEntries('number date status opened_at closed_at client phone vehicle license_plate vin mileage payment_method tax_label prepayment reason comment note'.split(' ').map(key=>[key,'']));
   Object.assign(order,{status:'open',prepayment:'0',payment_method:'cash',correction_active:false,active_correction:{},tags:[],payments:[],works:[],materials:[]});
-  return {card_id:id,card:{id,updated_at:revision,repair_order:order},repair_order:order};
+  return {card_id:id,card:{id,updated_at:revision,repair_order:order},repair_order:order,meta:{changed:true}};
 }
 global.window={confirm(){return true;},prompt(){return 'reason';}};
 """
@@ -532,7 +532,7 @@ global.window={confirm(){return true;},prompt(){return 'reason';}};
   const currentUpdate=calls.at(-1);
   assert.equal(currentUpdate.path,'/api/update_repair_order');
   assert.equal(currentUpdate.options.body.actor_name,'B');
-  currentUpdate.resolve({card:{id:'G',updated_at:'g-r2',repair_order:{status:'open'}}});
+  currentUpdate.resolve(orderResponse('G','g-r2'));
   for(let i=0;i<5 && calls.at(-1)===currentUpdate;i++) await Promise.resolve();
   const closeCall=calls.at(-1);
   assert.equal(closeCall.path,'/api/set_repair_order_status');
@@ -551,7 +551,7 @@ global.window={confirm(){return true;},prompt(){return 'reason';}};
   state.mobileRepairOrderCard={id:'H',updated_at:'h-r1',repair_order:{status:'open'}};
   const readySave=saveMobileRepairOrder();
   const readyUpdate=calls.at(-1);
-  readyUpdate.resolve({card:{id:'H',updated_at:'h-r2',repair_order:{status:'open'}}});
+  readyUpdate.resolve(orderResponse('H','h-r2'));
   for(let i=0;i<5 && calls.at(-1)===readyUpdate;i++) await Promise.resolve();
   const readyStatus=calls.at(-1);
   assert.equal(readyStatus.path,'/api/set_repair_order_status');

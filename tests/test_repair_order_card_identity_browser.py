@@ -268,25 +268,29 @@ class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
             self.page.click("#repairOrderPaymentsButton")
             self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
 
-        reads = []
+        wrong_write = problem == "write"
+        requests = []
 
         def wrong_reply(route):
             request = route.request.post_data_json
-            reads.append(request["card_id"])
+            requests.append(request["card_id"])
             if problem == "other":
                 route.fulfill(response=route.fetch(post_data={**request, "card_id": other}))
                 return
             response = route.fetch()
             obj = response.json()
             data = obj["data"]
-            if problem == "conflict":
+            if wrong_write:
+                data["card"]["id"] = other
+            elif problem == "conflict":
                 data["repair_order"]["payments"][0]["cash_transaction_id"] = ""
             else:
                 for order in [data["card"]["repair_order"], data["repair_order"]]:
                     order["payments"][0]["amount"] = "17.354"
             route.fulfill(response=response, json=obj)
 
-        self.page.route("**/api/get_repair_order", wrong_reply)
+        action = "update_repair_order" if wrong_write else "get_repair_order"
+        self.page.route("**/api/" + action, wrong_reply)
         field = self.page.locator(
             "#mobileRepairOrderPaymentAmount" if mobile else "#repairOrderPaymentAmount"
         )
@@ -304,10 +308,12 @@ class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
             self.page.click("#repairOrderPaymentAddButton")
             self.page.wait_for_function("!state.repairOrderMutationRequest")
             self.assertEqual(self.page.evaluate("state.editingId"), card)
-            self.assertEqual(field.input_value(), "17.35")
-        self.assertEqual(reads, [card])
+            self.assertEqual(field.input_value(), "" if wrong_write else "17.35")
+        self.assertEqual(requests, [card])
         self.assertEqual(self.page.evaluate("state.activeCard.id"), card)
-        self.assertTrue(self.page.evaluate("id=>repairOrderNeedsVerification(id)", card))
+        self.assertEqual(
+            self.page.evaluate("id=>repairOrderNeedsVerification(id)", card), not wrong_write
+        )
         self.assertEqual(self.writes.count("update_repair_order"), 1)
         self.assertEqual(
             len(service.get_card({"card_id": card})["card"]["repair_order"]["payments"]),
@@ -316,6 +322,12 @@ class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
         self.assertEqual(
             service.get_card({"card_id": other})["card"]["repair_order"]["payments"], []
         )
+
+    def test_desktop_payment_recovers_wrong_write_card_by_rereading(self):
+        self.check_payment_readback("write")
+
+    def test_mobile_payment_recovers_wrong_write_card_by_rereading(self):
+        self.check_payment_readback("write", mobile=True)
 
     def test_desktop_payment_readback_cannot_switch_cards(self):
         self.check_payment_readback("other")
