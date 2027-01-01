@@ -8,7 +8,7 @@ import logging
 import math
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -23,7 +23,7 @@ from minimal_kanban.models import (
     AuditEvent,
     Card,
     ClientProfile,
-    normalize_client_vehicles,
+    CLIENT_VEHICLES_LIMIT,
     utc_now_iso,
 )
 from minimal_kanban.storage.file_lock import ProcessFileLock
@@ -117,12 +117,13 @@ def _normalize_search_text(value: object) -> str:
 
 
 def _phone_key(value: object) -> str:
-    digits = re.sub(r"\D+", "", _text(value))
-    if len(digits) < 7:
+    text = _text(value)
+    if not re.fullmatch(r"\+?[0-9().\s-]+", text):
         return ""
-    if len(digits) >= 10:
+    digits = re.sub(r"\D+", "", text)
+    if len(digits) == 10 or (len(digits) == 11 and digits[0] in "78"):
         return "7" + digits[-10:]
-    return digits
+    return digits if 7 <= len(digits) <= 15 else ""
 
 
 def _client_name_key(client: ClientProfile) -> str:
@@ -142,7 +143,8 @@ def _client_phone_keys(client: ClientProfile) -> set[str]:
 
 
 def _client_phone_like_name_key(client: ClientProfile) -> str:
-    return _phone_key(client.name())
+    key = _phone_key(client.name())
+    return key if len(key) in (7, 11) else ""
 
 
 def _client_name_quality(client: ClientProfile) -> int:
@@ -177,24 +179,40 @@ def _vehicle_merge_identity(vehicle: Any) -> str:
     return _vehicle_key(vehicle)
 
 
-def _mergeable_duplicate_vehicle_payloads(
-    canonical: ClientProfile, duplicate_clients: list[ClientProfile]
-) -> list[dict[str, Any]]:
-    seen = {
-        identity
-        for identity in (_vehicle_merge_identity(vehicle) for vehicle in canonical.vehicles)
-        if identity
-    }
-    payloads: list[dict[str, Any]] = []
-    for client in duplicate_clients:
+def _merge_vehicles(
+    clients: list[ClientProfile],
+) -> tuple[list[dict[str, Any]], dict[tuple[str, str], str]]:
+    by_identity: dict[str, dict[str, Any]] = {}
+    references: dict[tuple[str, str], str] = {}
+    ids: set[str] = set()
+    for client in clients:
+        local = set()
         for vehicle in client.vehicles:
             identity = _vehicle_merge_identity(vehicle)
-            if identity and identity in seen:
-                continue
-            if identity:
-                seen.add(identity)
-            payloads.append(vehicle.to_dict())
-    return payloads
+            ref = (client.id, vehicle.id)
+            if not vehicle.id or not identity or identity in local or ref in references:
+                raise ValueError("vehicle_id_conflict")
+            local.add(identity)
+            row = vehicle.to_dict()
+            saved = by_identity.get(identity)
+            if saved is None:
+                if vehicle.id in ids:
+                    raise ValueError("vehicle_id_conflict")
+                ids.add(vehicle.id)
+                by_identity[identity] = saved = row
+            else:
+                # Only a subset of the retained record can be safely folded into it.
+                # A matching plate alone does not settle conflicting model or source data.
+                for key, value in row.items():
+                    if key == "id" or not value or saved[key] == value:
+                        continue
+                    if isinstance(value, str) and value.casefold() == saved[key].casefold():
+                        continue
+                    raise ValueError("vehicle_conflict")
+            references[ref] = saved["id"]
+    if len(by_identity) > CLIENT_VEHICLES_LIMIT:
+        raise ValueError("vehicle_limit")
+    return list(by_identity.values()), references
 
 
 def _card_sort_key(card: Any) -> tuple[str, str, str]:
@@ -307,9 +325,7 @@ def _append_duplicate_group(
                 for client in unique_clients
             ],
             "cards_to_relink": [card.id for card in cards_to_relink],
-            "vehicles_to_merge": len(
-                _mergeable_duplicate_vehicle_payloads(canonical, duplicate_clients)
-            ),
+            "vehicles_to_merge": 0,
         }
     )
 
@@ -349,6 +365,36 @@ def _duplicate_group_client_ids_for_name_key(
         for group_client_ids in component_ids.values()
         if len(group_client_ids) >= 2
     ]
+
+
+def _complete_source(state, clients, cards) -> bool:
+    # The preview tolerates older records. Never apply a partial interpretation.
+    for domain, items in (("clients", clients), ("cards", cards)):
+        raw = state.get(domain, [])
+        if not isinstance(raw, list) or len(raw) != len(items):
+            return False
+        if len({item.id for item in items}) != len(items):
+            return False
+        for row, item in zip(raw, items, strict=True):
+            if not isinstance(row, dict) or not item.id or row.get("id") != item.id:
+                return False
+            if domain == "clients":
+                for key in ("phone", "email"):
+                    values = row.get(key + "s") or []
+                    if not isinstance(values, list):
+                        return False
+                    contacts = getattr(item, key + "s")
+                    if any(v and v not in contacts for v in (row.get(key), *values)):
+                        return False
+                rows = row.get("vehicles") or []
+                if not isinstance(rows, list) or len(rows) != len(item.vehicles):
+                    return False
+                if any(
+                    not isinstance(v, dict) or v.get("id") != saved.id
+                    for v, saved in zip(rows, item.vehicles, strict=True)
+                ):
+                    return False
+    return True
 
 
 def build_client_duplicate_plan(state_file: Path | None = None) -> dict[str, Any]:
@@ -410,6 +456,13 @@ def build_client_duplicate_plan(state_file: Path | None = None) -> dict[str, Any
             unique_clients=list(clients_map.values()),
         )
 
+    if groups and not _complete_source(state, clients, cards):
+        for group in groups:
+            group["blocked_reason"] = "incomplete_source"
+        blocked = len(groups)
+    else:
+        blocked = _check_groups(groups, clients, linked_cards_by_client)
+    applicable = [] if blocked else groups
     return {
         "schema": "client_duplicates_maintenance.v1",
         "read_only": True,
@@ -417,47 +470,101 @@ def build_client_duplicate_plan(state_file: Path | None = None) -> dict[str, Any
         "state_sha256": digest,
         "summary": {
             "groups_total": len(groups),
-            "clients_to_remove": sum(len(group["duplicate_ids"]) for group in groups),
-            "cards_to_relink": sum(len(group["cards_to_relink"]) for group in groups),
-            "vehicles_to_merge": sum(int(group["vehicles_to_merge"]) for group in groups),
+            "blocked_groups": blocked,
+            "clients_to_remove": sum(len(group["duplicate_ids"]) for group in applicable),
+            "cards_to_relink": sum(len(group["cards_to_relink"]) for group in applicable),
+            "vehicles_to_merge": sum(int(group["vehicles_to_merge"]) for group in applicable),
         },
         "groups": groups,
     }
 
 
-def _merge_phone_lists(canonical: ClientProfile, duplicate_clients: list[ClientProfile]) -> None:
-    values = [canonical.phone, *list(canonical.phones or [])]
-    for client in duplicate_clients:
-        values.extend([client.phone, *list(client.phones or [])])
-    for client in [canonical, *duplicate_clients]:
-        if _client_phone_like_name_key(client):
-            values.append(client.name())
-    canonical.phones = []
-    canonical.phone = ""
-    merged = ClientProfile.from_dict({**canonical.to_storage_dict(), "phone": "", "phones": values})
-    canonical.phone = merged.phone
-    canonical.phones = merged.phones
+def _merged_profile(
+    clients: list[ClientProfile],
+) -> tuple[ClientProfile, dict[tuple[str, str], str]]:
+    canonical = clients[0]
+    owners = [client for client in clients if _client_phone_keys(client)]
+    names = {_client_name_key(client) for client in owners}
+    if len(names) != 1 or "" in names:
+        raise ValueError("shared_phone")
+    if not set.intersection(*(_client_phone_keys(client) for client in owners)):
+        raise ValueError("no_common_phone")
 
+    data = canonical.to_storage_dict()
+    separate = {
+        "id",
+        "created_at",
+        "updated_at",
+        "phones",
+        "phone",
+        "emails",
+        "email",
+        "comment",
+        "vehicles",
+        "deleted_vehicle_keys",
+    }
+    for other in clients[1:]:
+        placeholder = not _client_phone_keys(other) and _client_phone_like_name_key(other)
+        for key, value in other.to_storage_dict().items():
+            if not value or key in separate:
+                continue
+            if placeholder and key in ("display_name", "first_name", "last_name", "middle_name"):
+                continue
+            if data[key] and data[key].casefold() != value.casefold():
+                raise ValueError("profile_conflict")
+            data[key] = data[key] or value
 
-def _merge_client_fields(canonical: ClientProfile, duplicate_clients: list[ClientProfile]) -> None:
-    _merge_phone_lists(canonical, duplicate_clients)
-    canonical.vehicles = normalize_client_vehicles(
-        [
-            *[vehicle.to_dict() for vehicle in canonical.vehicles],
-            *_mergeable_duplicate_vehicle_payloads(canonical, duplicate_clients),
-        ]
+    phones = [p for client in clients for p in client.phones]
+    phones.extend(
+        client.name()
+        for client in clients
+        if not _client_phone_keys(client) and _client_phone_like_name_key(client)
     )
-    deleted_keys = list(canonical.deleted_vehicle_keys or [])
-    for client in duplicate_clients:
-        for key in client.deleted_vehicle_keys or []:
-            if key and key not in deleted_keys:
-                deleted_keys.append(key)
-        if not canonical.email and client.email:
-            canonical.email = client.email
-        if not canonical.comment and client.comment:
-            canonical.comment = client.comment
-    canonical.deleted_vehicle_keys = deleted_keys
-    canonical.updated_at = utc_now_iso()
+    emails = [email for client in clients for email in client.emails]
+    comments = list(dict.fromkeys(client.comment for client in clients if client.comment))
+    deleted = list(dict.fromkeys(key for client in clients for key in client.deleted_vehicle_keys))
+    vehicles, references = _merge_vehicles(clients)
+    data.update(
+        phones=phones,
+        emails=emails,
+        comment="\n".join(comments),
+        vehicles=vehicles,
+        deleted_vehicle_keys=deleted,
+    )
+    merged = ClientProfile.from_dict(data)
+    if _client_name_key(merged) != _client_name_key(canonical):
+        raise ValueError("profile_conflict")
+    if merged.comment != data["comment"]:
+        raise ValueError("comment_limit")
+    if {_phone_key(n) or n.casefold() for n in phones} != {
+        _phone_key(n) or n.casefold() for n in merged.phones
+    } or {e.casefold() for e in emails} != {e.casefold() for e in merged.emails}:
+        raise ValueError("contact_limit")
+    if [v.id for v in merged.vehicles] != [row["id"] for row in vehicles]:
+        raise ValueError("vehicle_conflict")
+    return merged, references
+
+
+def _check_groups(groups, clients, linked_cards_by_client):
+    by_id = {client.id: client for client in clients}
+    memberships = Counter(
+        key for group in groups for key in (group["canonical_id"], *group["duplicate_ids"])
+    )
+    for group in groups:
+        keys = [group["canonical_id"], *group["duplicate_ids"]]
+        try:
+            if len(by_id) != len(clients) or any(memberships[key] != 1 for key in keys):
+                raise ValueError("overlapping_groups")
+            profiles = [by_id[key] for key in keys]
+            merged, references = _merged_profile(profiles)
+            for key in keys:
+                for card in linked_cards_by_client.get(key, []):
+                    if card.client_vehicle_id and (key, card.client_vehicle_id) not in references:
+                        raise ValueError("vehicle_link_missing")
+            group["vehicles_to_merge"] = len(merged.vehicles) - len(profiles[0].vehicles)
+        except ValueError as exc:
+            group["blocked_reason"] = str(exc)
+    return sum("blocked_reason" in group for group in groups)
 
 
 def _backup_state_file(state_file: Path) -> Path:
@@ -483,37 +590,27 @@ def _apply_client_duplicate_group(
     *,
     clients_by_id: dict[str, ClientProfile],
     cards: list[Any],
-) -> tuple[set[str], int, AuditEvent | None]:
-    canonical = clients_by_id.get(group["canonical_id"])
-    if canonical is None:
-        return set(), 0, None
-    duplicate_clients = [
-        clients_by_id[client_id]
-        for client_id in group["duplicate_ids"]
-        if client_id in clients_by_id
-    ]
-    old_vehicle_id_to_key: dict[str, str] = {}
-    for client in [canonical, *duplicate_clients]:
-        for vehicle in client.vehicles:
-            key = _vehicle_key(vehicle)
-            if key:
-                old_vehicle_id_to_key[vehicle.id] = key
-    _merge_client_fields(canonical, duplicate_clients)
-    canonical_vehicle_id_by_key = {
-        _vehicle_key(vehicle): vehicle.id for vehicle in canonical.vehicles if _vehicle_key(vehicle)
-    }
-    duplicate_ids = {client.id for client in duplicate_clients}
-    cards_relinked = 0
+) -> tuple[set[str], int, AuditEvent]:
+    keys = [group["canonical_id"], *group["duplicate_ids"]]
+    if any(key not in clients_by_id for key in keys):
+        raise ValueError("State changed, review a fresh duplicate plan.")
+    canonical, references = _merged_profile([clients_by_id[key] for key in keys])
+    canonical.updated_at = utc_now_iso()
+    clients_by_id[canonical.id] = canonical
+    duplicate_ids = set(group["duplicate_ids"])
+    relinked = set()
     for card in cards:
         if card.client_id not in duplicate_ids:
             continue
-        card.client_id = canonical.id
         if card.client_vehicle_id:
-            vehicle_key = old_vehicle_id_to_key.get(card.client_vehicle_id, "")
-            card.client_vehicle_id = canonical_vehicle_id_by_key.get(
-                vehicle_key, card.client_vehicle_id
-            )
-        cards_relinked += 1
+            ref = (card.client_id, card.client_vehicle_id)
+            if ref not in references:
+                raise ValueError("Vehicle link changed, review a fresh duplicate plan.")
+            card.client_vehicle_id = references[ref]
+        card.client_id = canonical.id
+        relinked.add(card.id)
+    if relinked != set(group["cards_to_relink"]):
+        raise ValueError("Card links changed, review a fresh duplicate plan.")
     event = AuditEvent(
         id=f"client-merge-{datetime.now(UTC).timestamp()}-{canonical.id}",
         timestamp=utc_now_iso(),
@@ -530,7 +627,7 @@ def _apply_client_duplicate_group(
             "cards_relinked": list(group["cards_to_relink"]),
         },
     )
-    return duplicate_ids, cards_relinked, event
+    return duplicate_ids, len(relinked), event
 
 
 def apply_client_duplicate_plan(
@@ -544,6 +641,10 @@ def apply_client_duplicate_plan(
     plan = build_client_duplicate_plan(state_file)
     if not plan["groups"]:
         return {**plan, "read_only": False, "applied": False, "backup_file": ""}
+
+    if plan["summary"]["blocked_groups"]:
+        reasons = sorted({g["blocked_reason"] for g in plan["groups"] if "blocked_reason" in g})
+        raise ValueError(f"Duplicate plan requires manual review: {', '.join(reasons)}.")
 
     # Copy the planned generation under the same lock as the ordinary writer.
     # JsonStore takes this lock itself on read and compare-and-save.
@@ -572,14 +673,11 @@ def apply_client_duplicate_plan(
             clients_by_id=clients_by_id,
             cards=cards,
         )
-        if not duplicate_ids:
-            continue
         removed_ids.update(duplicate_ids)
         cards_relinked += relinked_count
-        if event is not None:
-            events.append(event)
+        events.append(event)
 
-    next_clients = [client for client in clients if client.id not in removed_ids]
+    next_clients = [clients_by_id[client.id] for client in clients if client.id not in removed_ids]
     store.write_bundle(
         **{**bundle, "clients": next_clients, "events": events},
         expected_signature=signature,
@@ -604,9 +702,15 @@ def _format_text(result: dict[str, Any]) -> str:
         f"schema: {result['schema']}",
         f"read_only: {result['read_only']}",
         f"groups_total: {summary.get('groups_total', 0)}",
+        f"blocked_groups: {summary.get('blocked_groups', 0)}",
         f"clients_to_remove: {summary.get('clients_to_remove', 0)}",
         f"cards_to_relink: {summary.get('cards_to_relink', 0)}",
     ]
+    if result.get("state_sha256"):
+        lines.append(f"state_sha256: {result['state_sha256']}")
+    reasons = sorted({g["blocked_reason"] for g in result["groups"] if "blocked_reason" in g})
+    if reasons:
+        lines.append(f"Review required before applying any group: {', '.join(reasons)}")
     if result.get("backup_file"):
         lines.append(f"backup_file: {result['backup_file']}")
     for group in result["groups"][:20]:
@@ -614,7 +718,8 @@ def _format_text(result: dict[str, Any]) -> str:
             "- "
             f"phone={group['phone_key']} canonical={group['canonical_id']} "
             f"remove={','.join(group['duplicate_ids'])} "
-            f"cards={','.join(group['cards_to_relink']) or '-'}"
+            f"cards={','.join(group['cards_to_relink']) or '-'} "
+            f"blocked_reason={group.get('blocked_reason', '-')}"
         )
     return "\n".join(lines)
 

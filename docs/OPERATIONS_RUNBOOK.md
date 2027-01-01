@@ -644,6 +644,14 @@ planned file, and the final write checks the revision read for the merge.
 If the state changes, keep the backup, inspect the current data and review
 a fresh plan before retrying.
 
+Check `summary.blocked_groups` and each group's `blocked_reason` in the JSON
+preview. If one group needs review, no group is applied. Review overlapping
+groups, names sharing a phone and chains with no common number. Compare the
+original profile fields, vehicle details and card links when a conflict or
+a missing vehicle is reported. Resolve incomplete source records and contact,
+comment or vehicle limits separately before considering another merge. A plan
+that requires review exits with status 2 when run with `--apply --backup`.
+
 ### Finance Audit-First
 
 Finance audit is read-only first:

@@ -370,6 +370,232 @@ class ClientDuplicatesMaintenanceTests(unittest.TestCase):
         (copy,) = self.state_file.parent.glob("state.json.backup-client-duplicates-*")
         self.assertEqual(copy.read_bytes(), original)
 
+    def _write_merge_sample(self, rows, *, link=None):
+        if link:
+            self.service.create_card({"title": "Карточка автомобиля"})
+        raw = json.loads(self.state_file.read_bytes())
+        raw["clients"] = [
+            self.module.ClientProfile.from_dict(
+                {
+                    "id": str(i),
+                    "display_name": "Профиль",
+                    "phone": "+7 000 000-00-11",
+                    **row,
+                }
+            ).to_storage_dict()
+            for i, row in enumerate(rows, 1)
+        ]
+        if link:
+            raw["cards"][0].update(client_id=link[0], client_vehicle_id=link[1])
+        self.state_file.write_bytes(
+            json.dumps(raw, ensure_ascii=False, separators=(",", ":")).encode()
+        )
+        JsonStore(self.state_file, self.logger).read_bundle()
+
+    def _assert_blocked(self, reason):
+        before = self.state_file.read_bytes()
+        plan = self.module.build_client_duplicate_plan(self.state_file)
+        self.assertIn(reason, [row.get("blocked_reason") for row in plan["groups"]])
+        self.assertGreater(plan["summary"]["blocked_groups"], 0)
+        self.assertIn(reason, self.module._format_text(plan))
+        with self.assertRaisesRegex(ValueError, "review"):
+            self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertEqual(self.state_file.read_bytes(), before)
+        self.assertEqual(list(self.state_file.parent.glob("*.backup-client-*")), [])
+
+    def test_phone_placeholder_cannot_merge_different_owners_of_a_shared_number(self):
+        self._write_merge_sample(
+            [
+                {"display_name": "Первый клиент"},
+                {"display_name": "Второй клиент"},
+                {"display_name": "8 000 000-00-11", "phone": ""},
+            ]
+        )
+        self._assert_blocked("shared_phone")
+
+    def test_contract_number_in_a_name_is_not_a_phone_placeholder(self):
+        self._write_merge_sample([{}, {"display_name": "Договор 70000000011", "phone": ""}])
+        plan = self.module.build_client_duplicate_plan(self.state_file)
+        self.assertEqual(plan["groups"], [])
+
+    def test_overlapping_groups_cannot_remove_a_profile_twice(self):
+        self._write_merge_sample([{}, {}, {"display_name": "70000000011", "phone": ""}])
+        self._assert_blocked("overlapping_groups")
+
+    def test_transitive_phone_links_need_a_common_number(self):
+        self._write_merge_sample(
+            [
+                {},
+                {"phones": ["+7 000 000-00-11", "+7 000 000-00-22"]},
+                {"phone": "+7 000 000-00-22"},
+            ]
+        )
+        self._assert_blocked("no_common_phone")
+
+    def test_overflow_and_conflicting_vehicle_ids_require_review_before_backup(self):
+        cars = [{"id": str(i), "vehicle": f"Машина {i}"} for i in range(50)]
+        self._write_merge_sample(
+            [
+                {"vehicles": cars},
+                {"vehicles": [{"id": "extra", "vehicle": "Ещё одна"}]},
+            ]
+        )
+        self._assert_blocked("vehicle_limit")
+        self._write_merge_sample(
+            [
+                {"vehicles": [cars[0]]},
+                {"vehicles": [{"id": "0", "vehicle": "Другая машина"}]},
+            ]
+        )
+        self._assert_blocked("vehicle_id_conflict")
+
+    def test_a_plate_match_is_insufficient_if_vehicle_details_conflict(self):
+        self._write_merge_sample(
+            [
+                {"vehicles": [{"id": "a", "vehicle": "Одна", "license_plate": "Т001ТЕ00"}]},
+                {"vehicles": [{"id": "b", "vehicle": "Другая", "license_plate": "Т001ТЕ00"}]},
+            ]
+        )
+        self._assert_blocked("vehicle_conflict")
+
+    def test_merge_maps_a_partial_vehicle_to_a_richer_canonical_vehicle(self):
+        common = {"vehicle": "Автомобиль", "license_plate": "Т001ТЕ00"}
+        self._write_merge_sample(
+            [
+                {"vehicles": [{**common, "brand": "Марка", "id": "full"}]},
+                {
+                    "display_name": "70000000011",
+                    "phone": "",
+                    "vehicles": [{**common, "id": "short"}],
+                },
+            ],
+            link=("2", "short"),
+        )
+        result = self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        self.assertTrue(result["applied"])
+        stored = JsonStore(self.state_file, self.logger).read_bundle()
+        (card,) = stored["cards"]
+        (client,) = stored["clients"]
+        self.assertEqual((card.client_id, card.client_vehicle_id), (client.id, "full"))
+        self.assertEqual([(v.id, v.brand) for v in client.vehicles], [("full", "Марка")])
+
+    def test_merge_rejects_a_missing_vehicle_reference(self):
+        self._write_merge_sample([{}, {}], link=("2", "gone"))
+        self._assert_blocked("vehicle_link_missing")
+
+    def test_preserve_secondary_email_and_both_comments(self):
+        self._write_merge_sample(
+            [
+                {"emails": ["one@example.invalid", "two@example.invalid"], "comment": "Один"},
+                {"emails": ["two@example.invalid", "three@example.invalid"], "comment": "Два"},
+            ]
+        )
+        self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        (client,) = JsonStore(self.state_file, self.logger).read_bundle()["clients"]
+        self.assertCountEqual(
+            client.emails, [f"{k}@example.invalid" for k in ("one", "two", "three")]
+        )
+        self.assertCountEqual(client.comment.splitlines(), ["Один", "Два"])
+
+    def test_four_emails_or_conflicting_company_fields_cannot_be_silently_lost(self):
+        self._write_merge_sample(
+            [
+                {"emails": ["one@example.invalid", "two@example.invalid"]},
+                {"emails": ["three@example.invalid", "four@example.invalid"]},
+            ]
+        )
+        self._assert_blocked("contact_limit")
+        self._write_merge_sample(
+            [
+                {"client_type": "ooo", "short_name": "Название", "inn": "0000000011"},
+                {"client_type": "ooo", "short_name": "Название", "inn": "0000000022"},
+            ]
+        )
+        self._assert_blocked("profile_conflict")
+
+    def test_long_numeric_name_cannot_match_by_its_last_digits(self):
+        self._write_merge_sample([{}, {"display_name": "12370000000011", "phone": ""}])
+        plan = self.module.build_client_duplicate_plan(self.state_file)
+        self.assertEqual(plan["groups"], [])
+
+    def test_phone_in_last_name_cannot_displace_the_named_client(self):
+        self._write_merge_sample(
+            [
+                {"display_name": "Имя клиента"},
+                {"last_name": "70000000011", "display_name": "", "phone": ""},
+            ]
+        )
+        self.module.apply_client_duplicate_plan(self.state_file, backup=True)
+        (client,) = JsonStore(self.state_file, self.logger).read_bundle()["clients"]
+        self.assertEqual(client.name(), "Имя клиента")
+
+    def test_one_blocked_group_keeps_the_whole_plan_read_only(self):
+        self._write_merge_sample(
+            [
+                {},
+                {},
+                {"display_name": "Один", "phone": "+7 000 000-00-22"},
+                {"display_name": "Два", "phone": "+7 000 000-00-22"},
+                {"display_name": "70000000022", "phone": ""},
+            ]
+        )
+        self._assert_blocked("shared_phone")
+        plan = self.module.build_client_duplicate_plan(self.state_file)
+        self.assertEqual(plan["summary"]["clients_to_remove"], 0)
+        self.assertEqual(plan["summary"]["groups_total"], 2)
+
+    def test_invalid_legacy_profile_must_not_be_repaired_by_merge(self):
+        self._write_merge_sample([{}, {}])
+        raw = json.loads(self.state_file.read_bytes())
+        raw["clients"][0]["vehicles"] = [{"id": str(i), "vehicle": f"Авто {i}"} for i in range(51)]
+        self.state_file.write_bytes(json.dumps(raw).encode())
+        self._assert_blocked("incomplete_source")
+
+    def test_excess_phones_or_comment_length_require_review(self):
+        self._write_merge_sample(
+            [
+                {"phones": ["70000000011", "70000000012", "70000000013"]},
+                {"phones": ["70000000011", "70000000014"]},
+            ]
+        )
+        self._assert_blocked("contact_limit")
+        self._write_merge_sample([{"comment": "Я" * 1500}, {"comment": "Он" * 500}])
+        self._assert_blocked("comment_limit")
+
+    def test_a_fourth_contact_outside_legacy_list_keeps_all_data_for_review(self):
+        self._write_merge_sample([{}, {}])
+        state = json.loads(self.state_file.read_bytes())
+        profile = state["clients"][0]
+        profile["email"] = "separate@example.invalid"
+        profile["emails"] = [f"{i}@example.invalid" for i in range(3)]
+        self.state_file.write_bytes(json.dumps(state).encode())
+        self._assert_blocked("incomplete_source")
+
+    def test_blocked_cli_shows_review_before_any_merge(self):
+        self._write_merge_sample(
+            [
+                {"display_name": "Один владелец"},
+                {"display_name": "Другой владелец"},
+                {"display_name": "8 000 000-00-11", "phone": ""},
+            ]
+        )
+        before = self.state_file.read_bytes()
+        argv = ["--state-file", str(self.state_file), "--format", "json"]
+        for extra in ([], ["--apply", "--backup"]):
+            output = StringIO()
+            with redirect_stdout(output):
+                exit_code = self.module.main([*argv, *extra])
+            data = json.loads(output.getvalue())
+            if extra:
+                self.assertEqual(exit_code, 2)
+                self.assertFalse(data["ok"])
+                self.assertIn("review", data["error"])
+            else:
+                self.assertEqual(exit_code, 0)
+                self.assertTrue(data["read_only"])
+                self.assertEqual(data["groups"][0]["blocked_reason"], "shared_phone")
+            self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_apply_requires_backup(self) -> None:
         with self.assertRaisesRegex(ValueError, "backup"):
             self.module.apply_client_duplicate_plan(self.state_file, backup=False)
