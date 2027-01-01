@@ -114,6 +114,100 @@ class PayrollMonthValidationTests(CardServiceCase):
                 )
 
 
+class SalaryCorrectionMonthTests(CardServiceCase):
+    @patch.dict("os.environ", AUTOSTOPCRM_BUSINESS_TIMEZONE="Asia/Krasnoyarsk")
+    def test_salary_detail_keeps_the_original_month_and_dates_each_reversal(self) -> None:
+        midnight = datetime(2026, 12, 31, 17, tzinfo=UTC)
+        clocks = self._patch_time(midnight - timedelta(minutes=1))
+        with clocks[0], clocks[1], clocks[2]:
+            first, second = [
+                self.service.save_employee(
+                    {"name": name, "work_percent": "20", "material_percent": "10"}
+                )["employee"]["id"]
+                for name in ("First", "Second")
+            ]
+            box = self.service.create_cashbox({"name": "Наличные"})["cashbox"]["id"]
+            card = self.service.create_card({"vehicle": "Test", "title": "Order"})["card"]
+            card_id = card["id"]
+            work = {"name": "Old work", "quantity": "2", "price": "120", "executor_id": first}
+            material = {
+                "name": "Part",
+                "quantity": "3",
+                "price": "200",
+                "cost_price": "130",
+                "executor_id": first,
+            }
+            self.service.update_repair_order(
+                {
+                    "card_id": card_id,
+                    "expected_updated_at": card["updated_at"],
+                    "repair_order": {
+                        "works": [work],
+                        "materials": [material],
+                        "payments": [
+                            {"amount": "840", "cashbox_id": box, "paid_at": "31.12.2026 23:59"}
+                        ],
+                    },
+                }
+            )
+            self.service.set_repair_order_status({"card_id": card_id, "status": "closed"})
+
+        def detail(employee_id, month, expected):
+            query = {"employee_id": employee_id, "month": month}
+            result = self.service.get_employee_salary_report(query)
+            summary = self.service.get_payroll_report(query)["summary"]
+            self.assertEqual(summary[0]["accrued_total"], expected)
+            self.assertEqual(result["totals"]["accrued_total"], expected)
+            return result
+
+        clocks = self._patch_time(midnight)
+        with clocks[0], clocks[1], clocks[2]:
+            self.service.reopen_repair_order(
+                {
+                    "card_id": card_id,
+                    "expected_updated_at": self.card_revision(card_id),
+                    "reason_code": "other",
+                    "reason_note": "Change executor",
+                    "idempotency_key": "january-correction",
+                }
+            )
+            december = detail(first, "2026-12", "69")
+            january = detail(first, "2027-01", "-69")
+            self.assertEqual(december["days"][0]["date"], "2026-12-31")
+            self.assertEqual(january["days"][0]["date"], "2027-01-01")
+            order = january["days"][0]["repair_orders"][0]
+            self.assertEqual(order["works"][0]["accrued_minor"], -4800)
+            self.assertEqual(order["materials"][0]["accrued_minor"], -2100)
+            self.assertEqual(order["material_profit_total"], "-210")
+            self.assertIn("Сторно", january["text"])
+            self.service.update_repair_order(
+                {
+                    "card_id": card_id,
+                    "expected_updated_at": self.card_revision(card_id),
+                    "repair_order": {
+                        "works": [{**work, "name": "New work", "executor_id": second}],
+                        "materials": [{**material, "executor_id": second}],
+                    },
+                }
+            )
+            self.service.set_repair_order_status(
+                {
+                    "card_id": card_id,
+                    "status": "closed",
+                    "idempotency_key": "january-reclose",
+                    "expected_updated_at": self.card_revision(card_id),
+                }
+            )
+            before = self.state_file.read_bytes()
+            self.assertEqual(detail(first, "2026-12", "69"), december)
+            self.assertEqual(detail(first, "2027-01", "-69"), january)
+            self.assertIn("Old work", december["text"])
+            self.assertEqual(order["works"][0]["quantity"], "2")
+            self.assertEqual(order["materials"][0]["cost_price"], "130")
+            self.assertIn("New work", detail(second, "2027-01", "69")["text"])
+            self.assertEqual(self.state_file.read_bytes(), before)
+
+
 class PayrollMonthValidationApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.api = api_test_module.ApiServerTests()

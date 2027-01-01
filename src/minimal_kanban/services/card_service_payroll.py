@@ -215,6 +215,28 @@ PAYROLL_POLICY_2026_07_13_ORDER_PERCENT_NAMES = tuple(
 )
 
 
+def _salary_report_day(grouped_days: dict[str, dict[str, Any]], moment: datetime) -> dict[str, Any]:
+    day_key = moment.date().isoformat()
+    return grouped_days.setdefault(
+        day_key,
+        {
+            "date": day_key,
+            "label": moment.strftime("%d.%m.%Y"),
+            "base_salary_accruals": [],
+            "shift_accruals": [],
+            "repair_orders": [],
+            "_base_salary_total": Decimal("0"),
+            "_shift_accrual_total": Decimal("0"),
+            "_work_total": Decimal("0"),
+            "_work_accrued_total": Decimal("0"),
+            "_material_total": Decimal("0"),
+            "_material_cost_total": Decimal("0"),
+            "_material_profit_total": Decimal("0"),
+            "_material_accrued_total": Decimal("0"),
+        },
+    )
+
+
 class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
     def _repost_policy_line_payroll(
         self,
@@ -1405,25 +1427,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             amount = Decimal(amount_minor) / Decimal("100")
             base_minor = int(normalize_money_minor(order_accrual.get("base_amount_minor")))
             percent = order_accrual.get("percent") or "0"
-            day_key = created_at.date().isoformat()
-            day_payload = grouped_days.setdefault(
-                day_key,
-                {
-                    "date": day_key,
-                    "label": created_at.strftime("%d.%m.%Y"),
-                    "base_salary_accruals": [],
-                    "shift_accruals": [],
-                    "repair_orders": [],
-                    "_base_salary_total": Decimal("0"),
-                    "_shift_accrual_total": Decimal("0"),
-                    "_work_total": Decimal("0"),
-                    "_work_accrued_total": Decimal("0"),
-                    "_material_total": Decimal("0"),
-                    "_material_cost_total": Decimal("0"),
-                    "_material_profit_total": Decimal("0"),
-                    "_material_accrued_total": Decimal("0"),
-                },
-            )
+            day_payload = _salary_report_day(grouped_days, created_at)
             day_payload.setdefault("repair_order_accruals", []).append(
                 {
                     "kind": order_accrual.get("kind") or "accrual",
@@ -1466,25 +1470,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             amount = accrual["amount"]
             accrued_at = accrual["accrued_at"]
             amount_money = self._employee_salary_report_money(amount)
-            day_key = accrued_at.date().isoformat()
-            day_payload = grouped_days.setdefault(
-                day_key,
-                {
-                    "date": day_key,
-                    "label": accrued_at.strftime("%d.%m.%Y"),
-                    "base_salary_accruals": [],
-                    "shift_accruals": [],
-                    "repair_orders": [],
-                    "_base_salary_total": Decimal("0"),
-                    "_shift_accrual_total": Decimal("0"),
-                    "_work_total": Decimal("0"),
-                    "_work_accrued_total": Decimal("0"),
-                    "_material_total": Decimal("0"),
-                    "_material_cost_total": Decimal("0"),
-                    "_material_profit_total": Decimal("0"),
-                    "_material_accrued_total": Decimal("0"),
-                },
-            )
+            day_payload = _salary_report_day(grouped_days, accrued_at)
             day_payload["base_salary_accruals"].append(
                 {
                     "created_at": accrued_at.strftime("%d.%m.%Y %H:%M"),
@@ -1511,25 +1497,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             if amount <= Decimal("0"):
                 continue
             amount_money = self._employee_salary_report_money(amount)
-            day_key = created_at.date().isoformat()
-            day_payload = grouped_days.setdefault(
-                day_key,
-                {
-                    "date": day_key,
-                    "label": created_at.strftime("%d.%m.%Y"),
-                    "base_salary_accruals": [],
-                    "shift_accruals": [],
-                    "repair_orders": [],
-                    "_base_salary_total": Decimal("0"),
-                    "_shift_accrual_total": Decimal("0"),
-                    "_work_total": Decimal("0"),
-                    "_work_accrued_total": Decimal("0"),
-                    "_material_total": Decimal("0"),
-                    "_material_cost_total": Decimal("0"),
-                    "_material_profit_total": Decimal("0"),
-                    "_material_accrued_total": Decimal("0"),
-                },
-            )
+            day_payload = _salary_report_day(grouped_days, created_at)
             note = shift_accrual.get("note") or EMPLOYEE_SHIFT_ACCRUAL_NOTE
             day_payload["shift_accruals"].append(
                 {
@@ -1557,12 +1525,25 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             material_cost_total = Decimal("0")
             material_profit_total = Decimal("0")
             material_accrued_total = Decimal("0")
-            for source_row in card.works:
-                row = RepairOrderRow.from_dict(source_row)
-                if self._work_salary_employee_id(row) != employee_id or not row.salary_accrued_at:
-                    continue
-                row_total = self._work_salary_total(row)
-                row_accrued = self._parse_payroll_decimal(row.salary_amount)
+            for line in card.works:
+                row = RepairOrderRow.from_dict(line.snapshot)
+                if line.posting is None:
+                    if (
+                        self._work_salary_employee_id(row) != employee_id
+                        or not row.salary_accrued_at
+                    ):
+                        continue
+                    row_total = self._work_salary_total(row)
+                    row_accrued = self._parse_payroll_decimal(row.salary_amount)
+                    name = row.name or "Работа без названия"
+                    scheme = self._work_salary_scheme(row)
+                else:
+                    post = line.posting
+                    row_accrued, row_total, _, _ = self._payroll_line_amounts(post)
+                    name = post.get("row_name") or row.name or "Работа без названия"
+                    scheme = post.get("scheme") or self._work_salary_scheme(row)
+                    if row_accrued < 0:
+                        name = f"Сторно работы «{name}»"
                 row_quantity_text = normalize_text(
                     row.work_quantity_snapshot or row.quantity, default="", limit=40
                 )
@@ -1575,7 +1556,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 price_money = self._employee_salary_report_money(row_price)
                 works.append(
                     {
-                        "name": row.name or "Работа без названия",
+                        "name": name,
                         "quantity": row_quantity_text,
                         "price": self._format_payroll_decimal(row_price) if row_price_text else "",
                         "price_display": price_money["display"] if row_price_text else "",
@@ -1585,22 +1566,34 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         "accrued": accrued_money["raw"],
                         "accrued_minor": accrued_money["minor"],
                         "accrued_display": accrued_money["display"],
-                        "scheme": self._work_salary_scheme(row),
+                        "scheme": scheme,
                     }
                 )
                 work_total += row_total
                 work_accrued_total += row_accrued
-            for source_row in card.materials:
-                row = RepairOrderRow.from_dict(source_row)
-                if (
-                    self._material_salary_employee_id(row) != employee_id
-                    or not row.material_salary_accrued_at
-                ):
-                    continue
-                row_total = self._material_sale_total(row)
-                row_cost_total = self._material_cost_total(row) or Decimal("0")
-                row_profit = self._parse_payroll_decimal(row.material_profit)
-                row_accrued = self._parse_payroll_decimal(row.material_salary_amount)
+            for line in card.materials:
+                row = RepairOrderRow.from_dict(line.snapshot)
+                if line.posting is None:
+                    if (
+                        self._material_salary_employee_id(row) != employee_id
+                        or not row.material_salary_accrued_at
+                    ):
+                        continue
+                    row_total = self._material_sale_total(row)
+                    row_cost_total = self._material_cost_total(row) or Decimal("0")
+                    row_profit = self._parse_payroll_decimal(row.material_profit)
+                    row_accrued = self._parse_payroll_decimal(row.material_salary_amount)
+                    name = row.name or "Материал без названия"
+                    percent = row.material_percent_snapshot
+                else:
+                    post = line.posting
+                    row_accrued, row_profit, row_total, row_cost_total = self._payroll_line_amounts(
+                        post
+                    )
+                    name = post.get("row_name") or row.name or "Материал без названия"
+                    percent = post.get("percent") or row.material_percent_snapshot
+                    if row_accrued < 0:
+                        name = f"Сторно материала «{name}»"
                 row_price_text = normalize_text(
                     row.material_price_snapshot or row.price, default="", limit=40
                 )
@@ -1617,7 +1610,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 cost_money = self._employee_salary_report_money(row_cost)
                 materials.append(
                     {
-                        "name": row.name or "Материал без названия",
+                        "name": name,
                         "quantity": row.quantity,
                         "price": self._format_payroll_decimal(row_price) if row_price_text else "",
                         "price_display": price_money["display"] if row_price_text else "",
@@ -1634,7 +1627,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         "profit": profit_money["raw"],
                         "profit_minor": profit_money["minor"],
                         "profit_display": profit_money["display"],
-                        "material_percent": row.material_percent_snapshot,
+                        "material_percent": percent,
                         "accrued": accrued_money["raw"],
                         "accrued_minor": accrued_money["minor"],
                         "accrued_display": accrued_money["display"],
@@ -1697,25 +1690,7 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 "works": works,
                 "materials": materials,
             }
-            day_key = closed_at.date().isoformat()
-            day_payload = grouped_days.setdefault(
-                day_key,
-                {
-                    "date": day_key,
-                    "label": closed_at.strftime("%d.%m.%Y"),
-                    "base_salary_accruals": [],
-                    "shift_accruals": [],
-                    "repair_orders": [],
-                    "_base_salary_total": Decimal("0"),
-                    "_shift_accrual_total": Decimal("0"),
-                    "_work_total": Decimal("0"),
-                    "_work_accrued_total": Decimal("0"),
-                    "_material_total": Decimal("0"),
-                    "_material_cost_total": Decimal("0"),
-                    "_material_profit_total": Decimal("0"),
-                    "_material_accrued_total": Decimal("0"),
-                },
-            )
+            day_payload = _salary_report_day(grouped_days, closed_at)
             day_payload["repair_orders"].append(order_payload)
             day_payload["_work_total"] += work_total
             day_payload["_work_accrued_total"] += work_accrued_total
@@ -1871,12 +1846,15 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             shift_accruals = self._employee_shift_accruals_from_settings(
                 bundle["settings"], employees_by_id=employees_by_id, employee_id=employee_id
             )
-            month_key = month.replace("-", "")
+            period_start, period_end = self._payroll_month_bounds(month)
+            repair_order_accruals = self._payroll_report_order_accruals(
+                bundle["cards"], repair_order_accruals
+            )
             cards = detach_salary_report_cards(
-                card
-                for card in bundle["cards"]
-                if card.repair_order.status == REPAIR_ORDER_STATUS_CLOSED
-                and self._repair_order_closed_sort_value(card).startswith(month_key)
+                bundle["cards"],
+                employee_id=employee_id,
+                period_start=period_start,
+                period_end=period_end,
             )
         report = self._build_employee_salary_report(
             cards,
@@ -3773,6 +3751,19 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
             )
         return detail_rows
 
+    def _payroll_line_amounts(
+        self, post: dict[str, Any]
+    ) -> tuple[Decimal, Decimal, Decimal, Decimal]:
+        """Return signed accrual, basis, sale and cost for both monthly reports."""
+        amount = Decimal(int(post.get("amount_minor") or 0)) / Decimal("100")
+        direction = -1 if amount < 0 else 1
+        return (
+            amount,
+            self._parse_payroll_decimal(post.get("base_amount")) * direction,
+            self._parse_payroll_decimal(post.get("sale_total")) * direction,
+            self._parse_payroll_decimal(post.get("cost_total")) * direction,
+        )
+
     def _apply_line_payroll_postings_to_report(
         self,
         cards: Sequence[Card | PayrollReadCard | SalaryLedgerCard],
@@ -3819,13 +3810,10 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         }
                     )
                 summary = summaries[employee_id]
-                amount = Decimal(int(posting.get("amount_minor") or 0)) / Decimal("100")
-                direction = Decimal("-1") if amount < 0 else Decimal("1")
-                base_amount = self._parse_payroll_decimal(posting.get("base_amount")) * direction
+                amount, base_amount, sale_total, cost_total = self._payroll_line_amounts(posting)
+                direction = -1 if amount < 0 else 1
                 closed_at = created_at.strftime("%d.%m.%Y %H:%M")
                 if posting.get("posting_type") == "material":
-                    sale_total = self._parse_payroll_decimal(posting.get("sale_total")) * direction
-                    cost_total = self._parse_payroll_decimal(posting.get("cost_total")) * direction
                     summary["materials_count"] += int(direction)
                     summary["materials_total"] += sale_total
                     summary["materials_cost_total"] += cost_total
@@ -3892,20 +3880,11 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                 detail_row["salary_amount"] += amount
         return material_rows
 
-    def _build_payroll_report(
+    def _payroll_report_order_accruals(
         self,
         cards: Sequence[Card | PayrollReadCard | SalaryLedgerCard],
-        employees: list[dict[str, Any]],
-        *,
-        shift_accruals: list[dict[str, Any]] | None = None,
-        repair_order_accruals: list[dict[str, Any]] | None = None,
-        month: str,
-        employee_id: str | None = None,
-    ) -> dict[str, list[dict[str, Any]]]:
-        selected_employee_id = normalize_text(employee_id, default="", limit=64)
-        month_key = month.replace("-", "")
-        period_start, period_end = self._payroll_month_bounds(month)
-        employees_by_id = {item["id"]: item for item in employees}
+        repair_order_accruals: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]]:
         report_order_accruals = self._legacy_overall_accruals_without_postings(
             cards, repair_order_accruals or []
         )
@@ -3935,6 +3914,23 @@ class CardServicePayrollMixin(CardServiceSalaryLedgerMixin):
                         "related_accrual_id": posting.get("related_posting_id") or "",
                     }
                 )
+        return report_order_accruals
+
+    def _build_payroll_report(
+        self,
+        cards: Sequence[Card | PayrollReadCard | SalaryLedgerCard],
+        employees: list[dict[str, Any]],
+        *,
+        shift_accruals: list[dict[str, Any]] | None = None,
+        repair_order_accruals: list[dict[str, Any]] | None = None,
+        month: str,
+        employee_id: str | None = None,
+    ) -> dict[str, list[dict[str, Any]]]:
+        selected_employee_id = normalize_text(employee_id, default="", limit=64)
+        month_key = month.replace("-", "")
+        period_start, period_end = self._payroll_month_bounds(month)
+        employees_by_id = {item["id"]: item for item in employees}
+        report_order_accruals = self._payroll_report_order_accruals(cards, repair_order_accruals)
 
         def empty_summary(employee: dict[str, Any]) -> dict[str, Any]:
             base_salary = self._parse_payroll_decimal(employee.get("base_salary", ""))

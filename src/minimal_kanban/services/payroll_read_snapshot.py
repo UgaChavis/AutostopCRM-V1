@@ -9,9 +9,10 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-from ..models import Card
+from ..models import Card, normalize_text, parse_business_datetime
 from ..repair_order import REPAIR_ORDER_STATUS_CLOSED, RepairOrder, RepairOrderRow
 from .bundle_copy import detach
 
@@ -42,6 +43,12 @@ class PayrollReadCard:
 
 
 @dataclass(frozen=True, slots=True)
+class SalaryReportLine:
+    snapshot: dict[str, Any]
+    posting: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class SalaryReportCard:
     id: str
     number: str
@@ -49,8 +56,8 @@ class SalaryReportCard:
     vehicle: str
     license_plate: str
     registration_plate: str
-    works: list[dict[str, Any]]
-    materials: list[dict[str, Any]]
+    works: list[SalaryReportLine]
+    materials: list[SalaryReportLine]
 
 
 @dataclass(frozen=True, slots=True)
@@ -190,11 +197,21 @@ def detach_salary_ledger_cards(
     return results
 
 
-def detach_salary_report_cards(cards: Iterable[Card]) -> list[SalaryReportCard]:
-    """Detach the orders and vehicle labels required by one monthly report."""
-    results = []
+def detach_salary_report_cards(
+    cards: Iterable[Card], *, employee_id: str, period_start: datetime, period_end: datetime
+) -> list[SalaryReportCard]:
+    """Keep the original bill details and group corrections by posting time."""
+    results: list[SalaryReportCard] = []
     for card in cards:
         order = card.repair_order
+        if any(p.get("kind") == "reversal" for p in order.payroll_postings):
+            results.extend(_corrected_order_rows(card, employee_id, period_start, period_end))
+            continue
+        if order.status != REPAIR_ORDER_STATUS_CLOSED:
+            continue
+        closed_at = parse_business_datetime(order.closed_at)
+        if closed_at is None or not period_start <= closed_at < period_end:
+            continue
         results.append(
             SalaryReportCard(
                 id=card.id,
@@ -203,11 +220,61 @@ def detach_salary_report_cards(cards: Iterable[Card]) -> list[SalaryReportCard]:
                 vehicle=order.vehicle or card.vehicle_display(),
                 license_plate=order.license_plate,
                 registration_plate=card.vehicle_profile.registration_plate,
-                works=_salary_rows_snapshot(order.works),
-                materials=_salary_rows_snapshot(order.materials),
+                works=[SalaryReportLine(row) for row in _salary_rows_snapshot(order.works)],
+                materials=[SalaryReportLine(row) for row in _salary_rows_snapshot(order.materials)],
             )
         )
     return results
+
+
+def _corrected_order_rows(
+    card: Card, employee_id: str, period_start: datetime, period_end: datetime
+) -> Iterable[SalaryReportCard]:
+    # Posting amounts are authoritative. Quantity and unit prices are only
+    # available in the immutable cycle, never infer them from the edited bill.
+    order = card.repair_order
+    groups: dict[tuple[str, datetime, str], list[dict[str, Any]]] = {}
+    for post in order.payroll_postings:
+        if (
+            post.get("posting_type") == "repair_order"
+            or normalize_text(post.get("employee_id"), default="", limit=64) != employee_id
+        ):
+            continue
+        instant = parse_business_datetime(post.get("created_at"))
+        if instant is None or not period_start <= instant < period_end:
+            continue
+        key = (post.get("cycle_id") or "", instant, post.get("kind") or "")
+        groups.setdefault(key, []).append(post)
+    if not groups:
+        return
+    snapshots = {c.get("id"): c.get("snapshot") or {} for c in order.cycles}
+    for (cycle_id, instant, _), posts in groups.items():
+        snapshot = snapshots.get(cycle_id) or {}
+        if not isinstance(snapshot, dict):
+            snapshot = {}
+        lines = {
+            (kind, row["id"]): row
+            for kind in ("work", "material")
+            for row in snapshot.get(kind + "s") or ()
+            if isinstance(row, dict) and row.get("id")
+        }
+        works: list[SalaryReportLine] = []
+        materials: list[SalaryReportLine] = []
+        for post in posts:
+            kind = post.get("posting_type") or "work"
+            row = lines.get((kind, post.get("row_id")), {})
+            target = materials if kind == "material" else works
+            target.append(SalaryReportLine(detach(row, {}), detach(post, {})))
+        yield SalaryReportCard(
+            id=card.id,
+            number=posts[0].get("repair_order_number") or order.number,
+            closed_at=instant.isoformat(),
+            vehicle=snapshot.get("vehicle") or order.vehicle or card.vehicle_display(),
+            license_plate=snapshot.get("license_plate") or order.license_plate,
+            registration_plate=card.vehicle_profile.registration_plate,
+            works=works,
+            materials=materials,
+        )
 
 
 def _salary_rows_snapshot(
