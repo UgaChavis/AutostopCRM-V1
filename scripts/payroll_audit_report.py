@@ -248,7 +248,10 @@ def _expected_work_salary(row: dict[str, Any]) -> Decimal | None:
 
 
 def _month_keys(months_back: int, *, reference: datetime | None = None) -> list[str]:
-    reference = reference or datetime.now()
+    if reference is None:
+        reference = datetime.now(business_timezone())
+    elif reference.tzinfo is not None:
+        reference = reference.astimezone(business_timezone())
     year = reference.year
     month = reference.month
     keys: list[str] = []

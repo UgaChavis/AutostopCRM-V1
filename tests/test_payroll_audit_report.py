@@ -64,6 +64,21 @@ def _ok(data: dict[str, object]) -> dict[str, object]:
 
 
 class PayrollAuditReportTests(unittest.TestCase):
+    @patch.dict("os.environ", {"AUTOSTOPCRM_BUSINESS_TIMEZONE": "Asia/Krasnoyarsk"})
+    def test_audit_uses_service_month_across_the_year_boundary(self) -> None:
+        module = load_payroll_audit_report_module()
+        instant = datetime.fromisoformat("2026-12-31T17:00:00+00:00")
+        expected = ["2027-01", "2026-12"]
+        with patch.object(module, "datetime") as clock:
+            clock.now.side_effect = lambda tz=None: (
+                instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+            )
+            self.assertEqual(module._month_keys(2), expected)
+        self.assertEqual(module._month_keys(2, reference=instant), expected)
+        self.assertEqual(
+            module._month_keys(2, reference=datetime(2026, 12, 31)), ["2026-12", "2026-11"]
+        )
+
     def test_build_payroll_audit_accepts_balanced_report_and_ledger(self) -> None:
         module = load_payroll_audit_report_module()
         employee = {"id": "emp-1", "name": "Иван Мастер"}
