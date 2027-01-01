@@ -1346,6 +1346,24 @@ class CardServiceClientsMixin(CardServiceClientSearchMixin):
             "vehicles",
         }
         result = {key: value for key, value in source_payload.items() if key in allowed}
+        # Check incoming fields before merging with a saved profile. Otherwise
+        # list(value) can turn a phone into individual characters or a dict into keys.
+        for field in ("phone", "email", "phones", "emails"):
+            value = result.get(field)
+            if value is None:
+                continue
+            multiple = field in ("phones", "emails")
+            if multiple:
+                valid = isinstance(value, list) and all(isinstance(item, str) for item in value)
+            else:
+                valid = isinstance(value, str)
+            if not valid:
+                expected = "список строк" if multiple else "строку"
+                self._fail(
+                    "validation_error",
+                    f"Для поля {field} передайте {expected}.",
+                    details={"field": field},
+                )
         vehicles = result.get("vehicles")
         seen_vehicle_ids: set[str] = set()
         for vehicle in vehicles if isinstance(vehicles, list) else [vehicles]:

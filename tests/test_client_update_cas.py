@@ -28,6 +28,33 @@ class ClientUpdateCasTests(CardServiceCase):
         )["client"]
         self.client_id = self.client["id"]
 
+    def test_invalid_contact_shapes_never_replace_a_profile_or_create_one(self):
+        before = self.state_file.read_bytes()
+        for field, value in (
+            ("phone", ["1001"]),
+            ("email", {"home": "a@example.test"}),
+            ("phones", "1001;1002"),
+            ("phones", [None, "1001"]),
+            ("phones", 123),
+            ("emails", "a@example.test,b@example.test"),
+            ("emails", {"work": "a@example.test"}),
+            ("emails", ["b@example.test", False]),
+        ):
+            for method, payload in (
+                (self.service.create_client, {"client": {"display_name": "OTHER", field: value}}),
+                (
+                    self.service.update_client,
+                    {"client_id": self.client_id, "patch": {field: value}},
+                ),
+            ):
+                with self.subTest(field=field, value=value, method=method.__name__):
+                    with self.assertRaises(ServiceError) as error:
+                        method(payload)
+                    self.assertEqual(error.exception.code, "validation_error")
+                    self.assertEqual(error.exception.status_code, 400)
+                    self.assertEqual(error.exception.details["field"], field)
+                    self.assertEqual(self.state_file.read_bytes(), before)
+
     def test_unchanged_patch_keeps_revision_and_does_not_save(self):
         before = self.state_file.read_bytes()
         version = self.client["updated_at"]
