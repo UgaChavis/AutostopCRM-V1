@@ -343,6 +343,7 @@ class PerfWorkflowsScriptTests(unittest.TestCase):
             self.assertEqual(len(state["cash_transactions"]), 1500)
 
     def test_browser_scale_preserves_smoke_entities_settings_and_columns(self) -> None:
+        from minimal_kanban.models import utc_now_iso
         from minimal_kanban.storage.json_store import JsonStore
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -352,7 +353,15 @@ class PerfWorkflowsScriptTests(unittest.TestCase):
             state["cards"] = [
                 {**state["cards"][0], "id": "smoke-card", "column": "smoke-column", "client_id": ""}
             ]
-            for key in ("clients", "events", "cashboxes", "cash_transactions"):
+            state["events"] = [
+                {
+                    **state["events"][0],
+                    "id": "smoke-event",
+                    "timestamp": utc_now_iso(),
+                    "card_id": "smoke-card",
+                }
+            ]
+            for key in ("clients", "cashboxes", "cash_transactions"):
                 state[key] = []
             state["settings"]["has_seen_onboarding"] = True
             state_file.write_text(json.dumps(state), encoding="utf-8")
@@ -368,6 +377,7 @@ class PerfWorkflowsScriptTests(unittest.TestCase):
             self.assertEqual(metadata["counts"]["clients"], 4000)
             self.assertEqual([column.id for column in bundle["columns"]], original_columns)
             self.assertEqual(bundle["cards"][0].id, "smoke-card")
+            self.assertTrue(any(event.id == "smoke-event" for event in bundle["events"]))
             self.assertTrue(bundle["settings"]["has_seen_onboarding"])
             self.assertTrue(all(card.column in original_columns for card in bundle["cards"]))
             self.assertEqual(metadata["payroll_counts"]["employees"], 24)
