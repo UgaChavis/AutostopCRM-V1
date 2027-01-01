@@ -395,37 +395,52 @@ class CardFilesBrowserTests(UiBrowserTestCase):
             f'#fileList .file-row__actions [data-preview-file="{attachment_id}"]'
         ).click()
 
-    def hold_previews(self) -> list:
-        held = []
+    def hold_previews(self):
+        pending = []
 
         def intercept(route):
             if route.request.resource_type == "fetch":
-                held.append((route, route.fetch()))
+                pending.append(route)
             else:
                 route.continue_()
 
         self.page.route("**/api/attachment?*", intercept)
-        return held
+
+        def select(attachment_id: str):
+            self.preview(attachment_id)
+            deadline = time.monotonic() + 5
+            while not pending and time.monotonic() < deadline:
+                self.page.wait_for_timeout(20)
+            self.assertEqual(len(pending), 1, "Expected one intercepted attachment request")
+            route = pending.pop()
+            self.assertIn(f"attachment_id={attachment_id}", route.request.url)
+            response = route.fetch()
+            self.assertTrue(response.ok)
+            return route, response
+
+        return select
+
+    def finish_preview(self, route, response=None) -> None:
+        event = "requestfailed" if response is None else "requestfinished"
+        with self.page.expect_event(event, predicate=lambda request: request == route.request):
+            if response is None:
+                route.abort("failed")
+            else:
+                route.fulfill(response=response)
+        self.page.evaluate("() => new Promise(requestAnimationFrame)")
 
     def test_reversed_preview_replies_keep_the_last_selected_image(self) -> None:
         card_id = self.create_card("Preview ownership")
         first_id = self.add_image(card_id, "preview-first.png")
         second_id = self.add_image(card_id, "preview-second.png")
         self.open_files(card_id)
-        held = self.hold_previews()
-        self.preview(first_id)
-        self.page.wait_for_timeout(80)
+        select = self.hold_previews()
+        first, first_response = select(first_id)
         self.page.locator("#filePreviewCloseButton").click()
-        self.preview(second_id)
-        self.page.wait_for_timeout(80)
-        self.assertEqual(len(held), 2)
-        route, response = held[1]
-        route.fulfill(response=response)
-        self.page.wait_for_function("state.filePreview.loading === false")
+        self.finish_preview(*select(second_id))
+        self.page.wait_for_function("state.filePreview.objectUrl && !state.filePreview.loading")
         self.assertEqual(self.page.evaluate("state.filePreview.attachmentId"), second_id)
-        route, response = held[0]
-        route.fulfill(response=response)
-        self.page.wait_for_timeout(100)
+        self.finish_preview(first, first_response)
         self.assertEqual(self.page.evaluate("state.filePreview.attachmentId"), second_id)
         self.assertEqual(self.page.locator("#filePreviewTitle").inner_text(), "PREVIEW-SECOND.PNG")
 
@@ -433,13 +448,10 @@ class CardFilesBrowserTests(UiBrowserTestCase):
         card_id = self.create_card("Closed preview ownership")
         attachment_id = self.add_image(card_id, "preview-closed.png")
         self.open_files(card_id)
-        held = self.hold_previews()
-        self.preview(attachment_id)
-        self.page.wait_for_timeout(80)
+        select = self.hold_previews()
+        route, response = select(attachment_id)
         self.page.locator("#filePreviewCloseButton").click()
-        route, response = held.pop()
-        route.fulfill(response=response)
-        self.page.wait_for_timeout(100)
+        self.finish_preview(route, response)
         self.assertEqual(self.page.evaluate("state.filePreview.attachmentId"), "")
         self.assertTrue(
             self.page.locator("#filePreviewPanel").evaluate("e=>e.classList.contains('hidden')")
@@ -450,16 +462,11 @@ class CardFilesBrowserTests(UiBrowserTestCase):
         first_id = self.add_image(card_id, "preview-error-first.png")
         second_id = self.add_image(card_id, "preview-error-second.png")
         self.open_files(card_id)
-        held = self.hold_previews()
-        self.preview(first_id)
-        self.page.wait_for_timeout(80)
+        select = self.hold_previews()
+        first, _ = select(first_id)
         self.page.locator("#filePreviewCloseButton").click()
-        self.preview(second_id)
-        self.page.wait_for_timeout(80)
-        route, response = held[1]
-        route.fulfill(response=response)
-        self.page.wait_for_function("!state.filePreview.loading")
-        held[0][0].abort("failed")
-        self.page.wait_for_timeout(100)
+        self.finish_preview(*select(second_id))
+        self.page.wait_for_function("state.filePreview.objectUrl && !state.filePreview.loading")
+        self.finish_preview(first)
         self.assertEqual(self.page.evaluate("state.filePreview.attachmentId"), second_id)
         self.assertEqual(self.page.evaluate("state.filePreview.error"), "")
