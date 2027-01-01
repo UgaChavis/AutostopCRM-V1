@@ -26,6 +26,7 @@ def functions(*names: str) -> str:
         "repairOrderPaymentPrefixUnchanged",
         "repairOrderExactMoney",
         "repairOrderNewPaymentRecorded",
+        "repairOrderPaymentToRemove",
     )
     for name in dict.fromkeys((*dependencies, *names)):
         declaration = re.search(
@@ -274,6 +275,23 @@ assert.equal(state.repairOrderPaymentVerificationPending,'A','repair-order close
 resetCardModalState();
 assert.equal(state.repairOrderPaymentVerificationPending,'A','card reset cleared per-card pending');
 assert.equal(repairOrderPaymentNeedsVerification('A'),true);
+""",
+        )
+
+    def test_legacy_removal_needs_a_unique_cash_link(self) -> None:
+        self.run_node(
+            self.payment_functions("deleteRepairOrderPayment"),
+            r"""
+const a={id:'prior',cash_transaction_id:'a'}, b={id:'prior',cash_transaction_id:'b'};
+assert.equal(repairOrderPaymentToRemove([a,b],'prior','a'),a);
+assert.equal(repairOrderPaymentToRemove([b,a],'prior','b'),b);
+for(const [payments,link] of [[[a,b],''],[[a,b],'other'],[[a,a],'a'],[[a,{id:'prior'}],'a'],[[b],'a']]) {
+  state.repairOrderPayments=payments;
+  await deleteRepairOrderPayment('prior',link);
+  assert.equal(state.repairOrderPayments,payments);
+  assert.equal(calls.length,0);
+  assert.match(statuses.at(-1).message,/однозначно/);
+}
 """,
         )
 

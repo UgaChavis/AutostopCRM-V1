@@ -376,7 +376,9 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("function renderMobileRepairOrderPayments(payments)", BOARD_WEB_APP_HTML)
         self.assertIn("function readMobileRepairOrderPayments()", BOARD_WEB_APP_HTML)
         self.assertIn("function addMobileRepairOrderPayment()", BOARD_WEB_APP_HTML)
-        self.assertIn("function removeMobileRepairOrderPayment(paymentId)", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "function removeMobileRepairOrderPayment(paymentId, transactionId)", BOARD_WEB_APP_HTML
+        )
         self.assertIn("payments: readMobileRepairOrderPayments()", BOARD_WEB_APP_HTML)
         self.assertIn("payment_method: repairOrderPaymentMethodFromPayments(", BOARD_WEB_APP_HTML)
         self.assertIn(".mobile-repair-order-payment-row", BOARD_WEB_APP_HTML)
@@ -3908,10 +3910,12 @@ class WebAssetsTests(unittest.TestCase):
         self.assertIn("const due = summary.cash_due;", BOARD_WEB_APP_HTML)
         self.assertIn("function openRepairOrderPaymentsModal()", BOARD_WEB_APP_HTML)
         self.assertIn("async function addRepairOrderPayment()", BOARD_WEB_APP_HTML)
-        self.assertIn("async function deleteRepairOrderPayment(paymentId)", BOARD_WEB_APP_HTML)
+        self.assertIn(
+            "async function deleteRepairOrderPayment(paymentId, transactionId)", BOARD_WEB_APP_HTML
+        )
         delete_payment_fragment = BOARD_WEB_APP_HTML[
             BOARD_WEB_APP_HTML.index(
-                "async function deleteRepairOrderPayment(paymentId)"
+                "async function deleteRepairOrderPayment(paymentId, transactionId)"
             ) : BOARD_WEB_APP_HTML.index("async function addRepairOrderPayment()")
         ]
         self.assertIn(

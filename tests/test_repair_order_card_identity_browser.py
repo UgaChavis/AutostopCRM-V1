@@ -332,6 +332,73 @@ class RepairOrderCardIdentityBrowserTests(UiBrowserTestCase):
     def test_desktop_payment_requires_exact_kopecks(self):
         self.check_payment_readback("subkopeck")
 
+    def duplicate_payment_order(self):
+        card = self.create_card("SYNTHETIC PRIOR PAYMENT IDS")
+        service = self.runtime.service
+        saved = service.update_repair_order(
+            {
+                "card_id": card,
+                "expected_updated_at": service.get_card({"card_id": card})["card"]["updated_at"],
+                "repair_order": {
+                    "payments": [
+                        {
+                            "id": note,
+                            "note": note,
+                            "amount": "17.35",
+                            "cashbox_id": self.runtime.cashbox_id,
+                        }
+                        for note in ("KEEP", "REMOVE")
+                    ]
+                },
+            }
+        )["repair_order"]["payments"]
+        with service._lock:
+            data = self.runtime.state_store.read_bundle()
+            order = next(c for c in data["cards"] if c.id == card).repair_order
+            for p in order.payments:
+                p.id = "prior"
+            self.runtime.state_store.write_bundle(**data)
+        return card, [p["cash_transaction_id"] for p in saved]
+
+    def assert_retained_payment(self, card, links):
+        order = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
+        self.assertEqual([p["note"] for p in order["payments"]], ["KEEP"])
+        self.assertEqual(order["payments"][0]["cash_transaction_id"], links[0])
+        tx = self.runtime.state_store.read_bundle()["cash_transactions"]
+        self.assertEqual([t.id for t in tx if t.id in links], [links[0]])
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
+    def test_desktop_removes_one_legacy_payment_by_cash_link(self):
+        card, links = self.duplicate_payment_order()
+        self.load_board()
+        self.open_card(card)
+        self.page.click("#repairOrderButton")
+        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.page.click("#repairOrderPaymentsButton")
+        self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
+        rows = self.page.locator(".repair-order-payment-row")
+        self.assertEqual(rows.count(), 2)
+        rows.filter(has_text="REMOVE").locator("[data-remove-repair-order-payment]").click()
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        self.assert_retained_payment(card, links)
+
+    def test_mobile_removes_one_legacy_payment_by_cash_link(self):
+        card, links = self.duplicate_payment_order()
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.click('[data-mobile-view="repair-orders"]')
+        self.page.click(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]')
+        self.page.wait_for_function(
+            "id=>state.mobileRepairOrderCardId===id && !state.mobileRepairOrderLoading", arg=card
+        )
+        self.page.click('[data-mobile-repair-order-tab="payments"]')
+        rows = self.page.locator("[data-mobile-repair-order-payment-row]")
+        self.assertEqual(rows.count(), 2)
+        rows.filter(has_text="REMOVE").locator("[data-mobile-repair-order-payment-remove]").click()
+        self.page.click("#mobileRepairOrderSaveButton")
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        self.assert_retained_payment(card, links)
+
     def test_reopen_accepts_real_payment_with_pending_verification(self):
         card = self.create_card("SYNTHETIC ORDER PAYMENT")
         self.runtime.service.get_repair_order({"card_id": card, "create_if_missing": True})

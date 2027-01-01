@@ -7355,7 +7355,19 @@
       setStatus('ОПЛАТА ДОБАВЛЕНА В ЧЕРНОВИК ЗН.', false);
     }
 
-    function removeMobileRepairOrderPayment(paymentId) {
+    function repairOrderPaymentToRemove(payments, paymentId, transactionId) {
+      // Only the cash link distinguishes duplicate IDs. The server needs unique IDs after removal.
+      const rows = payments.filter((item) => String(item?.id || '').trim() === paymentId);
+      if (rows.length === 1 && !transactionId) return rows[0];
+      if (transactionId && rows.length <= 2 && rows.every((row) => row.cash_transaction_id?.trim())) {
+        const selected = rows.filter((row) => row.cash_transaction_id === transactionId);
+        if (selected.length === 1) return selected[0];
+      }
+      setStatus('Не удалось однозначно выбрать оплату. Сверьте её с журналом кассы.', true);
+      return null;
+    }
+
+    function removeMobileRepairOrderPayment(paymentId, transactionId) {
       const normalizedPaymentId = String(paymentId || '').trim();
       if (!normalizedPaymentId) return;
       const savedOrder = state.mobileRepairOrderCard?.repair_order;
@@ -7364,7 +7376,10 @@
         setStatus('ПРЕЖНЮЮ ОПЛАТУ НЕЛЬЗЯ УДАЛИТЬ ВО ВРЕМЯ КОРРЕКТИРОВКИ.', true);
         return;
       }
-      renderMobileRepairOrderPayments(readMobileRepairOrderPayments().filter((item) => item.id !== normalizedPaymentId));
+      const payments = readMobileRepairOrderPayments();
+      const selected = repairOrderPaymentToRemove(payments, normalizedPaymentId, transactionId);
+      if (!selected) return;
+      renderMobileRepairOrderPayments(payments.filter((item) => item !== selected));
       renderMobileRepairOrderTotals();
     }
 
@@ -8080,7 +8095,9 @@
       }
       const paymentRemoveButton = target.closest('[data-mobile-repair-order-payment-remove]');
       if (paymentRemoveButton instanceof HTMLElement) {
-        removeMobileRepairOrderPayment(paymentRemoveButton.getAttribute('data-mobile-repair-order-payment-remove'));
+        const row = paymentRemoveButton.closest('[data-mobile-repair-order-payment-row]');
+        removeMobileRepairOrderPayment(paymentRemoveButton.getAttribute('data-mobile-repair-order-payment-remove'),
+          row?.getAttribute('data-mobile-repair-order-payment-cash-transaction-id'));
         return;
       }
       const addButton = target.closest('[data-mobile-repair-order-add-row]');
@@ -12520,7 +12537,8 @@
               + '<div class="repair-order-payment-row__subline">' + escapeHtml('Когда: ' + paidAt + ' | Кем: ' + actorName + ' | Касса: ' + cashboxName + ' | ' + paymentStatus + serviceHint) + '</div>'
             + '</div>'
             + '<div class="repair-order-payment-row__amount">' + escapeHtml(repairOrderFormatMoney(item?.amount ?? 0)) + '</div>'
-            + '<button class="btn btn--ghost repair-order-payment-row__remove" type="button" data-remove-repair-order-payment="' + escapeHtml(item.id) + '" aria-label="Удалить оплату"' + removeDisabled + '>&times;</button>'
+            + '<button class="btn btn--ghost repair-order-payment-row__remove" type="button" data-remove-repair-order-payment="' + escapeHtml(item.id) + '"'
+              + ' data-payment-transaction-id="' + escapeHtml(cashTransactionId) + '" aria-label="Удалить оплату"' + removeDisabled + '>&times;</button>'
             + '</div>';
         }).join('') : '<div class="cashboxes-empty">Оплат пока нет.</div>';
       }
@@ -12637,7 +12655,7 @@
       if (repairOrderWriteNeedsVerification(cardId)) state.repairOrderWriteVerificationPending = '';
     }
 
-    async function deleteRepairOrderPayment(paymentId) {
+    async function deleteRepairOrderPayment(paymentId, transactionId) {
       const normalizedPaymentId = String(paymentId || '').trim();
       if (!normalizedPaymentId) return;
       if (state.activeCard?.repair_order?.correction_active
@@ -12650,8 +12668,9 @@
         return;
       }
       const previousPayments = (state.repairOrderPayments || []).slice();
-      const nextPayments = previousPayments.filter((item) => String(item?.id || '').trim() !== normalizedPaymentId);
-      if (nextPayments.length === previousPayments.length) return;
+      const selected = repairOrderPaymentToRemove(previousPayments, normalizedPaymentId, transactionId);
+      if (!selected) return;
+      const nextPayments = previousPayments.filter((item) => item !== selected);
       const cardId = String(state.activeCard?.id || state.editingId || '').trim();
       const mutation = beginRepairOrderMutation(cardId);
       if (!mutation) return;
@@ -12682,13 +12701,14 @@
           : null;
         if (!readContext.isCurrent()) return;
         if (readback) applyRepairOrderCardUpdate(readback, readback.repair_order || {});
-        const confirmed = Boolean(readback) && !(readback.repair_order?.payments || [])
-          .some((item) => String(item?.id || '').trim() === normalizedPaymentId);
-        const knownUnchanged = Boolean(readback) && !confirmed;
-        if (!readback) {
+        const rows = readback?.repair_order?.payments;
+        const matches = (expected) => rows?.length === expected.length && repairOrderPaymentPrefixUnchanged(expected, rows);
+        const confirmed = matches(nextPayments);
+        const knownUnchanged = matches(previousPayments);
+        if (!confirmed && !knownUnchanged) {
           markRepairOrderPaymentVerificationPending(resolvedCardId || cardId);
           state.repairOrderPayments = previousPayments.map((item) => (
-            String(item?.id || '').trim() === normalizedPaymentId
+            item === selected
               ? { ...item, _saving: false, _uncertain: true }
               : item
           ));
@@ -12834,7 +12854,7 @@
       if (!(target instanceof HTMLElement)) return;
       const removeButton = target.closest('[data-remove-repair-order-payment]');
       if (!removeButton) return;
-      deleteRepairOrderPayment(removeButton.dataset.removeRepairOrderPayment);
+      deleteRepairOrderPayment(removeButton.dataset.removeRepairOrderPayment, removeButton.dataset.paymentTransactionId);
     }
 
     function handleRepairOrderPaymentsFormChange(event) {
