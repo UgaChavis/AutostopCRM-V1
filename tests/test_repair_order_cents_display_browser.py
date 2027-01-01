@@ -4,7 +4,7 @@ from tests.browser_ui_support import UiBrowserTestCase
 
 
 class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
-    def make_order(self):
+    def make_order(self, order=None):
         card = self.create_card("SYNTHETIC CENTS")
         self.runtime.service.update_repair_order(
             {
@@ -12,7 +12,8 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
                     "updated_at"
                 ],
                 "card_id": card,
-                "repair_order": {
+                "repair_order": order
+                or {
                     "works": [
                         {"name": "SYNTHETIC A", "quantity": "1", "price": "0.49"},
                         {"name": "SYNTHETIC B", "quantity": "1", "price": "1.50"},
@@ -24,12 +25,84 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
         )
         return card
 
+    def open_order_for_edit(self, card, *, mobile):
+        if mobile:
+            self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        if mobile:
+            self.page.locator('[data-mobile-view="repair-orders"]').click()
+            self.page.locator(
+                f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]'
+            ).click()
+            self.page.wait_for_function(
+                "id => state.mobileRepairOrderCardId === id && !state.mobileRepairOrderLoading",
+                arg=card,
+            )
+        else:
+            self.open_card(card)
+            self.page.click("#repairOrderButton")
+            self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+
+    def test_desktop_recalculates_edited_row_to_the_kopeck(self):
+        self.check_edited_row_totals(mobile=False)
+
+    def test_mobile_recalculates_edited_row_to_the_kopeck(self):
+        self.check_edited_row_totals(mobile=True)
+
+    def check_edited_row_totals(self, *, mobile):
+        card = self.make_order(
+            {
+                "works": [
+                    {"name": "A", "quantity": "1", "price": "0.49"},
+                    {"name": "B", "quantity": "1", "price": "1"},
+                    {"name": "C", "quantity": "0.5", "price": "1"},
+                    {"name": "D", "quantity": "0.5", "price": "1"},
+                    {"name": "E", "quantity": "1", "price": "2", "total": "2.01"},
+                    {"name": "F", "total": "3.25"},
+                ]
+            }
+        )
+        self.open_order_for_edit(card, mobile=mobile)
+        if mobile:
+            self.page.locator('[data-mobile-repair-order-tab="works"]').click()
+            rows = self.page.locator("#mobileRepairOrderWorks [data-mobile-repair-order-row]")
+            key, mark = "data-mobile-repair-row-field", "[data-mobile-repair-row-total]"
+        else:
+            rows = self.page.locator("#repairOrderWorksBody [data-repair-order-row]")
+            key, mark = "data-repair-order-cell", "[data-repair-order-row-total]"
+        edits = [
+            ("price", "0,50"),
+            ("quantity", "0.99"),
+            ("price", "2.01"),
+            ("price", "-2.01"),
+            ("name", "E2"),
+            ("name", "F2"),
+        ]
+        for index, (field, value) in enumerate(edits):
+            rows.nth(index).locator(f'[{key}="{field}"]').fill(value)
+        self.assertEqual(
+            rows.locator(mark).all_inner_texts(),
+            ["0,50 ₽", "0,99 ₽", "1,01 ₽", "-1,01 ₽", "2,01 ₽", "3,25 ₽"],
+        )
+        expected = ["0.5", "0.99", "1.01", "-1.01", "2.01", "3.25"]
+        if mobile:
+            self.assertEqual(
+                rows.locator('[data-mobile-repair-row-field="total"]').evaluate_all(
+                    "rows=>rows.map(el=>el.value)"
+                ),
+                expected,
+            )
+        self.page.click("#mobileRepairOrderSaveButton" if mobile else "#repairOrderSaveButton")
+        self.page.wait_for_function(
+            "!state.mobileRepairOrderSaving" if mobile else "!state.repairOrderSaveInFlight"
+        )
+        saved = self.runtime.service.get_repair_order({"card_id": card})["repair_order"]
+        self.assertEqual([row["total"] for row in saved["works"]], expected)
+        self.assertEqual(saved["subtotal_total"], "6.75")
+
     def test_desktop_load_recalculate_and_save(self):
         card = self.make_order()
-        self.load_board()
-        self.open_card(card)
-        self.page.click("#repairOrderButton")
-        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.open_order_for_edit(card, mobile=False)
         rows = self.page.locator("#repairOrderWorksBody [data-repair-order-row]")
         totals = rows.locator("[data-repair-order-row-total]")
         self.assertEqual(totals.all_inner_texts(), ["0,49 ₽", "1,50 ₽", "10 ₽"])
@@ -58,14 +131,7 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
 
     def test_mobile_load_recalculate_save_and_payment_render(self):
         card = self.make_order()
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        self.load_board()
-        self.page.locator('[data-mobile-view="repair-orders"]').click()
-        self.page.locator(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]').click()
-        self.page.wait_for_function(
-            "id => state.mobileRepairOrderCardId === id && !state.mobileRepairOrderLoading",
-            arg=card,
-        )
+        self.open_order_for_edit(card, mobile=True)
         self.page.locator('[data-mobile-repair-order-tab="works"]').click()
         rows = self.page.locator("#mobileRepairOrderWorks [data-mobile-repair-order-row]")
         totals = rows.locator("[data-mobile-repair-row-total]")
@@ -131,10 +197,7 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
 
     def test_desktop_keeps_original_cash_links_on_client_edit(self):
         card, payments = self.create_order_with_linked_payments()
-        self.load_board()
-        self.open_card(card)
-        self.page.click("#repairOrderButton")
-        self.page.wait_for_function("state.repairOrderWriteReady && !state.repairOrderLoading")
+        self.open_order_for_edit(card, mobile=False)
         self.page.click("#repairOrderPaymentsButton")
         self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
         shown = self.page.locator(".repair-order-payment-row__amount").all_inner_texts()
@@ -148,14 +211,7 @@ class RepairOrderCentsDisplayBrowserTests(UiBrowserTestCase):
 
     def test_mobile_keeps_original_cash_links_on_client_edit(self):
         card, payments = self.create_order_with_linked_payments()
-        self.page.set_viewport_size({"width": 390, "height": 844})
-        self.load_board()
-        self.page.locator('[data-mobile-view="repair-orders"]').click()
-        self.page.locator(f'#mobileRepairOrdersList [data-open-repair-order-card="{card}"]').click()
-        self.page.wait_for_function(
-            "id => state.mobileRepairOrderCardId === id && !state.mobileRepairOrderLoading",
-            arg=card,
-        )
+        self.open_order_for_edit(card, mobile=True)
         self.page.locator("#mobileRepairOrderClient").fill("SYNTHETIC EDIT")
         self.page.locator('[data-mobile-repair-order-tab="payments"]').click()
         shown = self.page.locator(".mobile-repair-order-payment-row__line strong").all_inner_texts()

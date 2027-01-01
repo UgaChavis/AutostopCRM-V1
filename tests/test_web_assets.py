@@ -3849,7 +3849,7 @@ class WebAssetsTests(unittest.TestCase):
         )
         self.assertIn("function repairOrderResolvedRowTotalValue(row)", BOARD_WEB_APP_HTML)
         self.assertIn(
-            "Math.abs(roundedFallback - computed) <= REPAIR_ORDER_ROW_TOTAL_ROUNDING_TOLERANCE",
+            "Math.abs(fallback - computed) <= REPAIR_ORDER_ROW_TOTAL_ROUNDING_TOLERANCE",
             BOARD_WEB_APP_HTML,
         )
         self.assertIn("function repairOrderSummaryValue(baseTotal, payments)", BOARD_WEB_APP_HTML)
@@ -4101,8 +4101,8 @@ class WebAssetsTests(unittest.TestCase):
             "const percentBase = Math.max(total - safeGuarantee - safeCostPrice, 0);",
             BOARD_WEB_APP_HTML,
         )
-        self.assertIn("defaultNewRowQuantity(event.target)", BOARD_WEB_APP_HTML)
-        self.assertIn("total: liveTotalValue,", BOARD_WEB_APP_HTML)
+        self.assertIn("updateRepairOrderRowAmounts(event.target)", BOARD_WEB_APP_HTML)
+        self.assertIn("total: row.dataset.repairOrderTotalRaw || '',", BOARD_WEB_APP_HTML)
 
     def test_repair_order_manual_form_does_not_expose_autofill(self) -> None:
         repair_order_modal_fragment = BOARD_WEB_APP_HTML[

@@ -8133,21 +8133,28 @@
       }
     }
 
-    function defaultNewRowQuantity(target) {
+    function updateRepairOrderRowAmounts(target) {
       if (!(target instanceof HTMLInputElement)) return;
-      const mobile = target.matches('[data-mobile-repair-row-field="price"]');
-      if (!mobile && !target.matches('[data-repair-order-cell="price"]')) return;
+      const field = target.dataset.mobileRepairRowField || target.dataset.repairOrderCell;
+      if (field !== 'quantity' && field !== 'price') return;
       const row = target.closest('[data-mobile-repair-order-row], [data-repair-order-row]');
-      if (!row || row.dataset.mobileRepairOrderRowId || row.dataset.repairOrderRowId) return;
+      if (!row) return;
       const quantity = row.querySelector('[data-mobile-repair-row-field="quantity"], [data-repair-order-cell="quantity"]');
-      const total = mobile ? row.querySelector('[data-mobile-repair-row-field="total"]')?.value : row.dataset.repairOrderTotalRaw;
-      if (quantity && !quantity.value.trim() && !String(total || '').trim() && repairOrderParseNumber(target.value) !== null) {
+      const price = row.querySelector('[data-mobile-repair-row-field="price"], [data-repair-order-cell="price"]');
+      const total = row.querySelector('[data-mobile-repair-row-field="total"]');
+      const isNew = !row.dataset.mobileRepairOrderRowId && !row.dataset.repairOrderRowId;
+      if (!quantity || !price || repairOrderParseNumber(price.value) === null) return;
+      if (isNew && field === 'price' && !quantity.value.trim() && !(total?.value ?? row.dataset.repairOrderTotalRaw ?? '').trim()) {
         quantity.value = '1';
       }
+      // A saved rounding adjustment belongs to the previous quantity and price.
+      if (repairOrderParseNumber(quantity.value) === null) return;
+      if (!total) delete row.dataset.repairOrderTotalRaw;
+      else if (total.value.trim()) total.value = repairOrderNumberToRaw(repairOrderRowMoney(quantity.value, price.value));
     }
 
     function handleMobileRepairOrderDetailInput(event) {
-      defaultNewRowQuantity(event?.target);
+      updateRepairOrderRowAmounts(event?.target);
       const target = event?.target;
       if (target === els.mobileRepairOrderStatusSelect && els.mobileRepairOrderStatus) {
         els.mobileRepairOrderStatus.textContent = repairOrderStatusLabel(els.mobileRepairOrderStatusSelect.value);
@@ -11542,22 +11549,38 @@
       return ['name', 'catalog_number', 'quantity', 'cost_price', 'price', 'total'].some((fieldName) => String(row?.[fieldName] ?? '').trim());
     }
 
-    function repairOrderResolvedRowTotalValue(row) {
-      const quantity = repairOrderParseNumber(row?.quantity);
-      const price = repairOrderParseNumber(row?.price);
-      const fallback = repairOrderParseNumber(row?.total);
-      const roundedFallback = fallback === null ? null : repairOrderRoundMoney(fallback);
-      if (quantity !== null && price !== null) {
-        const computed = repairOrderRoundMoney(quantity * price);
-        if (
-          roundedFallback !== null
-          && Math.abs(roundedFallback - computed) <= REPAIR_ORDER_ROW_TOTAL_ROUNDING_TOLERANCE
-        ) {
-          return roundedFallback;
-        }
-        return computed;
+    function repairOrderRowMoney(left, right) {
+      const a = repairOrderParseNumber(left);
+      const b = repairOrderParseNumber(right);
+      if (a === null || b === null) return null;
+      if (Number.isInteger(a) && Number.isInteger(b)) return a * b;
+      // Match RepairOrderRow.computed_total: multiply decimals, then round once, half away from zero.
+      let product = 1n;
+      let scale = 0;
+      for (const value of [left, right]) {
+        const raw = String(value).replace(/\s+/g, '');
+        const parts = raw.length <= 40 && raw.match(/^([+-]?\d*)(?:[.,](\d*))?(?:[eE]([+-]?\d+))?$/);
+        if (!parts || (!parts[2] && !/\d/.test(parts[1]))) return repairOrderRoundMoney(a * b);
+        const fraction = parts[2] || '';
+        product *= BigInt(parts[1] + fraction);
+        scale += fraction.length - Number(parts[3] || 0);
       }
-      return roundedFallback;
+      if (scale <= 2) return repairOrderRoundMoney(a * b);
+      // Two 40-character fields cannot reach half a kopeck beyond this scale.
+      if (scale > 82) return 0;
+      const divisor = 10n ** BigInt(scale - 2);
+      const half = (product < 0n ? -divisor : divisor) / 2n;
+      return Number((product + half) / divisor) / 100;
+    }
+
+    function repairOrderResolvedRowTotalValue(row) {
+      const computed = repairOrderRowMoney(row?.quantity, row?.price);
+      const fallback = repairOrderRowMoney(row?.total, 1);
+      if (computed === null) return fallback;
+      if (fallback !== null && Math.abs(fallback - computed) <= REPAIR_ORDER_ROW_TOTAL_ROUNDING_TOLERANCE) {
+        return fallback;
+      }
+      return computed;
     }
 
     function repairOrderRowsTotalValue(rows) {
@@ -12227,16 +12250,6 @@
         && executorSelect.value === executorSelect.dataset.originalId;
       const quantityValue = row.querySelector('[data-repair-order-cell="quantity"]')?.value;
       const priceValue = row.querySelector('[data-repair-order-cell="price"]')?.value;
-      const quantityParsed = repairOrderParseNumber(quantityValue);
-      const priceParsed = repairOrderParseNumber(priceValue);
-      const existingTotalRaw = row.dataset.repairOrderTotalRaw || '';
-      const liveTotalValue = quantityParsed !== null && priceParsed !== null
-        ? repairOrderNumberToRaw(repairOrderResolvedRowTotalValue({
-          quantity: repairOrderNumberToRaw(quantityParsed),
-          price: priceValue,
-          total: existingTotalRaw,
-        }))
-        : existingTotalRaw;
       return normalizeRepairOrderRow({
         id: row.dataset.repairOrderRowId || '',
         name: row.querySelector('[data-repair-order-cell="name"]')?.value,
@@ -12244,7 +12257,7 @@
         quantity: quantityValue,
         cost_price: row.querySelector('[data-repair-order-cell="cost_price"]')?.value,
         price: priceValue,
-        total: liveTotalValue,
+        total: row.dataset.repairOrderTotalRaw || '',
         executor_id: executorSelect instanceof HTMLSelectElement ? executorSelect.value : '',
         executor_name: originalExecutor || selectedOption?.hasAttribute('data-legacy') ? executorSelect.dataset.originalName : (executorSelect?.value ? (selectedOption?.dataset.fallbackName ?? selectedOption?.textContent) : ''),
         work_executor_id_snapshot: row.dataset.repairOrderWorkExecutorId || '',
@@ -17856,7 +17869,7 @@
     }
 
     function handleRepairOrderModalInput(event) {
-      defaultNewRowQuantity(event.target);
+      updateRepairOrderRowAmounts(event.target);
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (target === els.repairOrderDate || target === els.repairOrderOpenedAt) target.setCustomValidity('');
