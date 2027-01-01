@@ -376,6 +376,8 @@ def normalize_decimal_text(
 
 
 def normalize_client_type(value, *, default: ClientType = "person") -> ClientType:
+    if type(value) is str and value in VALID_CLIENT_TYPES:
+        return value
     raw = str(value or "").strip().lower()
     aliases = {
         "фл": "person",
@@ -424,6 +426,23 @@ def _normalize_card_description(value: Any) -> str:
 
 def normalize_entity_id(value) -> str:
     return normalize_text(value, default="", limit=128) or str(uuid.uuid4())
+
+
+def _profile_contacts(primary, values, normalize, normalize_all) -> list[str]:
+    # Stored single contacts repeat the primary value. Still check its
+    # canonical form and return a detached list, even for an empty profile.
+    if type(primary) is str and type(values) is list:
+        if not primary and not values:
+            return []
+        if (
+            primary
+            and len(values) == 1
+            and type(values[0]) is str
+            and values[0] == primary
+            and normalize(primary) == primary
+        ):
+            return [primary]
+    return normalize_all([normalize(primary), *list(values or [])])
 
 
 def normalize_client_phone(value) -> str:
@@ -581,7 +600,16 @@ class ClientVehicle:
 
     def source_metadata(self) -> dict[str, Any]:
         """Use VehicleProfile field names for provenance on both representations."""
-        return {name: deepcopy(getattr(self, name)) for name in CLIENT_VEHICLE_METADATA_FIELDS}
+        # Empty lists and maps are common and still need independent containers.
+        data = {}
+        for name in CLIENT_VEHICLE_METADATA_FIELDS:
+            value = getattr(self, name)
+            if type(value) in (list, dict) and not value:
+                value = value.copy()
+            elif type(value) not in (str, float):
+                value = deepcopy(value)
+            data[name] = value
+        return data
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1648,12 +1676,14 @@ class ClientProfile:
         self.first_name = normalize_text(self.first_name, default="", limit=CLIENT_NAME_LIMIT)
         self.middle_name = normalize_text(self.middle_name, default="", limit=CLIENT_NAME_LIMIT)
         self.display_name = normalize_text(self.display_name, default="", limit=CLIENT_FIELD_LIMIT)
-        self.phone = normalize_client_phone(self.phone)
-        self.phones = normalize_client_phones([self.phone, *list(self.phones or [])])
-        self.phone = self.phones[0] if self.phones else self.phone
-        self.email = normalize_client_email(self.email)
-        self.emails = normalize_client_emails([self.email, *list(self.emails or [])])
-        self.email = self.emails[0] if self.emails else self.email
+        self.phones = _profile_contacts(
+            self.phone, self.phones, normalize_client_phone, normalize_client_phones
+        )
+        self.phone = self.phones[0] if self.phones else ""
+        self.emails = _profile_contacts(
+            self.email, self.emails, normalize_client_email, normalize_client_emails
+        )
+        self.email = self.emails[0] if self.emails else ""
         self.comment = normalize_text(self.comment, default="", limit=CLIENT_NOTE_LIMIT)
         self.legal_name = normalize_text(self.legal_name, default="", limit=CLIENT_FIELD_LIMIT)
         self.short_name = normalize_text(self.short_name, default="", limit=CLIENT_FIELD_LIMIT)
@@ -1686,8 +1716,7 @@ class ClientProfile:
             for key in list(self.deleted_vehicle_keys or [])
             if normalize_text(key, default="", limit=256)
         ]
-        now_iso = utc_now_iso()
-        self.created_at = normalize_text(self.created_at, default=now_iso, limit=64)
+        self.created_at = normalize_text(self.created_at, limit=64) or utc_now_iso()
         self.updated_at = normalize_text(self.updated_at, default=self.created_at, limit=64)
 
     def full_name(self) -> str:
