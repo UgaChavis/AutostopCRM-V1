@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from decimal import Decimal
 
 from tests.browser_ui_support import UiBrowserTestCase
 
@@ -347,12 +348,30 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
         field.fill("1\u00a0234,56")
         self.assertTrue(button.is_enabled())
         rows = preview.locator(".cashbox-transfer-preview__row strong").all_text_contents()
-        self.assertEqual(rows[-1].replace("\u00a0", " "), "1 234,56 ₽")
+        target_id = self.page.evaluate("state.cashboxTransferDraft.targetId")
+        target_before = self.cashbox(target_id)["cashbox"]["statistics"]["balance_minor"]
+        shown_minor = [
+            Decimal("".join(text.removesuffix("₽").split()).replace(",", ".")) * 100
+            for text in rows
+        ]
+        self.assertEqual(
+            shown_minor,
+            [
+                self.balance_minor,
+                self.balance_minor - 123456,
+                target_before,
+                target_before + 123456,
+            ],
+        )
         button.click()
         self.page.wait_for_function("!state.cashboxMoneyRequest")
         self.assertEqual(self.writes.count("create_cashbox_transfer"), 1)
         box = self.cashbox(cashbox_id)
         self.assertEqual(box["cashbox"]["statistics"]["balance_minor"], self.balance_minor - 123456)
+        self.assertEqual(
+            self.cashbox(target_id)["cashbox"]["statistics"]["balance_minor"],
+            target_before + 123456,
+        )
 
     def test_invalid_income_and_expense_do_not_send_money_or_clear_draft(self) -> None:
         cashbox_id = self.open_cashbox()
@@ -396,6 +415,92 @@ class CashboxActionsBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("create_cash_transaction"), 1)
         box = self.cashbox(box_id)
         self.assertEqual(box["cashbox"]["statistics"]["balance_minor"], balance + 123456)
+
+    def test_income_id_alone_does_not_confirm_a_missing_movement(self) -> None:
+        box = self.open_cashbox()
+        self.fill_transaction()
+        path = "**/api/create_cash_transaction"
+        self.page.route(
+            path,
+            lambda route: route.fulfill(
+                status=200, json={"ok": True, "data": {"transaction": {"id": "other"}}}
+            ),
+        )
+        self.page.click("#cashboxIncomeButton")
+        self.finish_transaction()
+        self.assertEqual(self.page.input_value("#cashboxAmountInput"), "17.35")
+        self.assertEqual(len(self.cashbox(box)["transactions"]), self.transaction_count)
+        self.page.unroute(path)
+        self.page.click("#cashboxIncomeButton")
+        self.finish_transaction()
+        self.assertEqual(self.writes.count("create_cash_transaction"), 2)
+        self.assertEqual(len(self.cashbox(box)["transactions"]), self.transaction_count + 1)
+        self.assertEqual(self.page.input_value("#cashboxAmountInput"), "")
+
+    def test_wrong_expense_amount_does_not_confirm_or_repeat_a_committed_movement(
+        self,
+    ) -> None:
+        box = self.open_cashbox()
+        self.fill_transaction()
+
+        def wrong_amount(route):
+            response = route.fetch()
+            payload = response.json()
+            payload["data"]["transaction"]["amount_minor"] += 1
+            route.fulfill(response=response, json=payload)
+
+        self.page.route("**/api/create_cash_transaction", wrong_amount)
+        for _ in range(2):
+            self.page.click("#cashboxExpenseButton")
+            self.finish_transaction()
+            self.assertEqual(self.page.input_value("#cashboxAmountInput"), "17.35")
+        self.assertEqual(self.writes.count("create_cash_transaction"), 1)
+        self.assertEqual(len(self.cashbox(box)["transactions"]), self.transaction_count + 1)
+
+    def test_unpaired_transfer_receipt_preserves_draft_without_reposting(self) -> None:
+        box = self.open_transfer()
+
+        def wrong_peer(route):
+            response = route.fetch()
+            payload = response.json()
+            payload["data"]["target_transaction"]["related_transaction_id"] = "different"
+            route.fulfill(response=response, json=payload)
+
+        self.page.route("**/api/create_cashbox_transfer", wrong_peer)
+        for _ in range(2):
+            self.page.click("#cashboxTransferConfirmButton")
+            self.page.wait_for_function("!state.cashboxMoneyRequest")
+            self.assertTrue(self.page.is_visible("#cashboxTransferModal"))
+            self.assertEqual(self.page.input_value("#cashboxTransferAmountInput"), "17.35")
+        self.assertEqual(self.writes.count("create_cashbox_transfer"), 1)
+        self.assertEqual(len(self.cashbox(box)["transactions"]), self.transaction_count + 1)
+
+    def test_mobile_receipt_from_another_cashbox_keeps_input(self) -> None:
+        self.page.set_viewport_size({"width": 390, "height": 844})
+        self.load_board()
+        self.page.locator('[data-mobile-view="cashboxes"]').click()
+        box = self.runtime.cashbox_id
+        before = len(self.cashbox(box)["transactions"])
+        self.page.locator(f'[data-mobile-cashbox-id="{box}"]').click()
+        self.page.wait_for_function(
+            "!state.cashboxesLoadController && state.activeCashbox?.cashbox?.updated_at"
+        )
+        self.page.click("#mobileCashboxIncomeButton")
+        self.page.fill("#mobileCashboxAmountInput", "17.35")
+
+        def wrong_box(route):
+            response = route.fetch()
+            payload = response.json()
+            payload["data"]["transaction"]["cashbox_id"] = "another"
+            route.fulfill(response=response, json=payload)
+
+        self.page.route("**/api/create_cash_transaction", wrong_box)
+        self.page.click("#mobileCashboxSubmitButton")
+        self.page.wait_for_function("!state.cashboxMoneyRequest")
+        self.assertTrue(self.page.is_visible("#mobileCashboxSubmitButton"))
+        self.assertEqual(self.page.input_value("#mobileCashboxAmountInput"), "17.35")
+        self.assertEqual(self.writes.count("create_cash_transaction"), 1)
+        self.assertEqual(len(self.cashbox(box)["transactions"]), before + 1)
 
     def test_uncommitted_income_retry_keeps_the_original_native_revision_guard(self) -> None:
         cashbox_id = self.open_cashbox()

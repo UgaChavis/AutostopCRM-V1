@@ -134,7 +134,7 @@
         actor_name: state.actor,
         source: 'ui',
       }, {
-        receipt: (data) => data?.source_transaction?.id && data?.target_transaction?.id,
+        receipt: cashboxMovementReceipt,
         onSuccess: () => {
           closeCashboxTransferModal();
           setStatus('ПЕРЕМЕЩЕНИЕ СОХРАНЕНО.', false);

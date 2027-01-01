@@ -36,7 +36,7 @@
         actor_name: state.actor,
         source: 'ui',
       }, {
-        receipt: (data) => data?.transaction?.id,
+        receipt: cashboxMovementReceipt,
         onSuccess: () => {
           els.cashboxAmountInput.value = '';
           els.cashboxNoteInput.value = '';

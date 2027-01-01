@@ -34,6 +34,26 @@
         && (state.cashboxes || []).find((cashbox) => cashbox.id === id)?.updated_at === expected);
     }
 
+    function cashboxMovementReceipt(data, body) {
+      const amount = parsePaymentAmount(body.amount);
+      if (!amount) return false;
+      const matches = (row, summary, id, direction, previous) =>
+        typeof row?.id === 'string' && Boolean(row.id.trim())
+        && row.cashbox_id === id && row.direction === direction && row.amount_minor === amount.minor
+        && summary?.id === id && typeof summary.updated_at === 'string'
+        && Boolean(summary.updated_at.trim()) && summary.updated_at !== previous;
+      if (!body.to_cashbox_id) {
+        return matches(data?.transaction, data?.cashbox, body.cashbox_id, body.direction, body.expected_updated_at);
+      }
+      const source = data?.source_transaction;
+      const target = data?.target_transaction;
+      return matches(source, data?.from_cashbox, body.from_cashbox_id, 'expense', body.expected_from_updated_at)
+        && matches(target, data?.to_cashbox, body.to_cashbox_id, 'income', body.expected_to_updated_at)
+        && source.id !== target.id && source.related_transaction_id === target.id && target.related_transaction_id === source.id
+        && typeof source.transfer_group_id === 'string' && Boolean(source.transfer_group_id.trim())
+        && source.transfer_group_id === target.transfer_group_id;
+    }
+
     function applyCommittedCashboxView(data, body, sourceId) {
       const view = data?.cashbox_view;
       if (!cashboxViewHasPage(view, sourceId)) return false;
@@ -43,13 +63,8 @@
         || row.direction !== movement.direction
         || !currentCashboxSummary(data.from_cashbox || data.cashbox, view.detail.cashbox)) return false;
       if (body.to_cashbox_id) {
-        const target = data.target_transaction;
         const summary = view.cashboxes.find(box => box.id === body.to_cashbox_id);
-        if (!currentCashboxSummary(data.to_cashbox, summary) || target?.cashbox_id !== summary.id
-          || movement.related_transaction_id !== target.id || target.related_transaction_id !== movement.id
-          || !movement.transfer_group_id || movement.transfer_group_id !== target.transfer_group_id
-          || movement.direction !== 'expense' || target.direction !== 'income'
-          || movement.amount_minor !== target.amount_minor) return false;
+        if (!currentCashboxSummary(data.to_cashbox, summary)) return false;
       }
       state.cashboxes = view.cashboxes;
       state.cashboxesLoaded = true;
@@ -108,7 +123,7 @@
             const write = useView ? { ...checkpoint.body, include_cashbox_view: true } : checkpoint.body;
             const data = await api(path, { method: 'POST', body: write, signal: controller.signal });
             if (!ownsViewer() || state.cashboxMoneyRequest !== request) return false;
-            if (!receipt?.(data)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ РЕЗУЛЬТАТ ОПЕРАЦИИ.');
+            if (!receipt?.(data, checkpoint.body)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ РЕЗУЛЬТАТ ОПЕРАЦИИ.');
             checkpoint.confirmed = data;
             checkpoint.uncertain = false;
             abortCashboxesLoad();
@@ -183,7 +198,7 @@
         body = { from_cashbox_id: cashbox.id, to_cashbox_id: targetId, amount, note, actor_name: state.actor, source: 'ui' };
       }
       return runCashboxMoneyMutation(path, body, {
-        receipt: (data) => action === 'transfer' ? data?.source_transaction?.id && data?.target_transaction?.id : data?.transaction?.id,
+        receipt: cashboxMovementReceipt,
         onSuccess: () => {
           if (els.mobileCashboxAmountInput) els.mobileCashboxAmountInput.value = '';
           if (els.mobileCashboxNoteInput) els.mobileCashboxNoteInput.value = '';

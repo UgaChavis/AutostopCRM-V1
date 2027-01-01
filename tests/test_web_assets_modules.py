@@ -519,7 +519,15 @@ const document = {
   createElement(){return {remove(){this.removed=true;}};},
   head:{appendChild(script){scripts.push(script);}},
 };
-async function api(path, options){requests.push({path, options});return {transaction:{id:'receipt-'+requests.length}};}
+async function api(path, options){
+  requests.push({path, options});
+  const body=options.body;
+  return {
+    cashbox:{id:body.cashbox_id,updated_at:'v'+requests.length},
+    transaction:{id:'receipt-'+requests.length,cashbox_id:body.cashbox_id,
+      direction:body.direction,amount_minor:Number(body.amount)*100},
+  };
+}
 function abortCashboxesLoad(){}
 function setStatus(message, error){statuses.push({message, error});}
 function buildBoardModuleSharedContext(){return {
