@@ -62,7 +62,10 @@ function fixture() {
   });
   return {context,state,els,requests,statuses,renders,timers};
 }
-const reply = {transaction:{id:'receipt-a'},accrual:{id:'accrual-a'},employee:{id:'a'},employees:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],ledger:{balance_minor:0,balance_revision:'r2'}};
+const reply = {
+  transaction:{id:'receipt-a',employee_id:'a',cashbox_id:'cash',amount_minor:1000,direction:'expense',transaction_kind:'salary_payout'},
+  cashbox:{id:'cash',updated_at:'c2'},accrual:{id:'accrual-a',employee_id:'a',amount_minor:1000},
+  employee:{id:'a'},employees:[{id:'a',name:'Alice'},{id:'b',name:'Bob'}],ledger:{balance_minor:0,balance_revision:'r2'}};
 const deleteReply = {deleted:true,employee_id:'a',employees:[{id:'b',name:'Bob',updated_at:'v2'}]};
 const savedEmployee = {id:'a',name:'Alice',updated_at:'v2'};
 const saveReply = {employee:savedEmployee,created:false,employees:[savedEmployee,{id:'b',name:'Bob',updated_at:'v1'}]};
@@ -96,6 +99,7 @@ class PayrollAsyncContextTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         source = functions(
             "app_main_before_printing.js",
+            "parsePaymentAmount",
             "captureViewerRequestContext",
             "readCashboxOptions",
             "ensureRepairOrderPaymentCashboxes",

@@ -59,7 +59,30 @@
       feedback.hidden = !message;
     }
 
-    async function runEmployeeMoneyMutation(path, body, entityField, { dialog, receipt, reload, onSuccess } = {}) {
+    function employeeMoneyAmount(field, dialog) {
+      const payment = parsePaymentAmount(field?.value);
+      if (payment) return payment.amount;
+      const message = 'Введите сумму больше нуля. После запятой или точки допустимы одна или две цифры.';
+      setEmployeeMoneyFeedback(dialog, message);
+      setStatus(message.toUpperCase(), true);
+      field?.focus();
+      return '';
+    }
+
+    function employeeMoneyReceipt(data, body) {
+      const amount = parsePaymentAmount(body.amount);
+      const row = body.transaction_kind ? data?.transaction : data?.accrual;
+      if (!amount || data?.employee?.id !== body.employee_id || row?.employee_id !== body.employee_id
+          || typeof row.id !== 'string' || !row.id.trim() || row.amount_minor !== amount.minor) return false;
+      if (!body.transaction_kind) return true;
+      const cashbox = data.cashbox;
+      return row.transaction_kind === body.transaction_kind && row.direction === 'expense'
+        && row.cashbox_id === body.cashbox_id && cashbox?.id === body.cashbox_id
+        && typeof cashbox.updated_at === 'string' && Boolean(cashbox.updated_at.trim())
+        && cashbox.updated_at !== body.expected_cashbox_updated_at;
+    }
+
+    async function runEmployeeMoneyMutation(path, body, entityField, { dialog, reload, onSuccess } = {}) {
       if (state.employeeSalaryResetPending || state.employeeEditOperation) return false;
       const isCurrent = employeeAsyncContext('employeeMoneyMutationOperation', entityField, { singleFlight: true });
       if (!isCurrent) return false;
@@ -82,7 +105,7 @@
           try {
             const data = await api(path, { method: 'POST', body: checkpoint.body, signal: controller.signal });
             if (!isCurrent()) return false;
-            if (!receipt?.(data)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ РЕЗУЛЬТАТ ОПЕРАЦИИ.');
+            if (!employeeMoneyReceipt(data, checkpoint.body)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ РЕЗУЛЬТАТ ОПЕРАЦИИ.');
             checkpoint.confirmed = data;
             checkpoint.uncertain = false;
           } catch (error) {

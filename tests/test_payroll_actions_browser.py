@@ -270,13 +270,115 @@ class PayrollActionsBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("create_employee_shift_accrual"), 1)
         self.assertEqual(len(set(receipt_ids)), 1)
 
-    def test_lost_payout_reply_cannot_create_a_second_cash_receipt(self):
+    def open_payout(self):
         self.open_advance()
-        self.page.locator("#employeeSalaryAdvanceCancelButton").click()
-        self.page.locator("#employeeSalaryPayoutButton").click()
+        self.page.click("#employeeSalaryAdvanceCancelButton")
+        self.page.click("#employeeSalaryPayoutButton")
         self.page.locator("#employeeSalaryActionDialog:not([hidden])").wait_for()
-        self.page.locator("#employeeSalaryAmountInput").fill("17.35")
         self.page.locator("#employeeSalaryCashboxSelect").select_option(self.runtime.cashbox_id)
+
+    def assert_payment_input(self, name, dialog_name, operation, key):
+        field = self.page.locator("#employee" + name + "AmountInput")
+        dialog = self.page.locator("#employee" + dialog_name + "Dialog")
+        button = self.page.locator("#employee" + dialog_name + "ConfirmButton")
+        receipts = []
+
+        def capture(route):
+            response = route.fetch()
+            receipts.append(
+                (
+                    route.request.post_data_json["amount"],
+                    response.json()["data"][key]["amount_minor"],
+                )
+            )
+            route.fulfill(response=response)
+
+        self.page.route("**/api/" + operation, capture)
+        for bad in ("1e3", "1.234", "1 23", "0"):
+            field.fill(bad)
+            button.click()
+            self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+            self.assertNotIn(operation, self.writes)
+            self.assertEqual(field.input_value(), bad)
+            self.assertTrue(field.evaluate("el=>document.activeElement===el"))
+            self.assertTrue(dialog.get_by_role("alert").is_visible())
+        field.fill("1\u202f234,56")
+        field.press("Enter")
+        self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+        self.assertEqual(receipts, [("1234.56", 123456)])
+        self.assertTrue(dialog.is_hidden())
+        self.assertEqual(self.writes.count(operation), 1)
+
+    def test_advance_checks_amount_before_paying(self):
+        self.open_advance()
+        self.assert_payment_input(
+            "SalaryAdvance",
+            "SalaryAdvance",
+            "create_employee_salary_transaction",
+            "transaction",
+        )
+
+    def test_payout_checks_amount_before_paying(self):
+        self.open_payout()
+        self.assert_payment_input(
+            "Salary",
+            "SalaryAction",
+            "create_employee_salary_transaction",
+            "transaction",
+        )
+
+    def test_shift_checks_amount_before_accrual(self):
+        self.open_shift()
+        self.assert_payment_input(
+            "ShiftAccrual", "ShiftAccrual", "create_employee_shift_accrual", "accrual"
+        )
+
+    def assert_mismatched_receipt(self, name, operation, key, changed_field, wrong_value):
+        dialog = self.page.locator("#employee" + name + "Dialog")
+        confirm = self.page.locator("#employee" + name + "ConfirmButton")
+        field = self.page.locator("#employee" + name + "AmountInput")
+
+        def alter_reply(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            obj = response.json()
+            row = obj["data"][key]
+            self.assertNotEqual(row[changed_field], wrong_value)
+            row[changed_field] = wrong_value
+            route.fulfill(response=response, json=obj)
+
+        self.page.route("**/api/" + operation, alter_reply)
+        for _ in range(2):
+            confirm.click()
+            self.page.wait_for_function("!state.employeeMoneyMutationOperation")
+            self.assertTrue(dialog.is_visible())
+            self.assertEqual(field.input_value(), "17.35")
+            self.assertIn("не повторяйте", dialog.get_by_role("alert").inner_text().lower())
+            self.assertEqual(self.writes.count(operation), 1)
+
+    def test_advance_with_mismatched_amount_does_not_repeat_payment(self):
+        self.open_advance()
+        self.assert_mismatched_receipt(
+            "SalaryAdvance",
+            "create_employee_salary_transaction",
+            "transaction",
+            "amount_minor",
+            1700,
+        )
+
+    def test_shift_for_another_employee_does_not_repeat_accrual(self):
+        self.open_shift()
+        self.assert_mismatched_receipt(
+            "ShiftAccrual",
+            "create_employee_shift_accrual",
+            "accrual",
+            "employee_id",
+            "another-employee",
+        )
+
+    def test_lost_payout_reply_cannot_create_a_second_cash_receipt(self):
+        self.open_payout()
+        self.page.locator("#employeeSalaryAmountInput").fill("17.35")
 
         def lose_reply(route):
             self.assertEqual(route.fetch().status, 200)

@@ -1410,15 +1410,12 @@
       if (!requireEmployeesCashboxesAccess()) return;
       const employeeId = String(state.activeEmployeeSalaryId || '').trim();
       const kind = String(state.employeeSalaryActionKind || '').trim();
-      const amount = String(els.employeeSalaryAmountInput?.value || '').trim();
       if (!employeeId || !kind) {
         setStatus('СНАЧАЛА ВЫБЕРИТЕ СОТРУДНИКА.', true);
         return;
       }
-      if (!amount) {
-        setStatus('УКАЖИТЕ СУММУ.', true);
-        return;
-      }
+      const amount = employeeMoneyAmount(els.employeeSalaryAmountInput, els.employeeSalaryActionDialog);
+      if (!amount) return;
       const cashboxId = String(els.employeeSalaryCashboxSelect?.value || state.employeeSalaryCashboxId || '').trim();
       if (!cashboxId) {
         setStatus('ВЫБЕРИТЕ КАССУ ДЛЯ СПИСАНИЯ.', true);
@@ -1430,7 +1427,6 @@
         actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeSalaryId', {
         dialog: els.employeeSalaryActionDialog,
-        receipt: (data) => data?.transaction?.id,
         reload: (context) => refreshSalaryMoneyUi(employeeId, context),
         onSuccess: () => {
           state.employeeSalaryCashboxId = cashboxId;
@@ -1444,16 +1440,13 @@
     async function handleEmployeeSalaryAdvanceConfirm() {
       if (!requireEmployeesCashboxesAccess()) return;
       const employeeId = String(state.activeEmployeeSalaryId || '').trim();
-      const amount = String(els.employeeSalaryAdvanceAmountInput?.value || '').trim();
       const comment = String(els.employeeSalaryAdvanceCommentInput?.value || '').trim();
       if (!employeeId) {
         setStatus('СНАЧАЛА ВЫБЕРИТЕ СОТРУДНИКА.', true);
         return;
       }
-      if (!amount) {
-        setStatus('УКАЖИТЕ СУММУ.', true);
-        return;
-      }
+      const amount = employeeMoneyAmount(els.employeeSalaryAdvanceAmountInput, els.employeeSalaryAdvanceDialog);
+      if (!amount) return;
       const cashboxId = String(els.employeeSalaryAdvanceCashboxSelect?.value || state.employeeSalaryCashboxId || '').trim();
       if (!cashboxId) {
         setStatus('ВЫБЕРИТЕ КАССУ ДЛЯ СПИСАНИЯ.', true);
@@ -1465,7 +1458,6 @@
         note: comment ? ('Аванс: ' + comment) : '', actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeSalaryId', {
         dialog: els.employeeSalaryAdvanceDialog,
-        receipt: (data) => data?.transaction?.id,
         reload: (context) => refreshSalaryMoneyUi(employeeId, context),
         onSuccess: () => {
           state.employeeSalaryCashboxId = cashboxId;
@@ -1480,7 +1472,6 @@
     async function handleEmployeeShiftAccrualConfirm() {
       if (!requireEmployeesCashboxesAccess()) return;
       const employeeId = String(state.activeEmployeeId || '').trim();
-      const amount = String(els.employeeShiftAccrualAmountInput?.value || '').trim();
       if (!employeeId || state.employeeCreateMode) {
         setStatus('СНАЧАЛА ВЫБЕРИТЕ СОТРУДНИКА.', true);
         return;
@@ -1489,17 +1480,13 @@
         setStatus('СНАЧАЛА СОХРАНИТЕ ИЗМЕНЕНИЯ СОТРУДНИКА.', true);
         return;
       }
-      if (!amount) {
-        setStatus('УКАЖИТЕ СУММУ.', true);
-        els.employeeShiftAccrualAmountInput?.focus();
-        return;
-      }
+      const amount = employeeMoneyAmount(els.employeeShiftAccrualAmountInput, els.employeeShiftAccrualDialog);
+      if (!amount) return;
       return runEmployeeMoneyMutation('/api/create_employee_shift_accrual', {
         employee_id: employeeId, amount, note: 'Выплата за смены за текущую неделю',
         actor_name: state.actor, source: 'ui',
       }, 'activeEmployeeId', {
         dialog: els.employeeShiftAccrualDialog,
-        receipt: (data) => data?.accrual?.id,
         reload: (context) => refreshShiftMoneyUi(employeeId, context),
         onSuccess: () => {
           closeEmployeeShiftAccrualDialog();
