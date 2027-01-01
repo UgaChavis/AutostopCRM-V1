@@ -523,7 +523,7 @@ async function api(path, options){requests.push({path, options});return {transac
 function abortCashboxesLoad(){}
 function setStatus(message, error){statuses.push({message, error});}
 function buildBoardModuleSharedContext(){return {
-  abortCashboxesLoad, beginCashboxMoneyRequest,
+  abortCashboxesLoad, beginCashboxMoneyRequest, parsePaymentAmount,
   cashboxNotificationViewerGuard:()=>()=>true,operatorCanAccessEmployeesCashboxes:()=>true,
   cashboxViewHasPage:()=>false,
   cashboxExpenseNoteIsValid:note=>String(note).trim().length>=10,
@@ -532,7 +532,9 @@ function buildBoardModuleSharedContext(){return {
 function claimMobileMorePanelIntent(){return {};}
 function isModalOpen(){return false;}
 """
-            + functions("app_main_before_printing.js", "beginCashboxMoneyRequest")
+            + functions(
+                "app_main_before_printing.js", "beginCashboxMoneyRequest", "parsePaymentAmount"
+            )
             + loader
             + "\nconst moduleSource = "
             + json.dumps(module)

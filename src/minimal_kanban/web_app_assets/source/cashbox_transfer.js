@@ -37,7 +37,7 @@
 
     function cashboxTransferAmountMinor() {
       const amount = els.cashboxTransferAmountInput?.value ?? state.cashboxTransferDraft?.amount;
-      return parseCashboxAmount(amount)?.minor ?? null;
+      return parsePaymentAmount(amount)?.minor ?? null;
     }
 
     function renderCashboxTransferBalanceRow(label, amountMinor) {

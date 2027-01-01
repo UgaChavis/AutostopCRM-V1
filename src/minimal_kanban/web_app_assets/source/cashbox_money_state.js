@@ -1,20 +1,8 @@
     const cashboxMoneyCheckpoints = new Map();
     const cashboxAmountHint = 'Введите сумму цифрами, например 1 234,56.';
 
-    function parseCashboxAmount(value) {
-      // Preview and POST must agree. Never turn "1e3" into "13" by dropping letters.
-      const text = String(value ?? '').trim().replace(/[\u00a0\u202f]/g, ' ');
-      if (!/^(?:(?:\d+|\d{1,3}(?: \d{3})+)(?:[.,]\d{0,2})?|[.,]\d{1,2})$/.test(text)) return null;
-      const [rubles, fraction = ''] = text.replace(/ /g, '').split(/[.,]/);
-      const kopecks = fraction.padEnd(2, '0');
-      const minor = Number(rubles + kopecks);
-      if (!Number.isSafeInteger(minor) || minor <= 0) return null;
-      const amount = String(Number(rubles)) + (kopecks === '00' ? '' : '.' + kopecks);
-      return { amount, minor };
-    }
-
     function readCashboxAmount(field) {
-      const parsed = parseCashboxAmount(field?.value);
+      const parsed = parsePaymentAmount(field?.value);
       if (parsed) return parsed.amount;
       field?.focus({ preventScroll: true });
       setStatus(cashboxAmountHint, true);

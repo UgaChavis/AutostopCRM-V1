@@ -15,6 +15,7 @@ def functions(*names: str) -> str:
     chunks: list[str] = []
     dependencies = (
         "captureViewerRequestContext",
+        "parsePaymentAmount",
         "readCashboxOptions",
         "repairOrderWriteNeedsVerification",
         "repairOrderNeedsVerification",

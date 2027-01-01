@@ -113,6 +113,7 @@ _CASHBOX_OPS_SHARED_NAMES = (
     "cashboxViewHasPage",
     "currentCashboxSummary",
     "operatorCanAccessEmployeesCashboxes",
+    "parsePaymentAmount",
     "showCashboxPage",
     "cashboxFormatMinorAmount",
     "cashboxTransactionById",

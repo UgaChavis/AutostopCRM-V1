@@ -174,6 +174,32 @@ class MobileRepairOrderDraftBrowserTests(UiBrowserTestCase):
             self.page.locator("#mobileRepairOrderClient").input_value(), "SYNTHETIC PENDING"
         )
 
+    def test_invalid_payment_does_not_turn_into_a_different_draft(self):
+        card = self.prepare_order()
+        self.page.locator('[data-mobile-repair-order-tab="payments"]').click()
+        self.page.locator("#mobileRepairOrderPaymentCashbox").select_option(self.runtime.cashbox_id)
+        field = self.page.locator("#mobileRepairOrderPaymentAmount")
+        rows = self.page.locator("[data-mobile-repair-order-payment-row]")
+        for text in ("1e3", "12.345", "2 00", "15руб"):
+            field.fill(text)
+            self.page.locator("#mobileRepairOrderAddPaymentButton").click()
+            self.assertEqual(rows.count(), 0)
+            self.assertEqual(field.input_value(), text)
+        field.fill("1\u202f234,56")
+        self.page.locator("#mobileRepairOrderAddPaymentButton").click()
+        self.assertEqual(rows.count(), 1)
+        self.page.locator("#mobileRepairOrderSaveButton").click()
+        self.page.wait_for_function("!state.mobileRepairOrderSaving")
+        order = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
+        (payment,) = order["payments"]
+        self.assertEqual(payment["amount"], "1234.56")
+        transactions = self.runtime.state_store.read_bundle()["cash_transactions"]
+        linked = [
+            item.amount_minor for item in transactions if item.id == payment["cash_transaction_id"]
+        ]
+        self.assertEqual(linked, [123456])
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
     def test_rejected_payment_keeps_unsaved_fields_and_payment(self):
         self.prepare_order()
         before = len(self.runtime.state_store.read_bundle()["cash_transactions"])

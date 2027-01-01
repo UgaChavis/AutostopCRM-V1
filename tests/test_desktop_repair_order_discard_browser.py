@@ -297,6 +297,31 @@ class DesktopRepairOrderDiscardBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.page.locator("#repairOrderModal").is_visible())
         self.assertEqual(self.writes.count("add_repair_order_payment"), 0)
 
+    def test_invalid_payment_stays_in_the_field_until_corrected(self):
+        card, _ = self.open_order_list()
+        self.page.click("#repairOrderPaymentsButton")
+        self.page.locator("#repairOrderPaymentsModal.is-open").wait_for()
+        field = self.page.locator("#repairOrderPaymentAmount")
+        add = self.page.locator("#repairOrderPaymentAddButton")
+        for text in ("1e3", "12.345", "2 00", "15руб"):
+            field.fill(text)
+            add.click()
+            self.page.wait_for_function("!state.repairOrderMutationRequest")
+            self.assertEqual(field.input_value(), text)
+            self.assertNotIn("update_repair_order", self.writes)
+        field.fill("1\u00a0234,56")
+        add.click()
+        self.page.wait_for_function("!state.repairOrderMutationRequest")
+        order = self.runtime.service.get_card({"card_id": card})["card"]["repair_order"]
+        (payment,) = order["payments"]
+        self.assertEqual(payment["amount"], "1234.56")
+        transactions = self.runtime.state_store.read_bundle()["cash_transactions"]
+        linked = [
+            item.amount_minor for item in transactions if item.id == payment["cash_transaction_id"]
+        ]
+        self.assertEqual(linked, [123456])
+        self.assertEqual(self.writes.count("update_repair_order"), 1)
+
     def test_lost_payment_reply_clears_only_after_confirmed_readback(self):
         card, _ = self.open_order_list()
         self.page.click("#repairOrderPaymentsButton")
