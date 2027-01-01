@@ -24,6 +24,7 @@ from minimal_kanban.logging_setup import close_logger  # noqa: E402
 from minimal_kanban.services import board_watch  # noqa: E402
 from minimal_kanban.services import snapshot_service as snapshot_service_module  # noqa: E402
 from minimal_kanban.services.card_service import CardService  # noqa: E402
+from minimal_kanban.services.errors import ServiceError  # noqa: E402
 from minimal_kanban.services.snapshot_cache import (  # noqa: E402
     SNAPSHOT_CACHE_MAX_ENTRIES,
     PreparedSnapshotData,
@@ -384,6 +385,203 @@ class SnapshotCacheTests(unittest.TestCase):
         self.assertNotEqual(after["revision"], before["revision"])
         card = json.loads(self.state_file.read_bytes())["cards"][0]
         self.assertEqual((card["title"], card["column"]), ("After!", "inbox"))
+
+    def _external_title_change(self) -> tuple[JsonStore, Path]:
+        self._create_card(title="Before")
+        replacement = self.state_file.with_suffix(".external")
+        raw = self.state_file.read_bytes()
+        edited = raw.replace(b'"title":"Before"', b'"title":"After!"')
+        self.assertNotEqual(edited, raw)
+        replacement.write_bytes(edited)
+        return JsonStore(self.state_file, self.logger), replacement
+
+    def test_cold_read_does_not_cache_old_data_under_replacement_signature(self):
+        store, replacement = self._external_title_change()
+        normalize = store._normalize_clients
+
+        def replace_during_normalization(state):
+            result = normalize(state)
+            replacement.replace(self.state_file)
+            return result
+
+        with patch.object(store, "_normalize_clients", side_effect=replace_during_normalization):
+            bundle, signature = store.read_bundle_with_signature()
+        self.assertEqual(bundle["cards"][0].title, "Before")
+        self.assertNotEqual(signature, store._bundle_signature())
+        self.assertEqual(store.read_bundle()["cards"][0].title, "After!")
+        self.assertEqual(
+            JsonStore(self.state_file, self.logger).read_bundle()["cards"][0].title, "After!"
+        )
+
+    def test_feed_does_not_tag_old_projection_with_replacement_bytes(self):
+        store, replacement = self._external_title_change()
+        before = len(store.change_feed_store.raw_events_for_test())
+        read = json_store.read_bytes_limited
+
+        def replace_after_read(*args, **kwargs):
+            raw = read(*args, **kwargs)
+            if replacement.exists():
+                replacement.replace(self.state_file)
+            return raw
+
+        with patch.object(
+            json_store, "read_bytes_limited", side_effect=replace_after_read
+        ) as reads:
+            store.reconcile_change_feed()
+        self.assertEqual(reads.call_count, 1)
+        store.reconcile_change_feed()
+        self.assertEqual(len(store.change_feed_store.raw_events_for_test()), before + 1)
+        JsonStore(self.state_file, self.logger).reconcile_change_feed()
+        self.assertEqual(len(store.change_feed_store.raw_events_for_test()), before + 1)
+
+    def test_repair_does_not_overwrite_same_metadata_replacement(self):
+        store, replacement = self._external_title_change()
+        raw = self.state_file.read_bytes()
+        legacy = raw.replace(b'"column":"inbox"', b'"column":"bogus"')
+        self.assertNotEqual(raw, legacy)
+        self.state_file.write_bytes(legacy)
+        signature = store._state_signature()
+        normalize = store._normalize_clients
+
+        def replace_before_repair(state):
+            result = normalize(state)
+            if replacement.exists():
+                replacement.replace(self.state_file)
+            return result
+
+        with (
+            patch.object(json_store, "_SNAPSHOT_REQUIRES_FILE_LOCK", True),
+            patch.object(store, "_state_signature", return_value=signature),
+            patch.object(store, "_normalize_clients", side_effect=replace_before_repair),
+        ):
+            self.assertEqual(store.read_bundle()["cards"][0].title, "After!")
+        self.assertFalse(store.change_feed_store.has_pending_state_write())
+        self.assertEqual(store.read_bundle()["cards"][0].title, "After!")
+
+    def test_read_retries_a_repair_conflict_only_once(self):
+        store, replacement = self._external_title_change()
+        legacy = self.state_file.read_bytes().replace(b'"column":"inbox"', b'"column":"bogus"')
+        self.state_file.write_bytes(legacy)
+        normalize = store._normalize_clients
+
+        def replace_every_time(state):
+            result = normalize(state)
+            replacement.write_bytes(legacy)
+            replacement.replace(self.state_file)
+            return result
+
+        with (
+            patch.object(store, "_normalize_clients", side_effect=replace_every_time) as calls,
+            self.assertRaises(StateWriteConflictError),
+        ):
+            store.read_bundle()
+        self.assertEqual(calls.call_count, 2)
+        self.assertFalse(store.change_feed_store.has_pending_state_write())
+        self.assertEqual(self.state_file.read_bytes(), legacy)
+
+    def test_replacement_during_temp_write_preserves_external_state_and_aborts_outbox(self):
+        store, replacement = self._external_title_change()
+        service = CardService(store, self.logger)
+        store.read_bundle()
+        write = json_store.write_synced_temp_file
+
+        def replace_after_temp_write(*args, **kwargs):
+            write(*args, **kwargs)
+            replacement.replace(self.state_file)
+
+        with (
+            patch.object(
+                json_store, "write_synced_temp_file", side_effect=replace_after_temp_write
+            ),
+            self.assertRaises(ServiceError) as changed,
+        ):
+            service.create_client({"display_name": "Independent client"})
+        self.assertEqual(
+            (changed.exception.status_code, changed.exception.code), (409, "state_write_conflict")
+        )
+        self.assertFalse(store.change_feed_store.has_pending_state_write())
+        bundle = store.read_bundle()
+        self.assertEqual(bundle["cards"][0].title, "After!")
+        self.assertEqual(bundle["clients"], [])
+
+    def test_same_size_replacement_after_commit_cannot_poison_the_next_read(self):
+        self._create_card(title="Before")
+        store = JsonStore(self.state_file, self.logger)
+        service = CardService(store, self.logger)
+        store.read_bundle()
+        sync = json_store.sync_directory
+
+        def replace_after_sync(parent):
+            sync(parent)
+            raw = self.state_file.read_bytes()
+            edited = raw.replace(b'"title":"Before"', b'"title":"After!"')
+            self.assertNotEqual(edited, raw)
+            stat = self.state_file.stat()
+            self.state_file.write_bytes(edited)
+            os.utime(self.state_file, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+        with patch.object(json_store, "sync_directory", side_effect=replace_after_sync):
+            service.create_client({"display_name": "Just committed"})
+        self.assertTrue(store.change_feed_store.has_pending_state_write())
+        bundle = store.read_bundle()
+        self.assertEqual(bundle["cards"][0].title, "After!")
+        self.assertEqual([client.display_name for client in bundle["clients"]], ["Just committed"])
+        self.assertFalse(store.change_feed_store.has_pending_state_write())
+        count = len(store.change_feed_store.raw_events_for_test())
+        JsonStore(self.state_file, self.logger).reconcile_change_feed()
+        self.assertEqual(len(store.change_feed_store.raw_events_for_test()), count)
+
+    def test_corruption_backup_never_labels_a_valid_replacement_as_corrupt(self):
+        self._create_card(title="Valid")
+        store = JsonStore(self.state_file, self.logger)
+        raw = self.state_file.read_bytes()
+        signature = store._state_signature()
+        broken = raw[:-1] + b">"
+        for stage in ("read", "copy"):
+            with (
+                self.subTest(stage=stage),
+                patch.object(store, "_state_signature", return_value=signature),
+            ):
+                self.state_file.write_bytes(broken)
+                read = json_store.read_bytes_limited
+                copyfile = json_store.shutil.copyfile
+
+                def replace_after_read(*args, **kwargs):
+                    data = read(*args, **kwargs)
+                    if data == broken:
+                        self.state_file.write_bytes(raw)
+                    return data
+
+                def replace_before_copy(*args, **kwargs):
+                    self.state_file.write_bytes(raw)
+                    return copyfile(*args, **kwargs)
+
+                hook = (
+                    patch.object(json_store, "read_bytes_limited", side_effect=replace_after_read)
+                    if stage == "read"
+                    else patch.object(
+                        json_store.shutil, "copyfile", side_effect=replace_before_copy
+                    )
+                )
+                with hook:
+                    self.assertEqual(store.read_bundle()["cards"][0].title, "Valid")
+                self.assertEqual(self.state_file.read_bytes(), raw)
+                self.assertFalse(list(self.base_dir.glob("*.corrupted*.json")))
+                self.assertFalse(list(self.base_dir.glob(".*.tmp")))
+                store = JsonStore(self.state_file, self.logger)
+
+    def test_readback_failure_after_replace_preserves_a_single_committed_change(self):
+        self._create_card()
+        expected = []
+        for fault in (OSError("readback"), MemoryError()):
+            expected.append(type(fault).__name__)
+            with patch.object(json_store, "stream_matches_payload", side_effect=fault):
+                self.service.create_client({"display_name": expected[-1]})
+            self.assertTrue(self.store.change_feed_store.has_pending_state_write())
+            for store in (self.store, JsonStore(self.state_file, self.logger)):
+                clients = store.read_bundle()["clients"]
+                self.assertCountEqual([item.display_name for item in clients], expected)
+                self.assertFalse(store.change_feed_store.has_pending_state_write())
 
     def test_ctime_change_invalidates_bundle_and_board_cache(self) -> None:
         self._create_card(title="Before")

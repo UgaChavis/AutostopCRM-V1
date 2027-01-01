@@ -10,6 +10,29 @@ _COPY_CHUNK_BYTES = 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
 
 
+def files_have_same_content(left: Path, right: Path) -> bool:
+    try:
+        if left.stat().st_size != right.stat().st_size:
+            return False
+        with left.open("rb") as left_handle, right.open("rb") as right_handle:
+            while left_chunk := left_handle.read(1024 * 1024):
+                if left_chunk != right_handle.read(len(left_chunk)):
+                    return False
+            return right_handle.read(1) == b""
+    except OSError:
+        return False
+
+
+def stream_matches_payload(handle, payload: bytes) -> bool:
+    """Compare every byte through the pinned handle with bounded temporary memory."""
+    offset = 0
+    while chunk := handle.read(256 * 1024):
+        if not payload.startswith(chunk, offset):
+            return False
+        offset += len(chunk)
+    return offset == len(payload)
+
+
 def is_regular_file(path: Path) -> bool:
     try:
         if path.is_symlink():

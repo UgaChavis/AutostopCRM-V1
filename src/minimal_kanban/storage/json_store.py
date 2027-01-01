@@ -65,7 +65,13 @@ from .cashbox_receipts import (
 from .change_feed_projection import cached_crm_source_signatures
 from .change_feed_store import ChangeFeedPendingWriteError, ChangeFeedStore
 from .file_lock import ProcessFileLock
-from .limited_io import read_bytes_limited, sync_directory, write_synced_temp_file
+from .limited_io import (
+    files_have_same_content,
+    read_bytes_limited,
+    stream_matches_payload,
+    sync_directory,
+    write_synced_temp_file,
+)
 from .state_shape import validate_state_shape
 from .write_cache import sort_if_needed, trusted_versions, unversioned_rows
 
@@ -415,7 +421,7 @@ class JsonStore:
         self._cashbox_receipt_snapshot: CashboxReceiptState | None = None
         self._cashbox_references: tuple[CashboxReceiptVersion, tuple[CashBox, ...]] | None = None
         self._cashbox_handoff_lock = Lock()
-        self._pending_cashbox_state: tuple[CashboxReceiptVersion, dict] | None = None
+        self._pending_cashbox_state: tuple[CashboxReceiptVersion, dict, str] | None = None
         self._cashbox_receipt_source: tuple[CashboxReceiptVersion, dict] | None = None
         self._committed_state_digest: str | None = None
         self._change_feed_store = ChangeFeedStore(self._state_file.with_name("change_feed.sqlite3"))
@@ -501,11 +507,12 @@ class JsonStore:
         self._reconcile_change_feed_state_locked(state)
 
     def _reconcile_change_feed_state_locked(self, state: dict[str, Any]) -> None:
-        # Both disk reads and the cashbox handoff have already checked the
-        # depth of decoded JSON. Feed projection needs no copy of finite values.
+        # Disk and cashbox reads already checked JSON depth.
         if not _has_only_finite_json_values(state):
             state = _json_safe_state(state)
-        fingerprint = self._state_file_fingerprint()
+        fingerprint = self._validated_state_digest
+        if fingerprint is None:
+            raise FileNotFoundError("Файл состояния отсутствует.")
         if self._change_feed_store.has_pending_state_write():
             sync_directory(self._state_file.parent)
         self._change_feed_store.reconcile_state(
@@ -514,7 +521,7 @@ class JsonStore:
             state=state,
         )
         self._change_feed_initialized = True
-        self._change_feed_state_signature = self._state_signature()
+        self._change_feed_state_signature = self._validated_state_signature
         self._committed_state_digest = fingerprint
 
     def read_bundle(self) -> dict[str, Any]:
@@ -601,7 +608,7 @@ class JsonStore:
             receipt = None if full_state else self._cashbox_receipt_source
             for source in (receipt, self._pending_cashbox_state):
                 if source is not None and self._cashbox_receipt_state_matches(source[0]):
-                    return source
+                    return source[0], source[1]
             try:
                 version, raw = self._capture_cashbox_state_file()
             except (FileNotFoundError, ValueError) as exc:
@@ -614,8 +621,9 @@ class JsonStore:
         except (ValueError, TypeError, OverflowError, RecursionError) as exc:
             raise StateFileCorruptedError("Данные кассовых движений повреждены.") from exc
         # The next full reader can normalize these verified bytes under its normal locks.
+        digest = version.content_digest or hashlib.sha256(raw).hexdigest()
         with self._cashbox_handoff_lock:
-            self._pending_cashbox_state = (version, state)
+            self._pending_cashbox_state = (version, state, digest)
         return version, state
 
     def read_cashbox_receipt_state(self) -> CashboxReceiptState:
@@ -845,9 +853,14 @@ class JsonStore:
             state = self._read_state(preserve_corrupted=False)
         return build_repair_order_cards(self, state, detach_order_history=detach_order_history)
 
-    def read_bundle_with_signature(
-        self,
-    ) -> tuple[dict[str, Any], StateFileSignature | None]:
+    def read_bundle_with_signature(self) -> tuple[dict[str, Any], StateFileSignature | None]:
+        # Retry only the read and its automatic repairs. Business writes never replay.
+        try:
+            return self._read_bundle_once()
+        except StateWriteConflictError:
+            return self._read_bundle_once()
+
+    def _read_bundle_once(self) -> tuple[dict[str, Any], StateFileSignature | None]:
         started_at = time.perf_counter()
         with self._lock:
             with self._process_lock.acquire():
@@ -871,14 +884,14 @@ class JsonStore:
                         return self._read_cache_bundle, signature
                 if pending is not None and self._cashbox_receipt_state_matches(pending[0]):
                     state = pending[1]
-                    self._validated_state_signature = signature
-                    self._validated_state_digest = pending[0].content_digest
+                    self._validated_state_signature = pending[0].signature
+                    self._validated_state_digest = pending[2]
                 else:
                     state = self._read_state()
                 if (
                     pending is not None
                     or not self._change_feed_initialized
-                    or signature != self._change_feed_state_signature
+                    or self._validated_state_signature != self._change_feed_state_signature
                     or (
                         _SNAPSHOT_REQUIRES_FILE_LOCK
                         and self._validated_state_digest != self._committed_state_digest
@@ -934,7 +947,7 @@ class JsonStore:
                         "events": [event.to_dict() for event in events],
                         "settings": settings,
                     }
-                    self._write_state(state)
+                    self._write_state(state, expected_signature=self._validated_state_signature)
                 bundle = {
                     "columns": columns,
                     "cards": cards,
@@ -947,12 +960,9 @@ class JsonStore:
                     "events": events,
                     "settings": settings,
                 }
-                self._set_read_cache(bundle, self._state_signature(), state)
-                # Only a completely normalized generation can use the one-card
-                # projection. Legacy or externally replaced files still go through
-                # the full context path until they have been validated.
-                if self._read_cache_signature == self._validated_state_signature:
-                    self._cold_card_signature = self._read_cache_signature
+                # A later stat may describe a replacement, not the models we normalized.
+                self._set_read_cache(bundle, self._validated_state_signature, state)
+                self._cold_card_signature = self._read_cache_signature
                 self._log_slow_operation("read_bundle", started_at)
                 return bundle, self._bundle_signature(cached=True)
 
@@ -1052,7 +1062,9 @@ class JsonStore:
                 state = self._state_from_bundle(bundle)
                 state_conversion_ms = (time.perf_counter() - state_started_at) * 1000
                 record_timing("serialize", state_conversion_ms)
-                json_serialize_ms, write_ms = self._write_state(state)
+                json_serialize_ms, write_ms = self._write_state(
+                    state, expected_signature=expected_signature
+                )
                 self._set_read_cache(bundle, self._validated_state_signature, state)
                 self._cold_card_signature = self._validated_state_signature
                 total_ms = (time.perf_counter() - started_at) * 1000
@@ -1126,6 +1138,7 @@ class JsonStore:
                         already_safe=True,
                         fast_serializer=True,
                         trusted_safe=True,
+                        expected_signature=current_signature,
                     )
                 except Exception:
                     self._invalidate_read_cache()
@@ -1530,19 +1543,20 @@ class JsonStore:
         }
 
     def _read_state(self, *, preserve_corrupted: bool = True) -> dict:
-        if not self._state_file.exists():
+        signature = self._state_signature()
+        if signature is None:
             if not preserve_corrupted:
                 raise FileNotFoundError("Файл состояния отсутствует.")
+            self._validated_state_signature = self._validated_state_digest = None
             return deepcopy(DEFAULT_STATE)
+        digest = None
         try:
             raw = read_bytes_limited(
                 self._state_file, max_bytes=JSON_STORE_STATE_MAX_BYTES, label="state file"
             )
-            # A subsequent feed reconciliation can read different bytes despite
-            # unchanged Windows timestamps. Bind the cache to this exact input.
-            digest = None
-            if preserve_corrupted and _SNAPSHOT_REQUIRES_FILE_LOCK:
-                digest = hashlib.sha256(raw).hexdigest()
+            # Bind both the feed and the cache to these exact bytes. A second
+            # open during reconciliation could already read a different file.
+            digest = hashlib.sha256(raw).hexdigest() if preserve_corrupted else None
             text = raw.decode("utf-8")
             del raw
             payload = self._decode_state(text)
@@ -1554,8 +1568,12 @@ class JsonStore:
         except (json.JSONDecodeError, UnicodeDecodeError, ValueError, RecursionError):
             if not preserve_corrupted:
                 raise StateFileCorruptedError("Файл состояния поврежден.") from None
-            self._validated_state_signature = None
-            backup = self._preserve_corrupted_state()
+            self._validated_state_signature = self._validated_state_digest = None
+            if signature != self._state_signature() or (
+                digest is not None and not self._digest_matches(digest)
+            ):
+                raise StateWriteConflictError("File changed during validation.") from None
+            backup = self._preserve_corrupted_state(digest)
             self._log_warning(
                 "Файл состояния поврежден, резервная копия сохранена: %s",
                 backup.name,
@@ -1566,7 +1584,7 @@ class JsonStore:
         if preserve_corrupted:
             _validate_raw_financial_references(payload)
             _validate_cash_transaction_ids(payload)
-            self._validated_state_signature = self._state_signature()
+            self._validated_state_signature = signature
             self._validated_state_digest = digest
         return payload
 
@@ -1592,29 +1610,20 @@ class JsonStore:
                 return candidate
         return self._state_file.with_name(f"{stem}.corrupted-{time.time_ns()}.json")
 
-    @staticmethod
-    def _files_have_same_content(left: Path, right: Path) -> bool:
-        try:
-            if left.stat().st_size != right.stat().st_size:
-                return False
-            with left.open("rb") as left_handle, right.open("rb") as right_handle:
-                while left_chunk := left_handle.read(1024 * 1024):
-                    if left_chunk != right_handle.read(len(left_chunk)):
-                        return False
-                return right_handle.read(1) == b""
-        except OSError:
-            return False
-
-    def _preserve_corrupted_state(self) -> Path:
+    def _preserve_corrupted_state(self, digest: str | None) -> Path:
         stem = self._state_file.with_suffix("").name
         for candidate in sorted(self._state_file.parent.glob(f"{stem}.corrupted*.json")):
-            if candidate.is_file() and self._files_have_same_content(self._state_file, candidate):
+            if candidate.is_file() and files_have_same_content(self._state_file, candidate):
                 return candidate
 
         backup = self._corrupted_backup_path()
         temp_backup = backup.with_name(f".{backup.name}.{uuid4().hex}.tmp")
         try:
             shutil.copyfile(self._state_file, temp_backup)
+            if digest is not None:
+                with temp_backup.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                        raise StateWriteConflictError("File changed during corruption backup.")
             temp_backup.replace(backup)
         finally:
             temp_backup.unlink(missing_ok=True)
@@ -1629,9 +1638,15 @@ class JsonStore:
         trusted_safe: bool = False,
         preserve_posix_metadata: bool = False,
         require_directory_sync: bool = False,
+        expected_signature: StateFileSignature | None = None,
     ) -> tuple[float, float]:
         self._pending_committed_payload = None
         existing_signature = self._state_signature()
+        if expected_signature is not None and expected_signature[:5] != existing_signature:
+            raise StateWriteConflictError("File changed before saving.")
+        expected_digest = self._validated_state_digest
+        if expected_signature is not None and len(expected_signature) == 6:
+            expected_digest = expected_signature[5]
         if existing_signature is not None and existing_signature != self._validated_state_signature:
             self._read_state()
         serialize_started_at = time.perf_counter()
@@ -1713,6 +1728,12 @@ class JsonStore:
             write_synced_temp_file(
                 temp_file, payload, self._state_file if preserve_posix_metadata else None
             )
+            if existing_signature != self._state_signature() or (
+                _SNAPSHOT_REQUIRES_FILE_LOCK
+                and expected_signature is not None
+                and not self._digest_matches(expected_digest)
+            ):
+                raise StateWriteConflictError("File changed while preparing state.")
             temp_file.replace(self._state_file)
         except Exception:
             try:
@@ -1732,7 +1753,11 @@ class JsonStore:
         try:
             sync_directory(self._state_file.parent)
             written_signature = self._state_signature()
-        except OSError as exc:
+            if written_signature is not None:
+                with self._state_file.open("rb") as stream:
+                    if not stream_matches_payload(stream, payload):
+                        written_signature = None
+        except (OSError, MemoryError) as exc:
             if require_directory_sync:
                 # Offline migration must report a failed durability barrier.
                 self._change_feed_state_signature = self._validated_state_signature = None
@@ -1772,14 +1797,6 @@ class JsonStore:
         return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size
 
     _repair_order_file_signature = _state_signature
-
-    def _state_file_fingerprint(self) -> str:
-        payload = read_bytes_limited(
-            self._state_file,
-            max_bytes=JSON_STORE_STATE_MAX_BYTES,
-            label="state file",
-        )
-        return hashlib.sha256(payload).hexdigest()
 
     def _invalidate_read_cache(self) -> None:
         self._locked_search_snapshot = None

@@ -9,6 +9,8 @@ import sys
 from contextlib import contextmanager
 from ctypes import wintypes
 
+from .limited_io import stream_matches_payload as _matches_payload
+
 
 def _open_read_without_writers(path):
     """Open an existing file while denying write and delete sharing."""
@@ -64,16 +66,6 @@ class _VerifiedFile:
             )
         except OSError:
             return False
-
-
-def _matches_payload(handle, payload: bytes) -> bool:
-    """Compare every byte through the pinned handle with bounded temporary memory."""
-    offset = 0
-    while chunk := handle.read(256 * 1024):
-        if not payload.startswith(chunk, offset):
-            return False
-        offset += len(chunk)
-    return offset == len(payload)
 
 
 @contextmanager
