@@ -3484,16 +3484,25 @@
         <textarea id="stickyText" maxlength="1000" placeholder="Короткая заметка без лишнего шума."></textarea>
       </div>
       <div class="signal-grid">
-        <div class="signal-cell">
+        <label class="signal-cell">
           <span>ДНИ</span>
-          <input id="stickyDays" type="number" min="0" max="365" value="0">
-        </div>
-        <div class="signal-cell">
+          <input id="stickyDays" type="number" min="0" max="365" required value="0">
+        </label>
+        <label class="signal-cell">
           <span>ЧАСЫ</span>
-          <input id="stickyHours" type="number" min="0" max="23" value="4">
-        </div>
+          <input id="stickyHours" type="number" min="0" max="23" required value="4">
+        </label>
+        <label class="signal-cell">
+          <span>МИНУТЫ</span>
+          <input id="stickyMinutes" type="number" min="0" max="59" required value="0">
+        </label>
+        <label class="signal-cell">
+          <span>СЕКУНДЫ</span>
+          <input id="stickySeconds" type="number" min="0" max="59" required value="0">
+        </label>
       </div>
-      <div class="compact-note">Стикер появится на доске, после чего его можно двигать мышью.</div>
+      <div class="compact-note">При изменении срока отсчёт начнётся заново. Перетащите стикер за текст, чтобы переместить его.</div>
+      <div class="compact-note" id="stickyFeedback" role="alert"></div>
       <div class="dialog__foot">
         <button class="btn" data-close="sticky">ОТМЕНА</button>
         <button class="btn btn--accent" id="saveStickyButton">СОХРАНИТЬ</button>

@@ -4957,7 +4957,7 @@ class CardService(
             bundle = self._read_bundle_for_update("stickies")
             stickies = bundle["stickies"]
             events = bundle["events"]
-            sticky = self._find_sticky(stickies, payload.get("sticky_id"))
+            sticky = self._sticky_for_write(stickies, payload)
             actor_name, source = self._audit_identity(payload, default_source="api")
 
             changed = False
@@ -5027,7 +5027,7 @@ class CardService(
             bundle = self._read_bundle_for_update("stickies")
             stickies = bundle["stickies"]
             events = bundle["events"]
-            sticky = self._find_sticky(stickies, payload.get("sticky_id"))
+            sticky = self._sticky_for_write(stickies, payload)
             actor_name, source = self._audit_identity(payload, default_source="api")
             next_x = self._validated_sticky_position(payload.get("x"), field="x")
             next_y = self._validated_sticky_position(payload.get("y"), field="y")
@@ -5074,7 +5074,7 @@ class CardService(
             bundle = self._read_bundle_for_update("stickies")
             stickies = bundle["stickies"]
             events = bundle["events"]
-            sticky = self._find_sticky(stickies, payload.get("sticky_id"))
+            sticky = self._sticky_for_write(stickies, payload)
             actor_name, source = self._audit_identity(payload, default_source="api")
             stickies = [item for item in stickies if item.id != sticky.id]
             self._append_event(
@@ -6220,7 +6220,8 @@ class CardService(
             "not_found", "Карточка не найдена.", status_code=404, details={"card_id": card_id}
         )
 
-    def _find_sticky(self, stickies: list[StickyNote], sticky_id: str | None) -> StickyNote:
+    def _sticky_for_write(self, stickies: list[StickyNote], payload: dict) -> StickyNote:
+        sticky_id = payload.get("sticky_id")
         if not sticky_id:
             self._fail(
                 "validation_error", "Нужно передать sticky_id.", details={"field": "sticky_id"}
@@ -6232,6 +6233,16 @@ class CardService(
                 sticky.id == requested_id
                 or short_entity_id(sticky.id, prefix="S").upper() == requested_short_id
             ):
+                if (
+                    "expected_updated_at" in payload
+                    and payload["expected_updated_at"] != sticky.updated_at
+                ):
+                    self._fail(
+                        "sticky_update_conflict",
+                        "Стикер уже изменён. Сверьте новую версию на доске.",
+                        status_code=409,
+                        details={"sticky_id": sticky.id, "current_updated_at": sticky.updated_at},
+                    )
                 return sticky
         self._fail(
             "not_found", "Стикер не найден.", status_code=404, details={"sticky_id": sticky_id}

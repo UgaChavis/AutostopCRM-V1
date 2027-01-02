@@ -284,6 +284,16 @@ assert.equal(suppressions.length, 1);
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_employee_fields_are_bound_once_on_open_only_in_payroll(self) -> None:
+        payroll = BOARD_WEB_APP_MODULES[BOARD_WEB_APP_MODULE_MANIFEST["payroll"]]
+        self.assertNotIn("hydrateEmployeesUiRefs", BOARD_WEB_APP_JS)
+        self.assertEqual(payroll.count("function hydrateEmployeesUiRefs()"), 1)
+        self.assertEqual(payroll.count("hydrateEmployeesUiRefs();"), 1)
+        self.assertRegex(
+            payroll,
+            r"ensureEmployeesUi\(\);\s+hydrateEmployeesUiRefs\(\);\s+bindEmployeesUiEvents\(\);",
+        )
+
     def test_startup_javascript_stays_within_payload_budget(self) -> None:
         source = (
             ROOT / "src/minimal_kanban/web_app_assets/source/app_main_before_printing.js"

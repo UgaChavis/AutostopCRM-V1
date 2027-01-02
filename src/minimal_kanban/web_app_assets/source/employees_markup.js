@@ -176,3 +176,30 @@
           + '</div>'
       );
     }
+
+    function hydrateEmployeesUiRefs() {
+      for (const id of [
+        'employeesModal', 'employeeSalaryModal', 'employeeSalaryReconciliationPeriodModal',
+        'employeesList', 'employeesCardMode', 'employeesProfilePanel', 'employeeProfileConflict',
+        'employeesReportPanel', 'employeesReadOnlyNotice', 'employeesDetailsPanel',
+        'employeesReportShell', 'employeesMonthInput', 'employeeSalaryReconciliationPeriodMode',
+        'employeeSalaryReconciliationDaysInput', 'employeeSalaryReconciliationDaysField', 'employeeSalaryReconciliationDateFromInput',
+        'employeeSalaryReconciliationDateToInput', 'employeeSalaryReconciliationDateFromField', 'employeeSalaryReconciliationDateToField',
+        'employeeSalaryReconciliationPeriodTitle', 'employeeSalaryReconciliationOpenButton', 'employeeSalaryReconciliationCancelButton',
+        'employeesMeta', 'employeesReportMeta', 'employeesDetailsMeta',
+        'employeesDetailTable', 'employeesCreateButton', 'employeeNameInput',
+        'employeeMiddleNameInput', 'employeePositionInput', 'employeeSalaryModeInput',
+        'employeeBaseSalaryInput', 'employeeWorkPercentInput', 'employeeMaterialPercentInput',
+        'employeeRepairOrderPercentInput', 'employeeIncentivesList', 'employeeIncentiveAddChoices',
+        'employeeShiftAccrualButton', 'employeeShiftAccrualDialog', 'employeeShiftAccrualAmountInput',
+        'employeeShiftAccrualConfirmButton', 'employeeShiftAccrualCancelButton', 'employeeActiveInput',
+        'employeeSaveButton', 'employeeDeleteButton', 'employeeSalaryTitle',
+        'employeeSalaryBalance', 'employeeSalarySummary', 'employeeSalaryJournalMeta',
+        'employeeSalaryJournalTable', 'employeeSalaryResetButton', 'employeeSalaryPayoutButton',
+        'employeeSalaryAdvanceButton', 'employeeSalaryActionDialog', 'employeeSalaryActionTitle',
+        'employeeSalaryAmountInput', 'employeeSalaryCashboxSelect', 'employeeSalaryActionConfirmButton',
+        'employeeSalaryActionCancelButton', 'employeeSalaryAdvanceDialog', 'employeeSalaryAdvanceTitle',
+        'employeeSalaryAdvanceAmountInput', 'employeeSalaryAdvanceCashboxSelect', 'employeeSalaryAdvanceCommentInput',
+        'employeeSalaryAdvanceConfirmButton', 'employeeSalaryAdvanceCancelButton',
+      ]) els[id] = document.getElementById(id);
+    }

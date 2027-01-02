@@ -750,6 +750,9 @@
       stickyText: document.getElementById('stickyText'),
       stickyDays: document.getElementById('stickyDays'),
       stickyHours: document.getElementById('stickyHours'),
+      stickyMinutes: document.getElementById('stickyMinutes'),
+      stickySeconds: document.getElementById('stickySeconds'),
+      stickyFeedback: document.getElementById('stickyFeedback'),
       saveStickyButton: document.getElementById('saveStickyButton'),
       identityModal: document.getElementById('identityModal'),
       identityInput: document.getElementById('identityInput'),
@@ -1573,33 +1576,6 @@
       applyDescriptionFormat(format);
     }
 
-    function hydrateEmployeesUiRefs() {
-      for (const id of [
-        'employeesModal', 'employeeSalaryModal', 'employeeSalaryReconciliationPeriodModal',
-        'employeesList', 'employeesCardMode', 'employeesProfilePanel', 'employeeProfileConflict',
-        'employeesReportPanel', 'employeesReadOnlyNotice', 'employeesDetailsPanel',
-        'employeesReportShell', 'employeesMonthInput', 'employeeSalaryReconciliationPeriodMode',
-        'employeeSalaryReconciliationDaysInput', 'employeeSalaryReconciliationDaysField', 'employeeSalaryReconciliationDateFromInput',
-        'employeeSalaryReconciliationDateToInput', 'employeeSalaryReconciliationDateFromField', 'employeeSalaryReconciliationDateToField',
-        'employeeSalaryReconciliationPeriodTitle', 'employeeSalaryReconciliationOpenButton', 'employeeSalaryReconciliationCancelButton',
-        'employeesMeta', 'employeesReportMeta', 'employeesDetailsMeta',
-        'employeesDetailTable', 'employeesCreateButton', 'employeeNameInput',
-        'employeeMiddleNameInput', 'employeePositionInput', 'employeeSalaryModeInput',
-        'employeeBaseSalaryInput', 'employeeWorkPercentInput', 'employeeMaterialPercentInput',
-        'employeeRepairOrderPercentInput', 'employeeIncentivesList', 'employeeIncentiveAddChoices',
-        'employeeShiftAccrualButton', 'employeeShiftAccrualDialog', 'employeeShiftAccrualAmountInput',
-        'employeeShiftAccrualConfirmButton', 'employeeShiftAccrualCancelButton', 'employeeActiveInput',
-        'employeeSaveButton', 'employeeDeleteButton', 'employeeSalaryTitle',
-        'employeeSalaryBalance', 'employeeSalarySummary', 'employeeSalaryJournalMeta',
-        'employeeSalaryJournalTable', 'employeeSalaryResetButton', 'employeeSalaryPayoutButton',
-        'employeeSalaryAdvanceButton', 'employeeSalaryActionDialog', 'employeeSalaryActionTitle',
-        'employeeSalaryAmountInput', 'employeeSalaryCashboxSelect', 'employeeSalaryActionConfirmButton',
-        'employeeSalaryActionCancelButton', 'employeeSalaryAdvanceDialog', 'employeeSalaryAdvanceTitle',
-        'employeeSalaryAdvanceAmountInput', 'employeeSalaryAdvanceCashboxSelect', 'employeeSalaryAdvanceCommentInput',
-        'employeeSalaryAdvanceConfirmButton', 'employeeSalaryAdvanceCancelButton',
-      ]) els[id] = document.getElementById(id);
-    }
-
     function hydrateRepairOrderPaymentsUiRefs() {
       els.repairOrderPaymentsModal = document.getElementById('repairOrderPaymentsModal');
       els.repairOrderPaymentsMeta = document.getElementById('repairOrderPaymentsMeta');
@@ -2199,7 +2175,6 @@
 
     function bindEmployeesUiEvents() {
       if (state.employeesUiBound) return;
-      hydrateEmployeesUiRefs();
       els.employeesCreateButton?.addEventListener('click', addEmployeeFromForm);
       els.employeeSaveButton?.addEventListener('click', saveEmployee);
       els.employeeDeleteButton?.addEventListener('click', deleteEmployee);
@@ -9731,12 +9706,10 @@
     }
 
     function stickyDeadlineInput() {
-      return {
-        days: clampSignalPart('days', els.stickyDays.value),
-        hours: clampSignalPart('hours', els.stickyHours.value),
-        minutes: 0,
-        seconds: 0,
-      };
+      const fields = [els.stickyDays, els.stickyHours, els.stickyMinutes, els.stickySeconds];
+      if (!fields.every(input => input.reportValidity())) return null;
+      const [days, hours, minutes, seconds] = fields.map(input => input.valueAsNumber);
+      return { days, hours, minutes, seconds };
     }
 
     function durationToFull(total) {
@@ -9845,8 +9818,10 @@
       return Math.max(0, Math.round(finiteNumber(value) * normalizeBoardScale(scale)));
     }
 
-    function stickyDurationMarkup(sticky) {
-      return durationToMarkup(sticky.remaining_seconds ?? 0, true);
+    function stickyDeadlineText(sticky) {
+      const deadline = new Date(sticky.deadline_timestamp || '');
+      if (!Number.isFinite(deadline.getTime())) return timerRemainingText(sticky.remaining_seconds);
+      return 'До ' + currentRepairOrderDateTime(deadline) + ':' + String(deadline.getUTCSeconds()).padStart(2, '0');
     }
 
     function stickyToStyle(sticky) {
@@ -9872,10 +9847,10 @@
       const style = stickyToStyle(sticky);
       const expired = sticky.is_expired ? 'true' : 'false';
       const tone = style.toneClass;
-      return '<article class="sticky" data-sticky-id="' + escapeHtml(sticky.id) + '" data-expired="' + expired + '" data-opacity="' + tone + '" style="left:' + style.left + 'px; top:' + style.top + 'px; opacity:' + style.opacity + ';">' +
-        '<div class="sticky__head"><span class="sticky__pin">СТИКЕР</span><button class="sticky__close" type="button" data-delete-sticky="' + escapeHtml(sticky.id) + '" title="Удалить">?</button></div>' +
+      return '<article class="sticky" data-sticky-id="' + escapeHtml(sticky.id) + '" data-sticky-version="' + escapeHtml(sticky.updated_at) + '" data-expired="' + expired + '" data-opacity="' + tone + '" style="left:' + style.left + 'px; top:' + style.top + 'px; opacity:' + style.opacity + ';">' +
+        '<div class="sticky__head"><button type="button" class="sticky__pin" aria-label="Изменить стикер">ИЗМЕНИТЬ</button><button type="button" class="sticky__close" data-delete-sticky="' + escapeHtml(sticky.id) + '" aria-label="Удалить стикер" title="Удалить">×</button></div>' +
         '<div class="sticky__text">' + escapeHtml(sticky.text || 'ЗАМЕТКА') + '</div>' +
-        '<div class="sticky__meta"><span>' + stickyDurationMarkup(sticky) + '</span><span>TIME</span></div>' +
+        '<div class="sticky__meta">' + escapeHtml(stickyDeadlineText(sticky)) + '</div>' +
         '</article>';
     }
 
@@ -16394,12 +16369,17 @@
         openStickyModal();
         return true;
       }
-      const stickyCloseButton = target.closest('.sticky__close');
-      if (stickyCloseButton) {
-        await removeSticky(stickyCloseButton.closest('.sticky').dataset.stickyId);
+      const note = target.closest('.sticky');
+      if (note) {
+        const { stickyId, stickyVersion } = note.dataset;
+        if (target.closest('.sticky__close')) await removeSticky(stickyId, stickyVersion);
+        if (target.closest('.sticky__pin')) {
+          const sticky = state.snapshot?.stickies?.find(item => item.id === stickyId);
+          if (sticky && sticky.updated_at === stickyVersion) openStickyModal(sticky);
+          else setStatus('ОБНОВИТЕ ДОСКУ ПЕРЕД ИЗМЕНЕНИЕМ СТИКЕРА.', true);
+        }
         return true;
       }
-      if (target.closest('.sticky')) return true;
       const attachmentLink = target.closest('a[href*="/api/attachment"]');
       if (attachmentLink) {
         event.preventDefault();
@@ -17592,12 +17572,15 @@
       if (state.stickyMutationRequest?.editor) return false;
       state.stickyEditorGeneration = (state.stickyEditorGeneration || 0) + 1;
       const existing = sticky || null;
-      state.stickyDraft = existing;
+      state.stickyDraft = existing ? { ...existing } : null;
       els.stickyModalTitle.textContent = existing ? ('СТИКЕР / ' + String(existing.id).slice(0, 8).toUpperCase()) : 'НОВЫЙ СТИКЕР';
       els.stickyText.value = existing?.text || '';
-      const parts = secondsToParts(existing?.deadline_total_seconds ?? 4 * 3600);
-      els.stickyDays.value = parts.days ?? 0;
-      els.stickyHours.value = parts.hours ?? 4;
+      const total = existing?.deadline_total_seconds ?? 4 * 3600;
+      els.stickyDays.value = Math.floor(total / 86400);
+      els.stickyHours.value = Math.floor(total / 3600) % 24;
+      els.stickyMinutes.value = Math.floor(total / 60) % 60;
+      els.stickySeconds.value = total % 60;
+      els.stickyFeedback.textContent = '';
       pushModal('sticky', els.stickyModal);
       setTimeout(() => els.stickyText.focus(), 0);
     }
@@ -17689,17 +17672,31 @@
 
     async function saveSticky() {
       const payload = buildStickyPayload();
-      if (!payload.text) return setStatus('УКАЖИ ТЕКСТ СТИКЕРА.', true);
+      if (!payload.deadline) return;
+      if (!payload.text) {
+        els.stickyFeedback.textContent = 'Введите текст стикера.';
+        els.stickyText.focus();
+        return;
+      }
+      els.stickyFeedback.textContent = '';
       const context = beginStickyMutation({ editor: true });
       if (!context) return;
       let completed = false;
       try {
         const { sticky_id, text, deadline, x, y } = payload;
         const body = sticky_id ? { sticky_id, text, deadline } : { text, x, y, deadline };
-        const data = await persistStickyMutation(sticky_id ? '/api/update_sticky' : '/api/create_sticky', { ...body, actor_name: context.actorName, source: 'ui' }, context);
+        // Keep errors in this editor, including the first call while the module is still loading.
+        const version = state.stickyDraft?.updated_at;
+        const auxiliary = await ensureBoardModule('auxiliary');
+        if (!context.isCurrent()) return;
+        const data = await auxiliary.persistStickyMutation(sticky_id ? '/api/update_sticky' : '/api/create_sticky',
+          { ...body, actor_name: context.actorName, source: 'ui' }, context, version);
         completed = Boolean(data) && context.isCurrent();
       } catch (error) {
-        if (context.isCurrent()) setStatus(error.message, true);
+        if (context.isCurrent()) {
+          els.stickyFeedback.textContent = error.message;
+          setStatus(error.message, true);
+        }
       } finally {
         if (finishStickyMutation(context) && completed) {
           closeStickyModal();
@@ -17708,11 +17705,11 @@
       }
     }
 
-    async function removeSticky(stickyId) {
+    async function removeSticky(stickyId, version = state.snapshot?.stickies?.find(item => item.id === stickyId)?.updated_at) {
       const context = beginStickyMutation();
       if (!context) return;
       try {
-        const data = await persistStickyMutation('/api/delete_sticky', { sticky_id: stickyId, actor_name: context.actorName, source: 'ui' }, context);
+        const data = await persistStickyMutation('/api/delete_sticky', { sticky_id: stickyId, actor_name: context.actorName, source: 'ui' }, context, version);
         if (data && context.isCurrent()) setStatus('СТИКЕР УДАЛЕН.', false);
       } catch (error) {
         if (context.isCurrent()) setStatus(error.message, true);
@@ -17749,7 +17746,7 @@
       if (event.button !== 0) return;
       if (!(event.target instanceof HTMLElement)) return;
       const sticky = event.target.closest('.sticky');
-      if (!sticky || event.target.closest('.sticky__close')) return;
+      if (!sticky || event.target.closest('button')) return;
       const stickyId = sticky.dataset.stickyId;
       const current = (state.snapshot?.stickies || []).find((item) => item.id === stickyId);
       if (!current) return;
@@ -17757,6 +17754,7 @@
         active: true,
         pointerId: event.pointerId,
         stickyId,
+        version: sticky.dataset.stickyVersion,
         startX: finiteNonNegativeNumber(current.x),
         startY: finiteNonNegativeNumber(current.y),
         startClientX: event.clientX,
@@ -17809,7 +17807,8 @@
       const context = beginStickyMutation();
       if (!context) return;
       try {
-        await persistStickyMutation('/api/move_sticky', { sticky_id: drag.stickyId, x: nextX, y: nextY, actor_name: context.actorName, source: 'ui' }, context);
+        await persistStickyMutation('/api/move_sticky',
+          { sticky_id: drag.stickyId, x: nextX, y: nextY, actor_name: context.actorName, source: 'ui' }, context, drag.version);
       } catch (error) {
         if (context.isCurrent()) setStatus(error.message, true);
       } finally {

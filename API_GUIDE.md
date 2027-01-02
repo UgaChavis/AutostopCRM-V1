@@ -425,6 +425,11 @@ For cards and sticky notes, the combined duration of `days`, `hours`, `minutes`,
 `seconds` and `total_seconds` must be positive and at most 365 days (31,536,000 seconds).
 An out-of-range sum returns `validation_error` without saving the operation.
 
+When editing, moving or deleting a sticky note, pass its original `expected_updated_at` value
+from the `updated_at` field of the displayed note. A stale version returns HTTP 409
+with `sticky_update_conflict`. Read the board again before making another change.
+Older clients may omit the field.
+
 ## Clients And Vehicles
 
 Search or suggest before creating a client. Cards link by confirmed

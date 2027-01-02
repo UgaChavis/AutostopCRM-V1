@@ -41,7 +41,7 @@
       return checkpoint.data;
     }
 
-    async function persistStickyMutation(path, body, context) {
+    async function persistStickyMutation(path, body, context, version) {
       if (!context.isCurrent()) return null;
       const key = stickyWriteKey(body.sticky_id);
       const intent = JSON.stringify([path, body]);
@@ -63,10 +63,13 @@
         reuseConfirmed = false;
       }
       if (!checkpoint) {
+        if (body.sticky_id && !version) throw new Error('ОБНОВИТЕ ДОСКУ ПЕРЕД ИЗМЕНЕНИЕМ СТИКЕРА.');
         checkpoint = { path, body, intent, editorGeneration: state.stickyEditorGeneration, data: null };
         stickyWriteCheckpoints.set(key, checkpoint);
         try {
-          const data = await cardFilesApi(path, { method: 'POST', body });
+          // A saved reply changes the revision, but the same editor intent must reuse its receipt.
+          const payload = body.sticky_id ? { ...body, expected_updated_at: version } : body;
+          const data = await cardFilesApi(path, { method: 'POST', body: payload });
           if (!context.isCurrent()) return null;
           const expectedId = String(body.sticky_id || '');
           const resultId = String(data?.sticky?.id || '');
@@ -79,6 +82,21 @@
           if (!context.isCurrent()) return null;
           if (auxiliaryWriteRejected(error)) {
             forgetStickyWrite(checkpoint);
+            if (error.code === 'sticky_update_conflict' || error.status === 404) {
+              let refreshed = false;
+              try {
+                const snapshot = await api('/api/get_board_snapshot?compact=1&include_archive=0');
+                if (context.isCurrent()) refreshed = applyStickySnapshot(snapshot?.stickies);
+              } catch {
+                // Report the rejected change even when the follow-up read fails.
+              }
+              if (!context.isCurrent()) return null;
+              if (!refreshed) {
+                applyStickySnapshot(state.snapshot?.stickies);
+                const reason = error.code === 'sticky_update_conflict' ? 'Стикер уже изменён.' : 'Стикер не найден.';
+                throw new Error(reason + ' Не удалось обновить доску. Обновите её перед повтором.');
+              }
+            }
             throw error;
           }
           await readStickyWriteResult(checkpoint, context);

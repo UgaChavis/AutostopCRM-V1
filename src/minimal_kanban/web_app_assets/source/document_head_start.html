@@ -934,9 +934,23 @@
       color: rgba(24, 23, 15, 0.72);
     }
     .sticky__pin {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
+      border: 0;
+      padding: 3px 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: calc(12px * var(--board-scale));
+      font-weight: 700;
+      letter-spacing: inherit;
+      cursor: pointer;
+    }
+    .sticky__pin:hover, .sticky__pin:focus-visible { text-decoration: underline; }
+    #stickyModal .signal-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    #stickyModal .signal-cell span { font-size: 11px; }
+    #stickyFeedback:empty { display: none; }
+    #stickyFeedback:not(:empty) { color: var(--warn); font-size: 12px; line-height: 1.4; }
+    @media (max-width: 480px) {
+      #stickyModal .signal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     .sticky__text {
         font-family: var(--mono);
@@ -955,10 +969,9 @@
       gap: 8px;
       align-items: center;
       font-family: var(--mono);
-      font-size: calc(10px * var(--board-scale));
-      letter-spacing: 0.05em;
-      text-transform: uppercase;
-      color: rgba(24, 23, 15, 0.7);
+      font-size: calc(12px * var(--board-scale));
+      font-weight: 700;
+      color: #1b180f;
     }
     .sticky__close {
       border: 1px solid rgba(24, 23, 15, 0.28);
@@ -970,7 +983,7 @@
       display: grid;
       place-items: center;
       font-family: var(--mono);
-      font-size: calc(10px * var(--board-scale));
+      font-size: calc(15px * var(--board-scale));
       cursor: pointer;
     }
     .sticky__close:hover { background: rgba(255,255,255,0.32); }

@@ -940,10 +940,11 @@ const state={
 };
 const els={
   stickyModal:{querySelectorAll(){return [els.stickyText,els.stickyDays,els.stickyHours,els.saveStickyButton];}},stickyModalTitle:{textContent:''},stickyText:{value:'',disabled:false,focus(){}},
-  stickyDays:{value:0,disabled:false},stickyHours:{value:4,disabled:false},saveStickyButton:{disabled:false},
+  stickyDays:{value:0,disabled:false},stickyHours:{value:4,disabled:false},stickyMinutes:{},stickySeconds:{},stickyFeedback:{},saveStickyButton:{disabled:false},
 };
 function api(path,options){const task=deferred();calls.push({path,options,...task});return task.promise;}
 function secondsToParts(total){return {days:Math.floor(total/86400),hours:Math.floor((total%86400)/3600)};}
+async function ensureBoardModule(name){assert.equal(name,'auxiliary');return {persistStickyMutation};}
 function stickyPayload(){return {text:String(els.stickyText.value||'').trim(),deadline:stickyDeadlineInput()};}
 function stickyDeadlineInput(){return {days:Number(els.stickyDays.value),hours:Number(els.stickyHours.value)};}
 function getStickyComposerPlacement(){return {x:10,y:20};}
@@ -962,7 +963,7 @@ function setStatus(message,isError){statuses.push({message,isError});}
             + """
 (async()=>{
   openStickyModal();els.stickyText.value='new sticky';
-  const first=saveSticky(),duplicate=saveSticky();
+  const first=saveSticky(),duplicate=saveSticky();await Promise.resolve();
   assert.equal(calls.length,1,'double click issued two create writes');
   assert.equal(calls[0].path,'/api/create_sticky');
   assert.equal(calls[0].options.body.actor_name,'actor-A');
@@ -970,10 +971,11 @@ function setStatus(message,isError){statuses.push({message,isError});}
   await Promise.all([first,duplicate]);
   assert.equal(modalOpen,false);assert.equal(statuses.length,1);
 
-  openStickyModal({id:'sticky-A',text:'A',x:1,y:2,deadline_total_seconds:3600});
+  openStickyModal({id:'sticky-A',updated_at:'rev-A',text:'A',x:1,y:2,deadline_total_seconds:3600});
   els.stickyText.value='edit A';
-  const staleEdit=saveSticky();
+  const staleEdit=saveSticky();await Promise.resolve();
   assert.equal(calls[1].path,'/api/update_sticky');assert.equal(calls[1].options.body.sticky_id,'sticky-A');
+  assert.equal(calls[1].options.body.expected_updated_at,'rev-A');
   assert.equal(closeStickyModal(),false,'pending editor was closed');
   state.viewerStateGeneration++;state.operatorSessionToken='session-B';state.actor='actor-B';
   state.stickyMutationRequest.release();state.stickyMutationRequest=null;

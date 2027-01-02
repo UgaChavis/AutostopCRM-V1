@@ -7,6 +7,34 @@ from minimal_kanban.services.card_service import ServiceError
 
 
 class CardServiceStickyNotesTests(CardServiceCase):
+    def test_stale_sticky_revisions_never_change_the_note_or_its_history(self) -> None:
+        sticky = self.service.create_sticky(
+            {"text": "Old", "x": 2, "y": 3, "deadline": {"hours": 1}}
+        )["sticky"]
+        observed = {"sticky_id": sticky["short_id"], "expected_updated_at": sticky["updated_at"]}
+        fresh = self.service.update_sticky({**observed, "text": "New"})["sticky"]
+        snapshot = self.store.read_bundle()
+        for action, fields in [
+            (self.service.update_sticky, {"text": "Old", "deadline": {"hours": 2}}),
+            (self.service.move_sticky, {"x": 5, "y": 6}),
+            (self.service.delete_sticky, {}),
+        ]:
+            with self.subTest(action=action.__name__):
+                with self.assertRaises(ServiceError) as failure:
+                    action({**observed, **fields})
+                self.assertEqual(failure.exception.code, "sticky_update_conflict")
+                self.assertEqual(failure.exception.status_code, 409)
+                current = self.store.read_bundle()
+                self.assertEqual(current["stickies"], snapshot["stickies"])
+                self.assertEqual(current["events"], snapshot["events"])
+        moved = self.service.move_sticky(
+            {**observed, "x": 5, "y": 6, "expected_updated_at": fresh["updated_at"]}
+        )["sticky"]
+        result = self.service.delete_sticky(
+            {**observed, "expected_updated_at": moved["updated_at"]}
+        )
+        self.assertTrue(result["deleted"])
+
     def test_sticky_notes_are_created_moved_updated_and_deleted(self) -> None:
         created = self.service.create_sticky(
             {
