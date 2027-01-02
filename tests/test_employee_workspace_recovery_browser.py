@@ -48,13 +48,22 @@ class EmployeeWorkspaceRecoveryBrowserTests(UiBrowserTestCase):
         held.pop().abort("failed")
 
     def test_lost_reset_reply_reads_the_current_ledger_before_another_action(self):
+        self.check_uncertain_balance_reset(None)
+
+    def test_rate_limit_after_balance_reset_refreshes_the_ledger(self):
+        self.check_uncertain_balance_reset(429)
+
+    def check_uncertain_balance_reset(self, status):
         self.open_reset()
         ledger_reads = []
 
         def lose_reply(route):
             response = route.fetch()
             self.assertEqual(response.status, 200)
-            route.abort("failed")
+            if status is None:
+                route.abort("failed")
+            else:
+                route.fulfill(status=status, json={"ok": False, "error": {"message": "Lost reply"}})
 
         self.page.route("**/api/reset_employee_salary_balance", lose_reply)
         self.page.on(

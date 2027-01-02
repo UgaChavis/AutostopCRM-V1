@@ -230,12 +230,21 @@ class EmployeeDeleteRecoveryBrowserTests(UiBrowserTestCase):
         release()
 
     def test_lost_confirmed_delete_reply_reconciles_the_known_employee_id(self):
+        self.check_uncertain_employee_deletion(None)
+
+    def test_timeout_after_delete_reads_the_roster_before_showing_the_employee(self):
+        self.check_uncertain_employee_deletion(408)
+
+    def check_uncertain_employee_deletion(self, status):
         employee_id = self.open_target()
 
         def lose_reply(route):
             response = route.fetch()
             self.assertEqual(response.status, 200)
-            route.abort("failed")
+            if status is None:
+                route.abort("failed")
+            else:
+                route.fulfill(status=status, json={"ok": False, "error": {"message": "Lost reply"}})
 
         self.page.route("**/api/delete_employee", lose_reply)
         reads = []

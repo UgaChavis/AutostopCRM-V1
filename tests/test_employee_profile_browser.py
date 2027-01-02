@@ -193,6 +193,12 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("save_employee"), 1)
 
     def test_lost_profile_create_reply_cannot_create_another_employee(self):
+        self.check_uncertain_profile_creation(None)
+
+    def test_rate_limit_after_profile_creation_does_not_create_a_duplicate(self):
+        self.check_uncertain_profile_creation(429)
+
+    def check_uncertain_profile_creation(self, status):
         self.load_board()
         self.page.locator("#employeesButton").click()
         self.page.locator("#employeesModal.is-open").wait_for()
@@ -205,7 +211,10 @@ class EmployeeProfileBrowserTests(UiBrowserTestCase):
             response = route.fetch()
             self.assertEqual(response.status, 200)
             ids.append(response.json()["data"]["employee"]["id"])
-            route.abort("failed")
+            if status is None:
+                route.abort("failed")
+            else:
+                route.fulfill(status=status, json={"ok": False, "error": {"message": "Lost reply"}})
 
         self.page.route("**/api/save_employee", lose_reply)
         for _ in range(2):

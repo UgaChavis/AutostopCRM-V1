@@ -109,9 +109,7 @@
             checkpoint.confirmed = data;
             checkpoint.uncertain = false;
           } catch (error) {
-            const rejected = error?.status >= 400 && error.status < 500
-              && ![408, 429].includes(error.status) && error.code !== 'invalid_json';
-            if (previouslyUncertain || !rejected) checkpoint.uncertain = true;
+            if (previouslyUncertain || !employeeWriteRejected(error)) checkpoint.uncertain = true;
             else employeeMoneyCheckpoints.delete(key);
             throw error;
           } finally {

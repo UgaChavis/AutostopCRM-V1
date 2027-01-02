@@ -67,6 +67,11 @@
       return true;
     }
 
+    function employeeWriteRejected(error) {
+      return error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
+        && error.code !== 'invalid_json';
+    }
+
     const EMPLOYEE_INCENTIVE_DEFINITIONS = [
       {
         kind: 'base_salary',
@@ -1387,7 +1392,7 @@
             if (isCurrent()) setStatus(refreshError.message, true);
           }
         } else {
-          if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) {
+          if (!employeeWriteRejected(error)) {
             try {
               const sheet = await loadEmployeeSalarySheet(employeeId, { openModal: false });
               if (!isCurrent() || !sheet) return;
@@ -1663,12 +1668,11 @@
         && (item.data?.employee?.id || item.body.employee_id || '') === (body.employee_id || ''));
       syncEmployeeEditMutationControls();
       try {
-        if (previous?.uncertain && previous.viewer === viewer && previous.session === session
-            && (previous.body.employee_id || '') === (body.employee_id || '')) {
+        if (previous) {
           invalidateEmployeesReference();
           await loadEmployeesReference({ month: isCurrent.month, apply: false });
           if (!isCurrent()) return;
-          throw new Error('РЕЗУЛЬТАТ ПРЕДЫДУЩЕГО СОХРАНЕНИЯ НЕ ПОДТВЕРЖДЁН. ПОВТОР ОСТАНОВЛЕН; СВЕРЬТЕ ПРОФИЛЬ СОТРУДНИКА.');
+          throw new Error('РЕЗУЛЬТАТ ПРЕДЫДУЩЕГО СОХРАНЕНИЯ НЕ ПОДТВЕРЖДЁН. ПОВТОР ОСТАНОВЛЕН. СВЕРЬТЕ ПРОФИЛЬ СОТРУДНИКА.');
         }
         if (!checkpoint) checkpoint = { key, viewer, session, body, form, data: null, uncertain: false };
         employeeSaveCheckpoints.set(checkpoint.key, checkpoint);
@@ -1688,7 +1692,7 @@
             }
             checkpoint.data = response;
           } catch (error) {
-            if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) checkpoint.uncertain = true;
+            if (!employeeWriteRejected(error)) checkpoint.uncertain = true;
             else employeeSaveCheckpoints.delete(checkpoint.key);
             throw error;
           } finally {
@@ -1724,7 +1728,10 @@
             && (error.code === 'employee_update_conflict' || error.code === 'not_found')) {
             els.employeeProfileConflict.hidden = false;
           }
-          setStatus(error.message, true);
+          const hint = checkpoint?.uncertain && !previous
+            ? ' СОХРАНИТЕ КОПИЮ ПРАВОК. ОБНОВИТЕ СТРАНИЦУ И СВЕРЬТЕ ПРОФИЛЬ СОТРУДНИКА.'
+            : '';
+          setStatus(error.message + hint, true);
         }
       } finally {
         if (isCurrent.release()) syncEmployeeEditMutationControls();
@@ -1812,7 +1819,7 @@
           }
         } catch (error) {
           if (!isCurrent()) return;
-          if (error?.status !== 409 && error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json') throw error;
+          if (error?.status !== 409 && employeeWriteRejected(error)) throw error;
           invalidateEmployeesReference();
           fresh = await readEmployeeRoster(isCurrent.month);
           if (!isCurrent()) return;
