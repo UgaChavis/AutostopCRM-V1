@@ -104,6 +104,96 @@ class SharedFilesBrowserTests(UiBrowserTestCase):
         self.assertEqual(len(self.listed_files()), before + 2)
         self.assertEqual(self.writes.count("upload_shared_file"), 3)
 
+    def test_rate_limit_after_upload_keeps_one_copy(self) -> None:
+        source = self.local_files("synthetic-limited.txt")[0]
+        self.open_shared()
+        before = len(self.listed_files())
+
+        def limit_after_upload(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(
+                status=429,
+                content_type="application/json",
+                body=json.dumps(
+                    {"ok": False, "error": {"code": "rate_limit", "message": "Synthetic limit"}}
+                ),
+            )
+
+        self.page.route("**/api/upload_shared_file", limit_after_upload, times=1)
+        with self.page.expect_request("**/api/upload_shared_file"):
+            self.page.locator("#sharedFilesInput").set_input_files(source)
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.page.locator("#sharedFilesInput").set_input_files(source)
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.assertEqual(len(self.listed_files()), before + 1)
+        self.assertEqual(self.writes.count("upload_shared_file"), 1)
+
+    def test_duplicate_clipboard_ids_do_not_confirm_or_repeat_a_group(self) -> None:
+        sources = self.local_files("synthetic-1.txt", "synthetic-2.txt")
+        self.enterContext(
+            patch.object(self.runtime.api, "_clipboard_file_provider", lambda: sources)
+        )
+        self.open_shared()
+        before = len(self.listed_files())
+
+        def repeated_id(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            packet = response.json()
+            files = packet["data"]["files"]
+            self.assertEqual(len(files), 2)
+            files[1]["id"] = files[0]["id"]
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(packet))
+
+        self.page.route("**/api/paste_shared_files_from_clipboard", repeated_id, times=1)
+        for _ in range(2):
+            if not self.page.locator("#sharedFilesContextMenu").is_visible():
+                self.page.locator("#sharedFilesDesktop").click(
+                    button="right", position={"x": 10, "y": 10}
+                )
+            self.page.locator('[data-shared-files-menu-action="paste-clipboard"]').click()
+            self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.assertEqual(len(self.listed_files()), before + 2)
+        self.assertEqual(self.writes.count("paste_shared_files_from_clipboard"), 1)
+
+    def test_known_empty_clipboard_still_tries_the_browser(self) -> None:
+        self.enterContext(patch.object(self.runtime.api, "_clipboard_file_provider", lambda: []))
+        self.open_shared()
+        self.assert_browser_clipboard_read(expected=1)
+
+    def test_timeout_cannot_trigger_a_second_paste_from_the_browser(self) -> None:
+        paths = self.local_files("synthetic-clipboard-timeout.txt")
+        self.enterContext(patch.object(self.runtime.api, "_clipboard_file_provider", lambda: paths))
+        self.open_shared()
+        before = len(self.listed_files())
+
+        def ambiguous_empty(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(
+                status=408,
+                content_type="application/json",
+                body=json.dumps({"ok": False, "error": {"code": "clipboard_empty"}}),
+            )
+
+        self.page.route("**/api/paste_shared_files_from_clipboard", ambiguous_empty, times=1)
+        self.assert_browser_clipboard_read(expected=0)
+        self.assertEqual(len(self.listed_files()), before + 1)
+
+    def assert_browser_clipboard_read(self, *, expected: int) -> None:
+        self.page.evaluate(
+            """() => {
+              window.syntheticClipboardReads=0;
+              Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+                async read(){window.syntheticClipboardReads++;return [];}
+              }});
+            }"""
+        )
+        self.page.locator("#sharedFilesDesktop").click(button="right", position={"x": 10, "y": 10})
+        with self.page.expect_request("**/api/paste_shared_files_from_clipboard"):
+            self.page.locator('[data-shared-files-menu-action="paste-clipboard"]').click()
+        self.page.wait_for_function("!state.sharedFilesMutationRequest")
+        self.assertEqual(self.page.evaluate("window.syntheticClipboardReads"), expected)
+
     def test_lost_upload_reply_stops_blind_repeat(self) -> None:
         path = self.local_files("uncertain-shared.txt")[0]
         self.open_shared()

@@ -156,6 +156,27 @@ class StickyActionsBrowserTests(UiBrowserTestCase):
         self.assert_open_draft()
         self.assertEqual(self.writes.count("create_sticky"), 1)
 
+    def test_timeout_after_sticky_creation_keeps_one_note_and_the_draft(self) -> None:
+        self.open_editor()
+        before = len(self.stored())
+
+        def timeout_after_create(route):
+            self.assertEqual(route.fetch().status, 200)
+            route.fulfill(
+                status=408,
+                content_type="application/json",
+                body=json.dumps(
+                    {"ok": False, "error": {"code": "timeout", "message": "Synthetic timeout"}}
+                ),
+            )
+
+        self.page.route("**/api/create_sticky", timeout_after_create, times=1)
+        self.save()
+        self.save()
+        self.assertEqual(len(self.stored()), before + 1)
+        self.assertEqual(self.writes.count("create_sticky"), 1)
+        self.assert_open_draft()
+
     def test_lost_create_reply_and_new_draft_do_not_duplicate_unknown_creation(self) -> None:
         self.open_editor()
         before = len(self.stored())

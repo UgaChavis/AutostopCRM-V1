@@ -1,3 +1,8 @@
+    function auxiliaryWriteRejected(error) {
+      return error?.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)
+        && error.code !== 'invalid_json';
+    }
+
     const stickyWriteCheckpoints = new Map();
 
     function forgetStickyWrite(checkpoint) {
@@ -72,7 +77,7 @@
           checkpoint.data = data;
         } catch (error) {
           if (!context.isCurrent()) return null;
-          if (error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json') {
+          if (auxiliaryWriteRejected(error)) {
             forgetStickyWrite(checkpoint);
             throw error;
           }

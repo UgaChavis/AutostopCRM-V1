@@ -43,7 +43,7 @@ class SharedFilesContextRegressionTests(unittest.TestCase):
         )
         result = subprocess.run(
             ["node"],
-            input=functions("app_main_before_printing.js", "cardFilesApi")
+            input=functions("app_main_before_printing.js", "cardFilesApi", "auxiliaryWriteRejected")
             + checkpoint_state
             + body,
             text=True,

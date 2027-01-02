@@ -346,7 +346,7 @@
 
     function sharedFilesClipboardFallbackAllowed(error) {
       const code = String(error?.code || '').trim();
-      return code === 'clipboard_empty' || code === 'clipboard_unavailable';
+      return auxiliaryWriteRejected(error) && (code === 'clipboard_empty' || code === 'clipboard_unavailable');
     }
 
     async function pasteSharedFilesFromLocalClipboard(dropPoint, context) {
@@ -370,20 +370,21 @@
             },
           });
           if (!context.isCurrent()) return null;
-          checkpoint.files = Array.isArray(pasted?.files) ? pasted.files : [];
-          if (checkpoint.files.some((file) => !file?.id)) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ВСТАВКУ ФАЙЛОВ.');
+          const files = pasted?.files;
+          if (!Array.isArray(files) || !files.length
+            || files.some((file) => typeof file?.id !== 'string' || !file.id.trim())
+            || new Set(files.map((file) => file.id.trim())).size !== files.length) {
+            throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ВСТАВКУ ФАЙЛОВ.');
+          }
+          checkpoint.files = files;
         } catch (error) {
-          if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) checkpoint.uncertain = true;
+          if (!auxiliaryWriteRejected(error)) checkpoint.uncertain = true;
           else sharedFilesClipboardCheckpoint = null;
           throw error;
         }
       }
       if (!context.isCurrent()) return null;
       const pastedFiles = checkpoint.files;
-      if (!pastedFiles.length) {
-        sharedFilesClipboardCheckpoint = null;
-        return false;
-      }
       context.selectCreatedFile(pastedFiles[pastedFiles.length - 1]?.id);
       if (!await loadSharedFiles()) throw new Error('ФАЙЛЫ ВСТАВЛЕНЫ, НО СПИСОК НЕ ОБНОВИЛСЯ. ПОВТОРИТЕ ОБНОВЛЕНИЕ.');
       if (!context.isCurrent()) return null;
@@ -604,7 +605,7 @@
             });
             if (!uploaded?.file?.id) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ЗАГРУЗКУ ФАЙЛА.');
           } catch (error) {
-            if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) checkpoint.uncertain = true;
+            if (!auxiliaryWriteRejected(error)) checkpoint.uncertain = true;
             throw error;
           }
           if (!isCurrent()) return null;
@@ -743,7 +744,7 @@
             if (!data?.file?.id) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ВСТАВКУ ФАЙЛА.');
             checkpoint.fileId = data.file.id;
           } catch (error) {
-            if (!(error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json')) checkpoint.uncertain = true;
+            if (!auxiliaryWriteRejected(error)) checkpoint.uncertain = true;
             throw error;
           }
         }
