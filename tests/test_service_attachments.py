@@ -264,14 +264,16 @@ class CardServiceAttachmentTests(CardServiceCase):
 
     def test_write_attachment_file_does_not_leave_partial_file_when_write_fails(self) -> None:
         service, attachments_dir = self._build_attachment_service()
-        original_write_bytes = Path.write_bytes
 
-        def partial_temp_write(path: Path, data: bytes) -> int:
-            original_write_bytes(path, b"partial")
+        def partial_temp_write(path: Path, data: bytes, metadata_source: Path | None) -> None:
+            path.write_bytes(b"partial")
             raise OSError("disk full")
 
         with (
-            patch.object(Path, "write_bytes", partial_temp_write),
+            patch(
+                "minimal_kanban.services.card_attachments.write_synced_temp_file",
+                partial_temp_write,
+            ),
             self.assertRaises(OSError),
         ):
             service._write_attachment_file("card-id", "stored.txt", b"payload")

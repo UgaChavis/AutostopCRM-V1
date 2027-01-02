@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # noqa: I001
 import base64
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
@@ -48,6 +49,41 @@ class AttachmentWriteIntegrityTests(CardServiceCase):
 
     def files(self) -> list[Path]:
         return list((Path(self.temp_dir.name) / "attachments").rglob("*.txt"))
+
+    def test_attachment_sync_failure_never_commits_metadata_or_removes_prior_bytes(self) -> None:
+        self.upload(b"Kept")
+        original = self.state_file.read_bytes()
+        root = self.service._attachments_dir
+        directory = root / self.card_id
+        targets = ("file",) if os.name == "nt" else ("file", "directory", "root")
+        sync = os.fsync
+
+        for target in targets:
+            with self.subTest(target=target):
+                reached = []
+
+                def fail_sync(fd: int) -> None:
+                    paths = [(directory, "directory"), (root, "root")]
+                    paths.extend((p, "file") for p in directory.glob(".*.tmp"))
+                    for path, name in paths:
+                        if os.path.samestat(os.fstat(fd), path.stat()):
+                            reached.append(name)
+                            if name == target:
+                                raise OSError("attachment sync failed")
+                    sync(fd)
+
+                with (
+                    patch.object(os, "fsync", side_effect=fail_sync),
+                    self.assertRaisesRegex(OSError, "attachment sync failed"),
+                ):
+                    self.upload(b"Rejected")
+                self.assertEqual(reached, list(targets[: targets.index(target) + 1]))
+                self.assertEqual(self.state_file.read_bytes(), original)
+                self.assertEqual([p.read_bytes() for p in self.files()], [b"Kept"])
+                self.assertFalse(list(directory.glob(".*.tmp")))
+
+        self.upload(b"Accepted")
+        self.assertCountEqual([p.read_bytes() for p in self.files()], [b"Kept", b"Accepted"])
 
     def test_conflicting_upload_reclaims_only_its_own_bytes(self) -> None:
         for fast in (True, False):

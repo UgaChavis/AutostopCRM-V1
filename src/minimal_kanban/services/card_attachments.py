@@ -29,7 +29,12 @@ from ..models import (
     utc_now,
     utc_now_iso,
 )
-from ..storage.limited_io import is_regular_file, read_bytes_limited
+from ..storage.limited_io import (
+    is_regular_file,
+    read_bytes_limited,
+    sync_directory,
+    write_synced_temp_file,
+)
 from .errors import ServiceError
 from .readonly_context_helpers import list_card_attachment_metadata
 
@@ -181,7 +186,11 @@ class CardAttachmentsMixin:
             )
             attachment_id = str(uuid.uuid4())
             stored_name = f"{attachment_id}{stored_extension}"
-            self._write_attachment_file(card.id, stored_name, file_bytes)
+            try:
+                self._write_attachment_file(card.id, stored_name, file_bytes)
+            except OSError:
+                self._discard_uncommitted_upload(card.id, attachment_id, stored_name)
+                raise
             attachment = Attachment(
                 id=attachment_id,
                 file_name=file_name,
@@ -213,15 +222,7 @@ class CardAttachmentsMixin:
                 # its fresh UUID; unlike a repair target, no peer can adopt it.
                 # Other failures may occur after commit, so retain their bytes.
                 if exc.code == "state_write_conflict":
-                    try:
-                        self._delete_attachment_file(card.id, stored_name)
-                    except (OSError, ServiceError):
-                        self._logger.warning(
-                            "attachment upload cleanup deferred card_id=%s attachment_id=%s",
-                            card.id,
-                            attachment_id,
-                            exc_info=True,
-                        )
+                    self._discard_uncommitted_upload(card.id, attachment_id, stored_name)
                 raise
             self._logger.info(
                 "add_attachment card_id=%s attachment_id=%s actor=%s",
@@ -1054,11 +1055,27 @@ class CardAttachmentsMixin:
         attachment_path.parent.mkdir(parents=True, exist_ok=True)
         temp_path = attachment_path.with_name(f".{attachment_path.name}.{uuid.uuid4().hex}.tmp")
         try:
-            temp_path.write_bytes(content)
+            write_synced_temp_file(temp_path, content, None)
             temp_path.replace(attachment_path)
+            # Persist both the filename and the card directory before state.json can refer to it.
+            sync_directory(attachment_path.parent)
+            sync_directory(attachment_path.parent.parent)
         finally:
             temp_path.unlink(missing_ok=True)
         return attachment_path
+
+    def _discard_uncommitted_upload(
+        self, card_id: str, attachment_id: str, stored_name: str
+    ) -> None:
+        try:
+            self._delete_attachment_file(card_id, stored_name)
+        except (OSError, ServiceError):
+            self._logger.warning(
+                "attachment upload cleanup deferred card_id=%s attachment_id=%s",
+                card_id,
+                attachment_id,
+                exc_info=True,
+            )
 
     def _delete_attachment_file(self, card_id: str, stored_name: str) -> None:
         attachment_path = self._attachment_path(card_id, stored_name)
