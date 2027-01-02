@@ -99,6 +99,21 @@ class UiBrowserTestCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.assertEqual(self.page_errors, [])
 
+    def committed_error(self, status: int):
+        """Let the local API accept a write, then replace its reply in the browser."""
+
+        def respond(route):
+            self.assertEqual(route.request.method, "POST")
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.json()["ok"])
+            route.fulfill(
+                status=status,
+                json={"ok": False, "error": {"message": "Synthetic ambiguous status"}},
+            )
+
+        return respond
+
     def load_board(self) -> None:
         self.page.goto(self.runtime.browser_url)
         self.page.wait_for_function(

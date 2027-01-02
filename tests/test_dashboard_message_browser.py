@@ -172,6 +172,147 @@ class DashboardMessageBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("upload_shared_file"), 2)
         self.assertEqual(self.stored_message()["image_file_ids"], [ids[1]])
 
+    def test_timeout_after_dashboard_upload_prevents_a_second_copy(self) -> None:
+        self.open_editor()
+        self.add_images()
+        self.page.route("**/api/upload_shared_file", self.committed_error(408), times=1)
+        self.save()
+        self.save()
+        self.assert_open_draft()
+        self.assertEqual(self.writes.count("upload_shared_file"), 1)
+        self.assertEqual(self.writes.count("update_board_settings"), 0)
+
+    def test_rate_limit_after_message_save_confirms_the_current_message(self) -> None:
+        self.open_editor()
+        self.add_images()
+        self.page.route("**/api/update_board_settings", self.committed_error(429), times=1)
+        self.save()
+        self.assert_closed()
+        self.assertEqual(self.writes.count("update_board_settings"), 1)
+        self.assertEqual(
+            self.page.evaluate("state.displayDashboardMessage.image_file_ids"),
+            self.stored_message()["image_file_ids"],
+        )
+
+    def test_unknown_upload_id_does_not_reach_the_message(self) -> None:
+        self.open_editor()
+        self.add_images()
+
+        def malformed(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            envelope = response.json()
+            envelope["data"]["file"]["id"] = {"unconfirmed": True}
+            route.fulfill(status=200, json=envelope)
+
+        self.page.route("**/api/upload_shared_file", malformed, times=1)
+        self.save()
+        self.save()
+        self.assert_open_draft()
+        self.assertEqual(self.writes.count("upload_shared_file"), 1)
+        self.assertEqual(self.writes.count("update_board_settings"), 0)
+
+    def test_stale_success_does_not_discard_a_new_dashboard_draft(self) -> None:
+        self.open_editor()
+        self.add_images()
+        previous = self.stored_message()
+        self.page.route(
+            "**/api/update_board_settings",
+            lambda route: route.fulfill(
+                status=200,
+                json={"ok": True, "data": {"meta": {"display_dashboard_message": previous}}},
+            ),
+            times=1,
+        )
+        self.save()
+        self.assert_open_draft()
+        self.assertEqual(self.stored_message(), previous)
+        self.save()
+        self.assert_closed()
+        self.assertEqual(self.stored_message()["body_html"], "Synthetic dashboard draft")
+        self.assertEqual(self.writes.count("upload_shared_file"), 1)
+
+    def test_dashboard_receipt_missing_a_photo_is_reconciled_by_read(self) -> None:
+        self.open_editor()
+        self.add_images()
+
+        def incomplete(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            envelope = response.json()
+            for key in ("meta", "settings"):
+                envelope["data"][key]["display_dashboard_message"]["image_file_ids"] = []
+            route.fulfill(status=200, json=envelope)
+
+        self.page.route("**/api/update_board_settings", incomplete, times=1)
+        self.save()
+        self.assert_closed()
+        ids = self.stored_message()["image_file_ids"]
+        self.assertEqual(len(ids), 1)
+        self.assertEqual(self.page.evaluate("state.displayDashboardMessage.image_file_ids"), ids)
+        self.assertEqual(self.writes.count("update_board_settings"), 1)
+
+    def test_reconciliation_recognizes_server_formatting_without_resubmitting(self) -> None:
+        self.open_editor()
+        self.page.locator("#displayDashboardMessageEditor").evaluate(
+            """node => { node.innerHTML='  <b style="color:red">A&nbsp;B</b>  '; }"""
+        )
+        self.page.route("**/api/update_board_settings", self.committed_error(503), times=1)
+        self.save()
+        self.assert_closed()
+        self.assertEqual(self.writes.count("update_board_settings"), 1)
+        self.assertEqual(self.stored_message()["body_html"], "<b>A\u00a0B</b>")
+
+    def test_repeated_image_identifier_cannot_silently_remove_a_photo(self) -> None:
+        self.open_editor()
+        self.add_images(2)
+        ids = []
+
+        def repeat_id(route):
+            response = route.fetch()
+            self.assertEqual(response.status, 200)
+            envelope = response.json()
+            ids.append(envelope["data"]["file"]["id"])
+            envelope["data"]["file"]["id"] = ids[0]
+            route.fulfill(status=200, json=envelope)
+
+        self.page.route("**/api/upload_shared_file", repeat_id)
+        self.save()
+        self.assertEqual(len(set(ids)), 2)
+        self.assert_open_draft()
+        self.save()
+        self.assertEqual(self.writes.count("upload_shared_file"), 2)
+        self.assertEqual(self.writes.count("update_board_settings"), 0)
+
+    def test_inconsistent_text_from_an_accepted_write_keeps_the_draft(self) -> None:
+        self.open_editor()
+
+        def replace_text(route):
+            body = route.request.post_data_json
+            body["display_dashboard_message"]["body_html"] = "Different synthetic notice"
+            response = route.fetch(post_data=body)
+            self.assertEqual(response.status, 200)
+            route.fulfill(response=response)
+
+        self.page.route("**/api/update_board_settings", replace_text, times=1)
+        self.save()
+        self.assert_open_draft()
+        self.save()
+        self.assert_open_draft()
+        self.assertEqual(self.stored_message()["body_html"], "Different synthetic notice")
+        self.assertEqual(self.writes.count("update_board_settings"), 1)
+
+    def test_lost_pasted_link_recognizes_the_text_saved_by_the_server(self) -> None:
+        self.open_editor()
+        self.page.locator("#displayDashboardMessageEditor").evaluate(
+            """node => { node.innerHTML='A <section><a href="#local"><b>link</b></a></section>'; }"""
+        )
+        self.page.route("**/api/update_board_settings", self.committed_error(503), times=1)
+        self.save()
+        self.assert_closed()
+        self.assertEqual(self.stored_message()["body_html"], "A <b>link</b>")
+        self.assertEqual(self.writes.count("update_board_settings"), 1)
+
     def test_lost_successful_message_reply_is_reconciled_without_second_write(self) -> None:
         self.open_editor()
         self.add_images()

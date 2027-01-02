@@ -29,10 +29,6 @@
       displayDashboardControls = null;
     }
 
-    function dashboardWriteErrorIsDefinite(error) {
-      return error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json';
-    }
-
     function normalizedDisplayDashboardMessage(value) {
       const source = value && typeof value === 'object' ? value : {};
       return {
@@ -323,17 +319,41 @@
           },
         });
       } catch (error) {
-        if (context.isCurrent() && !dashboardWriteErrorIsDefinite(error)) item.uncertain = true;
+        if (context.isCurrent() && !auxiliaryWriteRejected(error)) item.uncertain = true;
         throw error;
       }
       if (!context.isCurrent()) return '';
-      const fileId = String(uploaded?.file?.id || '').trim();
-      if (!fileId) {
+      const fileId = uploaded?.file?.id;
+      if (typeof fileId !== 'string' || !fileId.trim() || fileId !== fileId.trim()
+        || state.displayDashboardExistingImageIds.includes(fileId)
+        || state.displayDashboardPendingImages.some((other) => other.uploadedId === fileId)) {
         item.uncertain = true;
         throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ ЗАГРУЗКУ ИЗОБРАЖЕНИЯ.');
       }
       item.uploadedId = fileId;
       return fileId;
+    }
+
+    function dashboardBodiesMatch(stored, draft) {
+      if (typeof stored !== 'string') return false;
+      if (stored === draft) return true;
+      // Compare inert fragments only. The server keeps link text and supported formatting.
+      const template = document.createElement('template');
+      template.innerHTML = draft;
+      for (const node of template.content.querySelectorAll('*')) {
+        if (!node.matches('blockquote,b,br,div,em,font,h2,h3,i,li,ol,p,span,strong,u,ul')) {
+          node.replaceWith(...node.childNodes);
+          continue;
+        }
+        if (node.localName === 'font') {
+          const size = node.getAttribute('size')?.trim();
+          node.setAttribute('size', /^[1-7]$/.test(size) ? size : '3');
+        }
+        for (const name of node.getAttributeNames()) {
+          if (node.localName !== 'font' || name !== 'size') node.removeAttribute(name);
+        }
+      }
+      return template.innerHTML.replaceAll('&nbsp;', '\u00a0').trim() === stored;
     }
 
     async function reconcileDisplayDashboardMessage(context) {
@@ -343,8 +363,8 @@
       if (!context.isCurrent()) return false;
       const message = normalizedDisplayDashboardMessage(data?.message_board);
       if (!message.revision) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ СООБЩЕНИЕ НА ДОСКЕ.');
-      if (message.body_html === checkpoint.body.body_html
-        && JSON.stringify(message.image_file_ids) === JSON.stringify(checkpoint.body.image_file_ids)) {
+      if (JSON.stringify(data.message_board.image_file_ids) === JSON.stringify(checkpoint.body.image_file_ids)
+        && dashboardBodiesMatch(data.message_board.body_html, checkpoint.body.body_html)) {
         state.displayDashboardMessage = message;
         if (state.snapshot?.settings) state.snapshot.settings.display_dashboard_message = message;
         displayDashboardMessageWrite = null;
@@ -378,10 +398,11 @@
       let completed = false;
       let messageAttempted = false;
       try {
-        if (displayDashboardMessageWrite && await reconcileDisplayDashboardMessage(context)) {
+        const priorWrite = displayDashboardMessageWrite;
+        if (priorWrite && await reconcileDisplayDashboardMessage(context)) {
           const currentIds = existingImageIds.concat(pendingImages.map((item) => item.uploadedId || ''));
-          if (state.displayDashboardMessage.body_html === bodyHtml
-            && JSON.stringify(state.displayDashboardMessage.image_file_ids) === JSON.stringify(currentIds)) {
+          if (priorWrite.body.body_html === bodyHtml
+            && JSON.stringify(priorWrite.body.image_file_ids) === JSON.stringify(currentIds)) {
             completed = true;
             return;
           }
@@ -408,10 +429,17 @@
           },
         });
         if (!isCurrent()) return;
-        const message = normalizedDisplayDashboardMessage(
-          data?.meta?.display_dashboard_message || data?.settings?.display_dashboard_message,
-        );
-        if (!message.revision) throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ СОХРАНЕНИЕ СООБЩЕНИЯ.');
+        const saved = data?.settings?.display_dashboard_message;
+        const receipt = data?.meta?.display_dashboard_message;
+        const ids = JSON.stringify(imageFileIds);
+        if (!receipt?.revision || data.meta.dry_run !== false
+          || data.meta.previous_display_dashboard_message?.revision !== context.expectedRevision
+          || saved?.revision !== receipt.revision || saved.body_html !== receipt.body_html
+          || !dashboardBodiesMatch(saved.body_html, bodyHtml)
+          || JSON.stringify(saved.image_file_ids) !== ids || JSON.stringify(receipt.image_file_ids) !== ids) {
+          throw new Error('СЕРВЕР НЕ ПОДТВЕРДИЛ СОХРАНЕНИЕ СООБЩЕНИЯ.');
+        }
+        const message = normalizedDisplayDashboardMessage(saved);
         state.displayDashboardMessage = message;
         if (state.snapshot && data?.settings) state.snapshot.settings = data.settings;
         displayDashboardMessageWrite = null;
@@ -419,7 +447,7 @@
       } catch (error) {
         if (!isCurrent()) return;
         if (displayDashboardMessageWrite) {
-          if (messageAttempted && dashboardWriteErrorIsDefinite(error)) displayDashboardMessageWrite = null;
+          if (messageAttempted && auxiliaryWriteRejected(error)) displayDashboardMessageWrite = null;
           else {
             try {
               completed = await reconcileDisplayDashboardMessage(context);
