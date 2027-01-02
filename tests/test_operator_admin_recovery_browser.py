@@ -38,9 +38,15 @@ class OperatorAdminRecoveryBrowserTests(UiBrowserTestCase):
         self.assertTrue(self.page.locator("#operatorUserEmployeeSaveButton").is_enabled())
 
     def test_lost_password_reply_does_not_replay_the_write(self):
-        username = self.create_and_open_user("SYNTHETIC_PROBE_PASSWORD", ["employees_read_access"])
+        self.check_uncertain_save("SYNTHETIC_PROBE_PASSWORD", self.lose_reply)
+
+    def test_timeout_after_user_save_does_not_replay_the_write(self):
+        self.check_uncertain_save("SYNTHETIC_TIMEOUT_PASSWORD", self.committed_error(408))
+
+    def check_uncertain_save(self, username, handler):
+        self.create_and_open_user(username, ["employees_read_access"])
         self.fill_user(username)
-        self.page.route("**/api/save_operator_user", self.lose_reply)
+        self.page.route("**/api/save_operator_user", handler)
         self.save_user()
         self.page.unroute("**/api/save_operator_user")
         self.save_user()
@@ -49,9 +55,14 @@ class OperatorAdminRecoveryBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.stored_user(username)["permissions"], ["employees_read_access"])
 
     def test_lost_binding_reply_reads_the_assignment_without_repeating_write(self):
-        username = "SYNTHETIC_PROBE_BINDING"
+        self.check_uncertain_binding("SYNTHETIC_PROBE_BINDING", self.lose_reply)
+
+    def test_rate_limit_after_binding_reads_the_assignment_without_replay(self):
+        self.check_uncertain_binding("SYNTHETIC_RATE_BINDING", self.committed_error(429))
+
+    def check_uncertain_binding(self, username, handler):
         employee = self.open_binding(username)
-        self.page.route("**/api/set_operator_user_employee", self.lose_reply)
+        self.page.route("**/api/set_operator_user_employee", handler)
         self.save_binding()
         self.page.unroute("**/api/set_operator_user_employee")
         if self.page.locator("#operatorUserEmployeeBindingPanel").is_visible():

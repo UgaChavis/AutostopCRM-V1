@@ -34,10 +34,6 @@
       }
     }
 
-    function operatorAdminWriteIsDefinite(error) {
-      return error?.status >= 400 && error.status < 500 && error.code !== 'invalid_json';
-    }
-
     function operatorAdminReceiptMatches(user, username) {
       return user && typeof user === 'object'
         && String(user.username || '').trim().toUpperCase() === String(username || '').trim().toUpperCase();
@@ -84,7 +80,7 @@
         }
       } catch (error) {
         if (!operatorAdminViewerIsCurrent(context)) return;
-        if (operatorAdminWriteIsDefinite(error)) {
+        if (auxiliaryWriteRejected(error)) {
           operatorUserSaveCheckpoints.delete(key);
           throw error;
         }
@@ -148,8 +144,7 @@
         setStatus('ПОЛЬЗОВАТЕЛЬ УДАЛЁН.', false);
       } catch (error) {
         if (!context.isCurrent()) return;
-        if (!checkpoint.confirmed && error?.status >= 400 && error.status < 500
-          && error.status !== 404 && error.code !== 'invalid_json') {
+        if (!checkpoint.confirmed && error?.status !== 404 && auxiliaryWriteRejected(error)) {
           operatorUserDeleteCheckpoints.delete(key);
           throw error;
         }
@@ -217,7 +212,7 @@
         }
       } catch (error) {
         if (!operatorAdminViewerIsCurrent(context)) return;
-        if (operatorAdminWriteIsDefinite(error)) {
+        if (auxiliaryWriteRejected(error)) {
           operatorEmployeeBindingCheckpoints.delete(key);
           throw error;
         }

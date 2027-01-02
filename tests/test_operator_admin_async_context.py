@@ -30,7 +30,7 @@ class OperatorAdminAsyncContextTests(unittest.TestCase):
         cls.source = read_board_source("app_main_before_printing.js")
 
     def run_node(self, body: str) -> None:
-        helpers = functions("app_main_before_printing.js", "cardFilesApi")
+        helpers = functions("app_main_before_printing.js", "cardFilesApi", "auxiliaryWriteRejected")
         if "const operatorUserSaveCheckpoints" not in body:
             helpers += read_board_source("operator_admin_persistence.js")
         prefix = """

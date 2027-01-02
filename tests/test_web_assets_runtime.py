@@ -55,7 +55,10 @@ class WebAssetsRuntimeTests(unittest.TestCase):
 
     def _run_node(self, body: str) -> None:
         if "persistOperatorUserSave(" in body and "async function cardFilesApi(" not in body:
-            body = functions("app_main_before_printing.js", "cardFilesApi") + body
+            body = (
+                functions("app_main_before_printing.js", "cardFilesApi", "auxiliaryWriteRejected")
+                + body
+            )
         script = textwrap.dedent(body)
         with tempfile.TemporaryDirectory(prefix="autostop-web-runtime-") as temp_dir:
             script_path = Path(temp_dir) / "runtime-test.cjs"

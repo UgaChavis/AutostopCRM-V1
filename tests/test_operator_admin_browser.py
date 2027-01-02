@@ -144,8 +144,14 @@ class OperatorAdminBrowserTests(UiBrowserTestCase):
         self.assertEqual(self.writes.count("delete_operator_user"), 2)
 
     def test_lost_delete_reply_reconciles_absence_without_repeating_delete(self):
-        username = self.create_and_open_user("SYNTHETIC_LOST_DELETE")
-        self.page.route("**/api/delete_operator_user", self.lose_reply)
+        self.check_uncertain_delete("SYNTHETIC_LOST_DELETE", self.lose_reply)
+
+    def test_timeout_after_user_deletion_reconciles_the_list(self):
+        self.check_uncertain_delete("SYNTHETIC_TIMEOUT_DELETE", self.committed_error(408))
+
+    def check_uncertain_delete(self, username, handler):
+        self.create_and_open_user(username)
+        self.page.route("**/api/delete_operator_user", handler)
         self.delete(username)
         self.assertIsNone(self.stored_user(username))
         self.assertEqual(self.delete_button(username).count(), 0)
