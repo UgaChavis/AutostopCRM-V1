@@ -53,14 +53,15 @@ class SharedFilesServiceTests(unittest.TestCase):
         )
 
     def test_upload_shared_file_does_not_leave_partial_file_when_write_fails(self) -> None:
-        original_write_bytes = Path.write_bytes
-
-        def partial_temp_write(path: Path, data: bytes) -> int:
-            original_write_bytes(path, b"partial")
+        def partial_temp_write(path: Path, data: bytes, metadata_source: Path | None) -> None:
+            path.write_bytes(b"partial")
             raise OSError("disk full")
 
         with (
-            patch.object(Path, "write_bytes", partial_temp_write),
+            patch(
+                "minimal_kanban.services.shared_files_service.write_synced_temp_file",
+                partial_temp_write,
+            ),
             self.assertRaises(OSError),
         ):
             self.service.upload_shared_file(
@@ -247,9 +248,10 @@ class SharedFilesServiceTests(unittest.TestCase):
             {"file_name": "source.txt", "content_base64": b64(b"payload")}
         )
 
-        def partial_copy(source: Path, target: Path, *, max_bytes: int, label: str) -> int:
-            _ = source
-            _ = (max_bytes, label)
+        def partial_copy(
+            source: Path, target: Path, *, max_bytes: int, label: str, sync: bool
+        ) -> int:
+            self.assertTrue(sync)
             Path(target).write_bytes(b"partial")
             raise OSError("disk full")
 

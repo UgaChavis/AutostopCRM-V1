@@ -92,7 +92,9 @@ def read_bytes_limited(
     return reuse[:bytes_read] if reuse is not None else b"".join(chunks)
 
 
-def copy_file_limited(source_path: Path, target_path: Path, *, max_bytes: int, label: str) -> int:
+def copy_file_limited(
+    source_path: Path, target_path: Path, *, max_bytes: int, label: str, sync: bool = False
+) -> int:
     max_bytes = _normalize_max_bytes(max_bytes, label=label)
     if source_path.stat().st_size > max_bytes:
         raise ValueError(f"{label} is too large")
@@ -108,6 +110,9 @@ def copy_file_limited(source_path: Path, target_path: Path, *, max_bytes: int, l
                 if bytes_copied > max_bytes:
                     raise ValueError(f"{label} is too large")
                 target.write(chunk)
+            if sync:
+                target.flush()
+                os.fsync(target.fileno())
         temp_path.replace(target_path)
     finally:
         temp_path.unlink(missing_ok=True)

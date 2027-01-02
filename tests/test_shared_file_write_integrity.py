@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import tempfile
 import threading
 import unittest
@@ -41,6 +42,74 @@ class SharedFileWriteIntegrityTests(unittest.TestCase):
                 "content_base64": base64.b64encode(b"Keep bytes").decode(),
             }
         )["file"]
+
+    def test_failed_data_sync_never_publishes_upload_or_paste(self):
+        kept = self.upload()
+        source = self.root / "source.txt"
+        source.write_bytes(b"Local bytes")
+        before = self.service.index_file.read_bytes()
+        actions = (
+            self.upload,
+            lambda: self.service.paste_shared_file({"source_id": kept["id"]}),
+            lambda: self.service.upload_shared_files_from_local_paths([{"path": str(source)}] * 2),
+        )
+        for index, action in enumerate(actions):
+            with self.subTest(index=index):
+                files = []
+
+                def fail_data_sync(fd):
+                    for temp in self.service.storage_dir.glob(".*.tmp"):
+                        if os.path.samestat(os.fstat(fd), temp.stat()):
+                            files.append(temp)
+                            if len(files) == (2 if index == 2 else 1):
+                                raise OSError("data sync failed")
+                    sync(fd)
+
+                sync = os.fsync
+                with (
+                    patch.object(os, "fsync", side_effect=fail_data_sync),
+                    self.assertRaisesRegex(OSError, "data sync failed"),
+                ):
+                    action()
+                self.assertEqual(self.service.index_file.read_bytes(), before)
+                path, _ = self.reopen().get_shared_file_download(kept["id"])
+                self.assertEqual(list(self.service.storage_dir.iterdir()), [path])
+
+    def test_index_sync_failure_preserves_original_file_and_index(self):
+        kept = self.upload()
+        before = self.service.index_file.read_bytes()
+        with (
+            patch.object(os, "fsync", side_effect=OSError("index sync failed")),
+            self.assertRaisesRegex(OSError, "index sync failed"),
+        ):
+            self.service.delete_shared_file({"file_id": kept["id"]})
+        self.assertEqual(self.service.index_file.read_bytes(), before)
+        path, _ = self.reopen().get_shared_file_download(kept["id"])
+        self.assertEqual(path.read_bytes(), b"Keep bytes")
+
+    @unittest.skipIf(os.name == "nt", "Directory fsync is POSIX-only")
+    def test_failed_index_directory_sync_keeps_bytes_for_either_index(self):
+        kept = self.upload()
+        path, _ = self.service.get_shared_file_download(kept["id"])
+        sync = os.fsync
+
+        def fail_after_replace(fd):
+            if os.path.samestat(os.fstat(fd), self.root.stat()):
+                raise OSError("directory sync failed")
+            sync(fd)
+
+        with patch.object(os, "fsync", side_effect=fail_after_replace):
+            with self.assertRaisesRegex(OSError, "directory sync failed"):
+                self.service.delete_shared_file({"file_id": kept["id"]})
+            self.assertEqual(self.reopen().list_shared_files({})["files"], [])
+            self.assertEqual(path.read_bytes(), b"Keep bytes")
+
+            with self.assertRaisesRegex(OSError, "directory sync failed"):
+                self.upload()
+        (uploaded,) = self.reopen().list_shared_files({})["files"]
+        current, _ = self.reopen().get_shared_file_download(uploaded["id"])
+        self.assertNotEqual(path, current)
+        self.assertEqual(current.read_bytes(), b"Keep bytes")
 
     def test_failed_delete_index_write_preserves_download(self):
         item = self.upload()

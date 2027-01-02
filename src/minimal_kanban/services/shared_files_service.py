@@ -28,6 +28,8 @@ from ..storage.limited_io import (
     is_regular_file,
     read_bytes_limited,
     read_text_limited,
+    sync_directory,
+    write_synced_temp_file,
 )
 from .errors import ServiceError
 
@@ -190,7 +192,7 @@ class SharedFilesService:
             index_text = self._index_payload_text(files)
             try:
                 self._write_file_bytes_atomic(file_path, content)
-                self._write_index(files, payload_text=index_text)
+                self._publish_new_files(files, payload_text=index_text)
             except Exception:
                 self._cleanup_unreferenced_file(file_path)
                 raise
@@ -229,7 +231,7 @@ class SharedFilesService:
                         item.size_bytes = copied_size
                         index_text = None
                 self._ensure_storage_capacity(files, 0)
-                self._write_index(files, payload_text=index_text)
+                self._publish_new_files(files, payload_text=index_text)
             except Exception:
                 for target in targets:
                     self._cleanup_unreferenced_file(target)
@@ -384,7 +386,7 @@ class SharedFilesService:
                 item.size_bytes = copied_size
                 if copied_size != source_size:
                     index_text = self._index_payload_text(files)
-                self._write_index(files, payload_text=index_text)
+                self._publish_new_files(files, payload_text=index_text)
             except Exception:
                 self._cleanup_unreferenced_file(target_path)
                 raise
@@ -756,12 +758,19 @@ class SharedFilesService:
             )
         return text
 
+    def _publish_new_files(self, files: list[SharedFile], *, payload_text: str | None) -> None:
+        # The group is published together. Persist its filenames before the index refers to them.
+        sync_directory(self._storage_dir)
+        self._write_index(files, payload_text=payload_text)
+
     def _write_index(self, files: list[SharedFile], *, payload_text: str | None = None) -> None:
         text = payload_text if payload_text is not None else self._index_payload_text(files)
         temp_file = self._index_file.with_name(f".{self._index_file.name}.{uuid4().hex}.tmp")
         try:
-            temp_file.write_text(text, encoding="utf-8")
+            write_synced_temp_file(temp_file, text.encode("utf-8"), None)
             temp_file.replace(self._index_file)
+            # On deletion the old file must survive until the new index is durable.
+            sync_directory(self._index_file.parent)
             self._sync_change_feed(files)
         finally:
             temp_file.unlink(missing_ok=True)
@@ -789,7 +798,7 @@ class SharedFilesService:
         path.parent.mkdir(parents=True, exist_ok=True)
         temp_file = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
         try:
-            temp_file.write_bytes(content)
+            write_synced_temp_file(temp_file, content, None)
             temp_file.replace(path)
         finally:
             temp_file.unlink(missing_ok=True)
@@ -800,16 +809,14 @@ class SharedFilesService:
 
     def _copy_file_atomic(self, source_path: Path, path: Path, *, max_bytes: int) -> int:
         path.parent.mkdir(parents=True, exist_ok=True)
-        temp_file = path.with_name(f".{path.name}.{uuid4().hex}.tmp")
         try:
-            bytes_copied = copy_file_limited(
+            return copy_file_limited(
                 source_path,
-                temp_file,
+                path,
                 max_bytes=max_bytes,
                 label="shared file upload",
+                sync=True,
             )
-            temp_file.replace(path)
-            return bytes_copied
         except ValueError as exc:
             raise ServiceError(
                 "upload_too_large",
@@ -820,8 +827,6 @@ class SharedFilesService:
                     "max_size_bytes": max_bytes,
                 },
             ) from exc
-        finally:
-            temp_file.unlink(missing_ok=True)
 
     @contextmanager
     def _locked_files(self, *, write: bool = False):
